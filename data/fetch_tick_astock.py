@@ -97,10 +97,10 @@ def to_ths_code(code: str) -> str:
             return f"{num}.{suf}"
     if c.startswith(("SH", "SZ", "BJ")):
         return f"{c[2:]}.{c[:2]}"
+    if c.startswith(("92", "4", "8")):
+        return f"{c}.BJ"               # ★R797：92x 北交所必须先判，否则被 9→沪吞掉
     if c.startswith(("6", "9", "5")):
         return f"{c}.SH"
-    if c.startswith(("4", "8", "92")):
-        return f"{c}.BJ"
     return f"{c}.SZ"
 
 

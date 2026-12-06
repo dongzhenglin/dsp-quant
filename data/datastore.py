@@ -72,26 +72,37 @@ def _from_local_day(code: str, n: int) -> Optional[Dict[str, Any]]:
 
 
 def _from_net(code: str, n: int) -> Optional[Dict[str, Any]]:
+    """网络补日线：ths_rest（前复权，data_ms/close_price）→ tx_bars（前复权，dates/close）。"""
     try:
         from data import datafeed as DF
         DF.resolve("bars")   # 下载前确认主源并落决策日志
-        r = DF.fetch("bars", code=str(code)[-6:], days=max(n, 60), only=["ths_rest", "tdx_tq"])
+        # ★R797：`tx_bars` 作第二兜底（零鉴权）；两种适配器返回形状不同，下面分别解析。
+        #   920045 这类北交所新券本地 vipdoc 与 THS 都曾取不到，就是因为 920 被映射成 .SH。
+        r = DF.fetch("bars", code=str(code)[-6:], days=max(n, 60),
+                     only=["ths_rest", "tx_bars"])
         if not r.get("ok"):
             return None
+        src = str(r.get("source") or "ths_rest")
+        dates: List[int] = []
+        close: List[float] = []
         items = r.get("items") or []
-        if not items:
-            return None
-        dates, close = [], []
-        for it in items:
-            ms = it.get("date_ms") or 0
-            if not ms:
-                continue
-            d = int(datetime.fromtimestamp(ms / 1000).strftime("%Y%m%d"))
-            dates.append(d)
-            close.append(float(it.get("close_price") or 0))
+        if items:
+            for it in items:
+                ms = it.get("date_ms") or 0
+                if not ms:
+                    continue
+                dates.append(int(datetime.fromtimestamp(ms / 1000).strftime("%Y%m%d")))
+                close.append(float(it.get("close_price") or 0))
+        else:
+            for dt, cl in zip(r.get("dates") or [], r.get("close") or []):
+                try:
+                    dates.append(int(dt))
+                    close.append(float(cl))
+                except (TypeError, ValueError):
+                    continue
         if not dates:
             return None
-        return {"dates": dates[-n:], "close": close[-n:], "source": "ths_rest",
+        return {"dates": dates[-n:], "close": close[-n:], "source": src,
                 "updated": datetime.now().strftime("%Y-%m-%d %H:%M")}
     except Exception:
         return None
@@ -107,7 +118,8 @@ def ensure_bars(code: str, days: int = 120) -> Dict[str, Any]:
                 "rows": len(cur.get("dates") or []), "last": cur["dates"][-1]}
     fresh = _from_local_day(c6, days) or _from_net(c6, days)
     if not fresh:
-        return {"ok": False, "code": c6, "error": "无本地/网络数据"}
+        return {"ok": False, "code": c6,
+                "error": "无本地 vipdoc / 网络日线（ths_rest、tx_bars 均未取到）"}
     if cur and cur.get("dates") and cur["dates"][-1] >= fresh["dates"][-1]:
         return {"ok": True, "code": c6, "source": cur.get("source"), "cached": True,
                 "rows": len(cur.get("dates") or []), "last": cur["dates"][-1]}
@@ -162,7 +174,9 @@ def fill(codes: List[str], limit: int = 0, days: int = 120) -> Dict[str, Any]:
             ok += 1
         else:
             fail += 1
-        detail.append({"code": c, "ok": r.get("ok"), "source": r.get("source")})
+        # ★R797：失败必须带原因（旧实现只回 code/ok，页面与日志都看不出为什么失败）
+        detail.append({"code": c, "ok": r.get("ok"), "source": r.get("source"),
+                       "error": r.get("error", "")})
     return {"ok": True, "missing": len(todo), "filled": ok, "failed": fail, "detail": detail[:30]}
 
 

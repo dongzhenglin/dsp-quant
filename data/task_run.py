@@ -252,6 +252,19 @@ def _dec(raw) -> str:
     return "\n".join(out)
 
 
+def _detect_skip(text: str) -> bool:
+    """输出里是否明确写了「设计内跳过」（★R797；只用于台账标注，不改 rc）。
+
+    生产标记来自 `data/em_tdx_pipeline.py` 的 JSON：`"skipped": true` **且**带 `skipReason`
+    （或「非交易日」文案）。两个条件缺一不可 —— 别的任务可能在自己 JSON 里写 `"skipped": true`
+    表示某个**子步骤**跳过，那不是整轮跳过。
+    """
+    s = text or ""
+    if '"skipped": true' not in s and '"skipped":true' not in s:
+        return False
+    return ("skipReason" in s) or ("非交易日" in s)
+
+
 def _tail_of(joined: str) -> str:
     """把子进程输出压成 ≤300 字的尾巴（**从尾部整段保留**，保证最后一行报错一定在）。
 
@@ -1106,8 +1119,10 @@ def main(argv=None) -> int:
                     pass
         # ★先落台账（end 时间戳必须等于"本任务真正收尾的那一刻"，不能被下面的链式等待推后）
         if tr is not None:
+            # ★R797：设计内跳过（非交易日等）标 skipped，页面显示「跳过」而不是「成功/失败」
+            _is_skip = _detect_skip(out_all)
             try:
-                tr.mark_end(name, rc, dur, source, tail, log=rel_log)
+                tr.mark_end(name, rc, dur, source, tail, log=rel_log, skipped=_is_skip)
             except TypeError:                            # 旧签名兼容（log 字段是 R345 增量）
                 try:
                     tr.mark_end(name, rc, dur, source, tail)

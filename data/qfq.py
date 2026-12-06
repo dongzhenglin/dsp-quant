@@ -42,10 +42,18 @@ def _symbol(code: str) -> str:
 
 def _suffix(code: str) -> str:
     c = str(code)[-6:]
+    # ★R797：委托 data/code_norm（920xxx 北交所不再被 9→SH 吞掉）
+    try:
+        from data import code_norm as CN
+        ex = str(CN.exchange(c) or "").upper()
+        if ex in ("SH", "SZ", "BJ"):
+            return ex
+    except Exception:                                     # noqa: BLE001
+        pass
+    if c.startswith(("92", "4", "8")):
+        return "BJ"
     if c.startswith(("5", "6", "9")):
         return "SH"
-    if c.startswith(("4", "8")):
-        return "BJ"
     return "SZ"
 
 

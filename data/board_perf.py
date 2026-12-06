@@ -30,10 +30,18 @@ WINDOWS = (5, 20)
 
 def market_of(code: str) -> str:
     c = str(code)[-6:]
+    # ★R797：委托 data/code_norm（唯一代码→市场判据；920xxx 不再被 9→sh 吞掉）
+    try:
+        from data import code_norm as CN
+        ex = str(CN.exchange(c) or "").lower()
+        if ex in ("sh", "sz", "bj"):
+            return ex
+    except Exception:                                     # noqa: BLE001
+        pass
+    if c.startswith(("92", "4", "8")):
+        return "bj"
     if c.startswith(("5", "6", "9")):
         return "sh"
-    if c.startswith(("4", "8")):
-        return "bj"
     return "sz"
 
 

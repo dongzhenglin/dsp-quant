@@ -196,6 +196,8 @@ last_result:
   ok_text: 成功
   fail_text: 失败
   never_text: 尚未运行
+  # ★R797：设计内跳过（非交易日/非交易时段/上游未就绪）—— 退出码 0，但不算「成功」也不算「失败」
+  skip_text: 跳过（非交易日/非交易时段）
   # 失败原因词典：tail **从上往下**命中第一条即用（大小写敏感，按 Tail 原文匹配）；
   # 都不命中 ⇒ 再看结构化日志（run_record），仍不命中 ⇒ 回落 tail 末行（绝不编造原因）。
   # ★顺序（2026-10-10）：run_record 是**最具体**的匹配（专挑 data/daily_pipeline.py::write_run_record

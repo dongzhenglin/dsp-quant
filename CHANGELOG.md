@@ -20,7 +20,7 @@
 - **补全提速**：`autofill._codes()` 改读落盘全市场快照（5,582 只）⇒ `plan(800)` **14.97s → 0.163s**；
   `datastore._from_net()` 增 `tx_bars` 第二兜底并兼容两种返回形状；失败明细带 `error`。
 - **守卫**：新增 `validation/test_datafeed_probe.py` **7/0**（映射/预算/并发/缓存/隔离/fetch 超时/子集不污染缓存）、
-  `test_em_tdx_pipeline.py` **5→7/0**（P6 跳过=rc0、P7 maintain 只补数）；套件 **172 → 173**。
+  `test_em_tdx_pipeline.py` **5→8/0**（P6 跳过=rc0、P7 maintain 只补数、P8 台账 skip 识别不误伤子步骤）；套件 **172 → 173**。
   详见 [`docs/数据下载加固_R797_20261206.md`](docs/数据下载加固_R797_20261206.md)。
 - **仍未做**：`em master` 探针已改单页 200 行（0.4s），但**未做全市场校验**（全量仍由 `strategies.snapshot()` 负责）；
   `tx_bars` 偶发 501、zz 需 token 接口匿名 429 自封禁 60s —— 均按失败落账、不重试放大。

@@ -9027,6 +9027,8 @@ def live_task_console() -> dict:
         ok_text = str(lres.get("ok_text") or "成功")
         fail_text = str(lres.get("fail_text") or "失败")
         never_text = str(lres.get("never_text") or "尚未运行")
+        # ★R797：设计内跳过（非交易日/非交易时段）≠ 失败也 ≠「成功」——rc=0 但给单独文案
+        skip_text = str(lres.get("skip_text") or "跳过（非交易日/非交易时段）")
         fail_reasons = list(lres.get("fail_reasons") or [])
         # ★2026-10-13 R344：外部中断（机器睡眠/关机 ⇒ 系统收回进程）的文案 + 电源取证配置
         icfg = lres.get("interrupt") or {}
@@ -9158,6 +9160,8 @@ def live_task_console() -> dict:
             #   裸码+英文 source 对业主没有信息量。这里额外下发三样：结果是否成功、来源中文名、
             #   以及**从 tail 抽出的失败原因**（如「数据库被占用（另一个任务正在写同一张表）」）。
             last_ok = (last_rc == 0)
+            # ★R797：台账 `skipped:true` = 设计内跳过（非交易日等），显示「跳过」而不是「成功」
+            last_skipped = bool((last or {}).get("skipped")) and last_ok
             last_source_label = src_labels.get(last_src, last_src or "")
             # ★2026-10-13 R344 业主报障的核心：rc 属**外部中断**类（0x40010004 = 系统收回进程）时，
             #   原来的回落链（run_record → 词典 → 「日志末行：」）只会吐出「Deck 守护: 健康」这种
@@ -9183,7 +9187,8 @@ def live_task_console() -> dict:
             if not last_ts:
                 last_text = never_text
             else:
-                _res = ok_text if last_ok else (rlabels.get(str(last_rc)) or fail_text)
+                _res = (skip_text if last_skipped
+                        else (ok_text if last_ok else (rlabels.get(str(last_rc)) or fail_text)))
                 last_text = "%s（rc=%s）" % (_res, "—" if last_rc is None else last_rc)
                 if last_source_label:
                     last_text += " · " + last_source_label

@@ -344,10 +344,10 @@ def _norm_code(code: Any) -> str:
     prefix = "".join(ch for ch in s if ch.isalpha())
     if prefix in ("SH", "SZ", "BJ"):
         return f"{digits}.{prefix}"
+    if digits.startswith(("92", "4", "8")):
+        return digits + ".BJ"          # ★R797：92x 北交所必须先判，否则被 9→沪吞掉
     if digits.startswith(("6", "9", "5")):
         return digits + ".SH"
-    if digits.startswith(("4", "8", "92")):
-        return digits + ".BJ"
     return digits + ".SZ"
 
 

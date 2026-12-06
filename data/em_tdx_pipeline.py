@@ -7,17 +7,21 @@ r"""data/em_tdx_pipeline.py — 盘后流水线：东财筛选 → 通达信板�
   第二天开盘在通达信里就能看到「DSH 选出来的票 + 它们的预警」。
 
 ■ 步骤（每步独立 fail-soft，某步失败不影响其它步）
-  0) 交易日闸门：周末/非交易日默认跳过（--force 可强跑）
-  1) 东财筛选：data/em_bridge.py 的 screen（全市场截面，估值表兜底）
-  2) 写板块：data/tdx_bridge.py 的 block_write（replace；备份+原子写+回读校验）
-  3) 发预警：exec_to_tdx("PRICEWARN_市场#代码,上破价,下破价") + send_warn(...) 推到 TQ 策略列表
-  4) 写外部数据（可选）：signals/extern_user.txt，K 线上可见「DSH东财筛选」标记
-  5) 落报告：logs/em_tdx_pipeline_<时间戳>.json（含每步 ok/错误/命中清单）
+  0) 交易日闸门（**最先判**）：周末/非交易日直接返回 `ok=true + skipped=true`，进程 rc=0
+     —— 「设计内跳过」不是失败，任务台账/页面显示「跳过」而不是红叉；`--force` 强跑，
+     `--maintain` 只做数据维护（探源 + 补缺口）不选股。
+  1) 数据维护：datafeed 探针（有并发上限/总预算/缓存，见 data/datafeed.py）→ autofill 补缺口
+  2) 东财筛选：data/em_bridge.py 的 screen（全市场截面，估值表兜底）
+  3) 写板块：data/tdx_bridge.py 的 block_write（replace；备份+原子写+回读校验）
+  4) 发预警：exec_to_tdx("PRICEWARN_市场#代码,上破价,下破价") + send_warn(...) 推到 TQ 策略列表
+  5) 写外部数据（可选）：signals/extern_user.txt，K 线上可见「DSH东财筛选」标记
+  6) 落报告：logs/em_tdx_pipeline_<时间戳>.json（含每步 ok/错误/命中清单）
 
 ■ 用法
   python -X utf8 data/em_tdx_pipeline.py --dry-run --json
   python -X utf8 data/em_tdx_pipeline.py --json
   python -X utf8 data/em_tdx_pipeline.py --force --limit 5 --no-signals --json
+  python -X utf8 data/em_tdx_pipeline.py --maintain --json     # 周末补数据，不选股
 """
 from __future__ import annotations
 
@@ -82,44 +86,74 @@ def run(block: str = "DSH东财筛选", min_pct: float = 3.0, max_pct: Optional[
         dry_run: bool = False, allow_empty: bool = False, force: bool = False,
         blocks: Optional[List[str]] = None, days_n: int = 5,
         wins: Sequence[int] = (5, 20), top_boards: int = 10,
-        strat: Optional[Dict[str, Any]] = None, min_vol_ratio: float = 0.0) -> Dict[str, Any]:
+        strat: Optional[Dict[str, Any]] = None, min_vol_ratio: float = 0.0,
+        probe: Optional[bool] = None, maintain: bool = False) -> Dict[str, Any]:
     started = _now_str()
     report: Dict[str, Any] = {"ok": True, "started": started, "block": block, "dryRun": dry_run, "steps": {}}
 
     gate = is_trading_day(force)
     report["steps"]["tradingDay"] = gate
-    try:
-        _df = (_cfg().get("datafeed") or {})
-        if _df.get("probe_in_pipeline", True):
-            from data import datafeed as _DF
-            pr = _DF.probe()
-            report["steps"]["datafeed"] = {"ok": True, "order": pr.get("order"),
-                                           "results": [{"cap": r["cap"], "source": r["source"], "ok": r["ok"], "ms": r["ms"]}
-                                                       for r in pr.get("results", [])]}
-    except Exception as e:  # noqa: BLE001
-        report["steps"]["datafeed"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}
-    try:
-        _af = {}
-        try:
-            import yaml as _y3
-            _c3 = _y3.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
-            _af = ((_c3.get("data") or {}).get("autofill") or {})
-        except Exception:
-            _af = {}
-        if _af.get("enabled", False) and not dry_run:
-            from data import autofill as _AF
-            _pl = _AF.plan(int(_af.get("plan_limit") or 800))
-            _rn = _AF.run(int(_af.get("run_limit") or 200), int(_af.get("days") or 120))
-            report["steps"]["autofill"] = {"ok": _rn.get("ok"), "plan": _pl, "run": {
-                k: _rn.get(k) for k in ("missing", "filled", "failed")}}
-        else:
-            report["steps"]["autofill"] = {"ok": True, "skipped": "dry-run" if dry_run else "disabled"}
-    except Exception as e:  # noqa: BLE001
-        report["steps"]["autofill"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}
+    # ★R797：交易日闸门**前置**。旧顺序先跑 datafeed 探针 + autofill 再判闸门 ⇒
+    #   2026-12-06 实测周末一次「跳过」要 78.6s，最坏 10m03s（zzshare 日历单条 363s）。
+    #   现在非交易日直接返回；`--maintain` 才继续做数据维护（周末手动补数用）。
     if not gate.get("ok"):
-        report["ok"] = False
         report["skipped"] = True
-        report["why"] = f"非交易日跳过：{gate.get('why')}"
+        report["skipReason"] = str(gate.get("why") or "非交易日")
+        report["why"] = "非交易日跳过：%s" % (gate.get("why") or "")
+        if not maintain:
+            report["finished"] = _now_str()
+            return report
+
+    # 数据维护（探源 + 缺口补全）：只在交易日（或 --maintain）且非 dry-run 时做。
+    if not dry_run and (gate.get("ok") or maintain):
+        # ★R797：`probe_in_pipeline` 在 `data.datafeed` 下（旧实现从 `data.em_tdx_pipeline.datafeed`
+        #   读，永远取不到 ⇒ 开关是死的）；这里按真实配置路径读，缺省仍为 True。
+        _dfc = {}
+        try:
+            import yaml as _y4
+            _c4 = _y4.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+            _dfc = ((_c4.get("data") or {}).get("datafeed") or {})
+        except Exception:
+            _dfc = {}
+        want_probe = bool(_dfc.get("probe_in_pipeline", True)) if probe is None else bool(probe)
+        if want_probe:
+            try:
+                from data import datafeed as _DF
+                pr = _DF.probe()
+                report["steps"]["datafeed"] = {"ok": True, "order": pr.get("order"),
+                                               "cached": pr.get("cached"),
+                                               "elapsedSec": pr.get("elapsedSec"),
+                                               "results": [{"cap": r["cap"], "source": r["source"], "ok": r["ok"], "ms": r["ms"]}
+                                                           for r in pr.get("results", [])]}
+            except Exception as e:  # noqa: BLE001
+                report["steps"]["datafeed"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}
+        else:
+            report["steps"]["datafeed"] = {"ok": True, "skipped": "--no-probe"}
+        try:
+            _af = {}
+            try:
+                import yaml as _y3
+                _c3 = _y3.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+                _af = ((_c3.get("data") or {}).get("autofill") or {})
+            except Exception:
+                _af = {}
+            if _af.get("enabled", False):
+                from data import autofill as _AF
+                _pl = _AF.plan(int(_af.get("plan_limit") or 800))
+                _rn = _AF.run(int(_af.get("run_limit") or 200), int(_af.get("days") or 120))
+                report["steps"]["autofill"] = {"ok": _rn.get("ok"), "plan": _pl, "run": {
+                    k: _rn.get(k) for k in ("missing", "filled", "failed")}}
+            else:
+                report["steps"]["autofill"] = {"ok": True, "skipped": "disabled"}
+        except Exception as e:  # noqa: BLE001
+            report["steps"]["autofill"] = {"ok": False, "error": f"{type(e).__name__}: {str(e)[:100]}"}
+    else:
+        why = "dry-run" if dry_run else "non-trading"
+        report["steps"]["datafeed"] = {"ok": True, "skipped": why}
+        report["steps"]["autofill"] = {"ok": True, "skipped": why}
+
+    if not gate.get("ok"):
+        report["finished"] = _now_str()
         return report
 
     # 1) 东财筛选
@@ -427,6 +461,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--dry-run", action="store_true")
     p.add_argument("--allow-empty", action="store_true")
     p.add_argument("--force", action="store_true")
+    # ★R797：非交易日默认直接跳过（rc=0）；--maintain 时仍做数据维护（补缺口/探源）
+    p.add_argument("--maintain", action="store_true", help="非交易日也做数据维护（探源+补缺口），但不选股")
+    p.add_argument("--no-probe", action="store_true", help="本轮不跑 datafeed 探针")
     p.add_argument("--days", type=int, default=None, help="板块近期涨幅窗口（交易日，默认 5）")
     return p
 
@@ -459,6 +496,8 @@ def main(argv: Optional[List[str]] = None) -> int:
                   top_boards=int(al.get("top_boards") or 0),
                   strat=(c.get("strategies") or None),
                   min_vol_ratio=float(al.get("min_volume_ratio") or 0),
+                  probe=(False if a.no_probe else None),
+                  maintain=bool(a.maintain),
                   blocks=([x.strip() for x in a.blocks.split(",") if x.strip()] if a.blocks
                           else (c.get("blocks") or None)))
     except Exception as e:  # noqa: BLE001

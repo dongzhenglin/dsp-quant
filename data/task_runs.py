@@ -364,12 +364,15 @@ def mark_start(name: str, source: str = "scheduled", cmd: str = "", pid: int = N
 
 
 def mark_end(name: str, rc, dur_s=None, source: str = "scheduled", tail: str = "",
-             log: str = "") -> None:
+             log: str = "", skipped: bool = False) -> None:
     """收尾：记一条 end + 删锁。**永不抛**。
 
     `log` = 本次运行的输出日志（相对仓根的 POSIX 路径，★2026-10-14 R345）：计划任务/watcher 由
     `data/task_run.py` 落盘后回填，页面手动触发由调用方通过环境变量 `DSQ_TASK_LOG` 传入。
     接口据此在"原因只能回落"时去日志文件里找真正的错误行（配置 `last_result.log_scan`）。
+
+    `skipped`（★R797）= 本次属**设计内跳过**（非交易日 / 非交易时段 / 上游未就绪），不是失败。
+    退出码仍为 0（`done` 口径不变），页面据 `skipped` 显示「跳过」而不是「成功」。
     """
     try:
         ev = {"name": name, "phase": PHASE_END, "rc": int(rc), "source": source}
@@ -379,6 +382,8 @@ def mark_end(name: str, rc, dur_s=None, source: str = "scheduled", tail: str = "
             ev["tail"] = str(tail)[:300]
         if log:
             ev["log"] = str(log)[:300]
+        if skipped:
+            ev["skipped"] = True
         record(ev)
     except Exception:
         pass
@@ -439,8 +444,8 @@ def summary(now: datetime = None) -> dict:
         name = str(ev.get("name") or "")
         if not name:
             continue
-        s = out.setdefault(name, {"done": 0, "failed": 0, "failed_ext": 0, "running": False,
-                                  "last": None, "first_ts": None, "last_ts": None})
+        s = out.setdefault(name, {"done": 0, "failed": 0, "failed_ext": 0, "skipped": 0,
+                                  "running": False, "last": None, "first_ts": None, "last_ts": None})
         phase = str(ev.get("phase") or "")
         ts = str(ev.get("ts") or "")
         if phase == PHASE_START:
@@ -453,13 +458,17 @@ def summary(now: datetime = None) -> dict:
                 rc = None
             if rc == 0:
                 s["done"] += 1
+                # ★R797：rc=0 且显式 skipped ⇒ 设计内跳过（不计失败，页面显示「跳过」）
+                if ev.get("skipped"):
+                    s["skipped"] += 1
             else:
                 s["failed"] += 1
                 if rc in icodes:
                     s["failed_ext"] = int(s.get("failed_ext") or 0) + 1
             s["last"] = {"ts": ts, "rc": rc, "source": ev.get("source"),
                          "dur_s": ev.get("dur_s"), "tail": ev.get("tail") or "",
-                         "log": ev.get("log") or ""}
+                         "log": ev.get("log") or "",
+                         "skipped": bool(ev.get("skipped"))}
         if ts and (not s["first_ts"] or ts < s["first_ts"]):
             s["first_ts"] = ts
         if ts and (not s["last_ts"] or ts > s["last_ts"]):

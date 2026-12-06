@@ -24,18 +24,66 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
 LOG = BASE / "logs" / "cache" / "autofill_log.jsonl"
+SNAP_CACHE = BASE / "logs" / "cache" / "snapshot_rows.json"
 TASKS_AUTO = BASE / "config" / "tasks_auto.yaml"
 LAUNCH = BASE / "config" / "task_launchers"
 
 
-def _codes(limit: int = 0) -> List[str]:
+def _codes_vipdoc() -> List[str]:
+    """本机 vipdoc 里**已下载过**的 A 股代码（兜底候选池；目录不可读返回 []）。"""
     try:
-        from data import strategies as S
-        rows = S.snapshot()
-        codes = [str(r.get("code"))[-6:] for r in rows]
+        from data import sf_backtest as SF
+        root = Path(SF.TDX) / "vipdoc"
+    except Exception:
+        return []
+    out: List[str] = []
+    lanes = (("sh", ("600", "601", "603", "605", "688", "689")),
+             ("sz", ("000", "001", "002", "003", "300", "301")),
+             ("bj", ("4", "8", "92")))
+    for mkt, prefixes in lanes:
+        try:
+            files = list((root / mkt / "lday").iterdir())
+        except OSError:
+            continue
+        for fp in files:
+            n = fp.name
+            if not n.endswith(".day") or not n.startswith(mkt):
+                continue
+            c = n[2:-4]
+            if len(c) == 6 and c.isdigit() and c.startswith(prefixes):
+                out.append(c)
+    return sorted(set(out))
+
+
+def _codes(limit: int = 0) -> List[str]:
+    """候选池：全市场快照落盘缓存（~0.1s）→ vipdoc 清单 → 东财实时快照（最后兜底）。
+
+    ★R797：旧实现每次都 `strategies.snapshot()`（东财 12 页 ≈15s；实测 `plan(800)` = **14.97s**），
+      而缺口巡检只需要**代码清单**、不需要新鲜价格 ⇒ 先读落盘的全市场快照
+      `logs/cache/snapshot_rows.json`（5,582 只，按市值降序，与旧口径一致）；
+      缓存缺失再退 vipdoc 清单，最后才回落实时拉取。15:10 流水线因此省掉一次全市场重取。
+    """
+    codes: List[str] = []
+    try:
+        d = json.loads(SNAP_CACHE.read_text(encoding="utf-8"))
+        codes = [str(r.get("code"))[-6:] for r in (d.get("rows") or []) if r.get("code")]
     except Exception:
         codes = []
-    return codes[:limit] if limit else codes
+    if not codes:
+        codes = _codes_vipdoc()
+    if not codes:
+        try:
+            from data import strategies as S
+            codes = [str(r.get("code"))[-6:] for r in S.snapshot()]
+        except Exception:
+            codes = []
+    # 去重保序（保留原顺序：按市值降序），limit 取前 N
+    seen, uniq = set(), []
+    for c in codes:
+        if c and c not in seen:
+            seen.add(c)
+            uniq.append(c)
+    return uniq[:limit] if limit and len(uniq) > limit else uniq
 
 
 def plan(limit: int = 500) -> Dict[str, Any]:

@@ -266,6 +266,14 @@ data:
   datafeed:
     order: {}            # 可选覆盖：如 {bars: [tdx_local, ths_rest], quote: [ths_rest]}
     probe_in_pipeline: true
+    # ★R797：探针并发/预算/缓存（防单个源挂死拖垮整轮；详见 data/datafeed.py）
+    probe:
+      timeout_sec: 8        # 单源「慢」阈值（超过标 slow=true，仍按成功落账）
+      budget_sec: 24        # 总预算（**到点即返回**，未完成记 timeout）
+      workers: 6            # 并发数
+      cache_sec: 300        # 结果缓存 TTL（08:40 探针 / 15:10 流水线 / 数据页共用）
+      quick_max_ms: 3000    # --quick 只探已知延迟 ≤ 该值的源
+    fetch_timeout_sec: 30   # fetch() 单源硬超时（超时按失败降级到下一源）
   # ★2026-12-06 R785：大智慧 / 益盟操盘手 桥接（只读）
   dzh_bridge:
     install_dir: "C:/dzh365(64)"

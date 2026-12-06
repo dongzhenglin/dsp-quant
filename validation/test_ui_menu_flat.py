@@ -6,7 +6,7 @@
 本用例只验证**菜单契约**（后端 /api/ui/menu 的三条路径），不涉及 CSS 像素：
   A. 真实 config/ui_menu.yaml      → main **16** 项（原 15 + 2026-10-04 补入的 `factory`/工厂），more 空
   B. more 非空（旧配置/自定义）    → 以 order+1000 并入 main，排在一级菜单之后；more 仍回空列表
-  C. 配置缺失（开源包首启）        → 回落 MENU_DEFAULT，同样 **16** 项一级、more 空
+  C. 配置缺失（开源包首启）        → 回落 MENU_DEFAULT，同样 **18** 项一级、more 空
 评审团页配置（config/panel_investors.yaml 的 page.menu.group=more）在 A/B 中都必须只出现一次（不重复入菜单）。
 
 ★2026-10-04 就地更正（本用例曾因「期望 15 项」而与真实配置不符 → 2 项 FAIL）：
@@ -26,10 +26,12 @@ sys.path.insert(0, str(BASE))
 
 from deck import deck_server as ds  # noqa: E402  （import 无副作用：服务启动在 __main__ 下）
 
-# ★真源 = config/ui_menu.yaml（16 项，按 order 升序）；本列表是它的**契约快照**。
+# ★真源 = config/ui_menu.yaml（**18 项**，按 order 升序）；本列表是它的**契约快照**。
+# ★2026-12-06：并发会话新增「通达信(tdx, order 78)」与「东方财富(em, order 79)」两页并入了
+#   一级菜单（配置是真源），契约快照必须同步 —— 否则本用例会把「配置对了、断言旧了」报成红。
 FLAT_IDS = ["portal", "market", "moneyflow", "control", "pitch", "holdings", "execution",
-            "monitor", "factors", "factory", "backtest", "pitchtrack", "panel", "report",
-            "data", "help"]
+            "monitor", "tdx", "em", "factors", "factory", "backtest", "pitchtrack", "panel",
+            "report", "data", "help"]
 FLAT_N = len(FLAT_IDS)
 
 fails = []

@@ -332,6 +332,7 @@ SUITES = [
     ("test_quantlab_api.py", "★2026-12-06 quantlab deck API：11 端点齐备 + 严格 JSON 安全与体积预算 + 未知 zoo/坏 key/空 weights 全 ok:false 不抛 + 缓存 + CLI rc=0 + 只读不落文件"),
     ("test_quantlab_followups.py", "★2026-12-06 quantlab 三项后续：① `--zoo all` 存活表（同面板口径 / 计数自洽 / 归档读回 / 库级失败显式 / 同式去重）② 衰减日更（计数合计=在池数 / 稳定vs骤降反证 / **只提示：factor_pool.db 一字节不动** / 日链 soft=True / 子进程入口）③ 持仓风险（Σ贡献=年化波动 / 名称来自 stock_basic / 无行情必失败 / 页面+路由接线 / API 缓存）"),
     ("test_quantlab_fundamental.py", "★2026-12-06 quantlab 财务/估值宽表（PIT）：20 列覆盖率 / **2024 年报只在公告日 2025-04-03 可见（前一日仍是三季报 TTM）** / **累计→单季判定往返 + 单季不误判** / pb×权益≈close×股本跨源一致 / fundamental zoo **20/20 可测** / 空面板与指数代码反证 / 三库只读 / 存活表 5/5 库"),
+    ("test_datafeed_probe.py", "★R797 数据下载层加固：920→BJ 代码映射与 code_norm 同口径 / 探针总预算（慢源标 timeout 不拖整批）/ 并发（3×1s<2.2s）/ TTL 缓存与 force 重探 / 单源失败隔离（统计两类都记）/ fetch 单源超时降级 / 子集探针不污染共享缓存"),
 ]
 
 print("== R38 组：既有 stress 套件接入（防「漂移检测器无人跑」）==")

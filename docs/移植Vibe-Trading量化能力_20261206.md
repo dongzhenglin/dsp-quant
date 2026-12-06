@@ -292,21 +292,25 @@ OK  test_quantlab_adapters.py  rc==0  尾部=PASS 10 / FAIL 0
 OK  test_quantlab_api.py       rc==0  尾部=PASS 9  / FAIL 0
 ```
 
-15 条红**全部来自并发会话/数据态**，逐条已核（本轮文件均不在清单里）：
+15 条红**全部来自并发会话/数据态**，逐条已核（本轮文件均不在清单里）。
+**2026-12-06 晚续修后：5 条已转绿**（docs_index / page_route / config 模板 / config 清单 / ui_menu），
+**剩 10 条**（AGENTS 体积 1、任务态 4、数据态 2、并发会话文件 2、R733 既存 1）：
 
 | 守卫 | 红项（实测） | 归属 |
 |---|---|---|
 | `test_agents_budget.py` | AGENTS.md **66,260 B** > 60,000（本轮改动前已是 **66,356 B**） | 既存超限；本轮把新增段落压到最短（净 **−96 B**） |
 | `test_docs_index.py` | ~~B1 孤儿文档~~ **已清零**（2026-12-06 晚：把并发会话的 **13 份**新文档补登进 `docs/README.md`；`test_docs_index` 现 **16/0**） | 已处置 |
-| `test_page_route_inventory.py` | C1 未登记页面路由 `/em`、`/em.html`、`/tdx`、`/tdx.html` | 并发会话（EM/TDX 桥接） |
-| `test_config_template_coverage.py` / `test_config_inventory.py` | `config/{factor_rules,strategies_dsl,tasks_auto}.yaml` 缺 `.example` / 未进 `config/README.md` | 并发会话 |
+| `test_page_route_inventory.py` | ~~C1 未登记页面路由~~ **已清零**：`/em`、`/tdx` 补登 `config/page_inventory.yaml`（守卫 **30/0**，G1 亦绿） | 已处置 |
+| `test_config_template_coverage.py` / `test_config_inventory.py` | ~~3 份配置缺模板/未进表~~ **已清零**：新增 `strategies_dsl.yaml.example`；`factor_rules.yaml`/`tasks_auto.yaml` 按「脚本自动生成产物」登记为非配置；`config/README.md` 由 `gen_config_inventory.py --apply` 重生成（**4/0**、**10/0**） | 已处置 |
+actor_rules.yaml/	asks_auto.yaml 按「脚本自动生成产物」登记为非配置；config/README.md 由 gen_config_inventory.py --apply 重生成（**4/0**、**10/0**） | 已处置 |
 | `test_task_install_parity.py` | 配置 **46** vs 机器 **45**，缺装 `LWQuant-Dashboard` | 并发会话（新增 10 条任务未装机） |
 | `test_task_health.py` | `LWQuant-EmTdxPipeline` failed、`LWQuant-DatasourceUpdate` 仍挂账 | 并发会话 |
 | `test_contract_freshness.py` | B1 契约表滞后（`bar_meta`=2 等，允许 7） | 数据态 |
 | `test_script_bootstrap_order.py` | `data/eastmoney_source.py` import@L67 早于引导 | 并发会话（17:54 改动该文件） |
 | `test_assertion_strength.py` | `validation/test_gm_source.py:130[vacuous]` | 既存（R733） |
-| `test_audit_false_alarm_fixes.py` | C3 timing 新鲜度 `age_h=43.6` | 数据态 |
-| `test_ui_menu_flat.py` / `test_downloader_fixes_A.py` | 与并发新增页面/下载器改动相关 | 并发会话 |
+| `test_ui_menu_flat.py` | ~~兜底菜单断言写死 16 项~~ **已修**：并发会话把「通达信/东方财富」并入一级菜单（真源 **18 项**）⇒ 契约快照 `FLAT_IDS` 同步为 18（守卫 **18/18 全通过**），`config/ui_menu.yaml` 头注释同步 | 已处置 |
+| `test_downloader_fixes_A.py` | 与并发新增下载器改动相关（**未处置**：属并发会话的下载器逻辑） | 并发会话 |
+| 	est_downloader_fixes_A.py | 与并发新增下载器改动相关（**未处置**：属并发会话的下载器逻辑） | 并发会话 |
 
 > 另注：套件包装器自身有「`rc==0` 却显示 `XX`」的既有计数缺陷（AGENTS.md R360 已登记），
 > 上表是按**各测试自己的 PASS/FAIL 行**核对后的真实归属。
@@ -444,7 +448,11 @@ Deck 已按仓内纪律重启（`stop_deck.ps1` + `start_deck_detached.ps1`，WM
 
 ## 十、财务 / 估值宽表接通（2026-12-06 晚 · 补到 5/5 库）
 
-问题：undamental zoo 的 21 个 alpha 要的是**算好的列**（und:roe/und:accruals/al:pb…），
+问题：
+undamental zoo 的 21 个 alpha 要的是**算好的列**（
+und:roe/
+und:accruals/
+al:pb…），
 而本仓的财务数据是**报表行**（累计、元、带公告日）⇒ 那一层「行 → 宽表」缺，--zoo all
 只覆盖 4/5 库（436 个）。
 
@@ -453,18 +461,27 @@ Deck 已按仓内纪律重启（`stop_deck.ps1` + `start_deck_detached.ps1`，WM
 
 | 来源 | 提供 | 口径 |
 |---|---|---|
-| inance_ts.db::financials_ts | revenue / net_income / 归母权益 / 总资产 / CFO / 总股本 | **YTD 累计**、元、nn_date 有审计（inancials_ts_anndate_audit）+ vailable_at |
-| inance_ext.db::income | operating_income（oper_profit） | 单季、元 |
-| inance_ext.db::balance | cash / tot_liab | 时点、元 |
-| inance_ext.db::cashflow | capex（cash_pay_acq_const_fiolta） | **YTD 累计**、元 |
-| inance_ext.db::pershare_index | gross_margin（%） | 75,990/76,004 有值 |
-| aluation.db::valuation_daily | pb_mrq / ps_ttm | 日频 |
-| inance_ext.db::dividend_factors | dv_ttm | interest 是**每 10 股派息**，无公告日 ⇒ 用**除权日**（只会更晚） |
+| 
+inance_ts.db::financials_ts | revenue / net_income / 归母权益 / 总资产 / CFO / 总股本 | **YTD 累计**、元、nn_date 有审计（
+inancials_ts_anndate_audit）+ vailable_at |
+| 
+inance_ext.db::income | operating_income（oper_profit） | 单季、元 |
+| 
+inance_ext.db::balance | cash / tot_liab | 时点、元 |
+| 
+inance_ext.db::cashflow | capex（cash_pay_acq_const_fiolta） | **YTD 累计**、元 |
+| 
+inance_ext.db::pershare_index | gross_margin（%） | 75,990/76,004 有值 |
+| 
+aluation.db::valuation_daily | pb_mrq / ps_ttm | 日频 |
+| 
+inance_ext.db::dividend_factors | dv_ttm | interest 是**每 10 股派息**，无公告日 ⇒ 用**除权日**（只会更晚） |
 | stock_basic.db | sector（行业） | 静态分类 |
 
 **三条口径（每条都踩过坑）**
 
-1. **先判「累计 vs 单季」再求和**。cashflow 与 inancials_ts 是 YTD 累计，
+1. **先判「累计 vs 单季」再求和**。cashflow 与 
+inancials_ts 是 YTD 累计，
    income 是单季。判据：按会计年度分组，同一年内非递减的年份 ≥60% ⇒ 累计，按年差分回单季。
    首版把 4 个累计季相加 ⇒ 600519 的 CFO TTM 变 **226B**（真值 ~61B）、
    ccruals 由 **+0.076 变 −0.259**。
@@ -476,20 +493,29 @@ evenue_ttm 同量纲。
 
 **已知代理口径（如实标注，不假装是原式）**
 
-* und:gross_profitability：FF 原式要「营收 − 营业成本」，但 income.cost_of_goods_sold
+* 
+und:gross_profitability：FF 原式要「营收 − 营业成本」，但 income.cost_of_goods_sold
   在本仓只有 **528 / 81,733** 有值（EM 未提供），营业总成本 及费用拆项同样只有 0.6% 覆盖
   ⇒ 用**毛利率反推毛利**。★口径必须是「**累计毛利率 × 累计营收 = 毛利_cum**」，
   再按年差分回单季、TTM 求和（逐期自洽）；**不能**写成「累计毛利率 × TTM 营收」
   （首版就是这么写的：把累计比率乘在 TTM 金额上）。实测两法在 30 只样本上
   **中位差 1.05%、p90 16.5%、最大 33.9%**（季内毛利率波动大的票会被拉偏）。
   银行/券商毛利率为 0 或负 ⇒ 置 NaN（不填 0）。
-* und:shares_diluted 用 inancials_ts.total_share，缺时回落 capital.total_capital（月度时点）。
-* 主源选 inancials_ts 而非 inance_ext：同一指标两库差 1~2%
-  （600519 2024 营收 174.14B vs 四季加总 170.91B），本仓的契约/审计都建在 inancials_ts 上。
+* 
+und:shares_diluted 用 
+inancials_ts.total_share，缺时回落 capital.total_capital（月度时点）。
+* 主源选 
+inancials_ts 而非 
+inance_ext：同一指标两库差 1~2%
+  （600519 2024 营收 174.14B vs 四季加总 170.91B），本仓的契约/审计都建在 
+inancials_ts 上。
 
 **接线修正（否则 20 个只测 6 个）**：quantlab/factors/universes.py 的 csi300
-原先只声明了 al: 列源，split_supported_alphas 会把 14 个 und:* alpha
-**当成「该池装不出来」静默排除**（实测 fundamental zoo 只测了 6 个）。补上 und: 列源后
+原先只声明了 
+al: 列源，split_supported_alphas 会把 14 个 
+und:* alpha
+**当成「该池装不出来」静默排除**（实测 fundamental zoo 只测了 6 个）。补上 
+und: 列源后
 **20/20 全测、0 跳过**。
 
 **实测（重跑 ench --zoo all）**
@@ -507,9 +533,14 @@ evenue_ttm 同量纲。
 * alpha101 从 82→**100**：sector（行业）随财务宽表一起挂上后，两个 `requires_sector` 类
   alpha 也进了基准。
 * fundamental 库 20 个：**0 存活**、5 train_only、15 noise；头部
-  und_fcf_yield alpha_t=3.25（train_only）、und_leverage 2.42（train_only，低杠杆更优）、
-  und_accruals 2.09（reversed_strict）、und_roe −1.42（noise，偏反向）。
+  
+und_fcf_yield alpha_t=3.25（train_only）、
+und_leverage 2.42（train_only，低杠杆更优）、
+  
+und_accruals 2.09（reversed_strict）、
+und_roe −1.42（noise，偏反向）。
   —— 与本仓「基本面单因子在本土 3 年窗口里不稳」的既有印象一致，**不因此调整任何池**。
-* 守卫：alidation/test_quantlab_fundamental.py **PASS 9 / FAIL 0**（套件 **171 → 172**），
+* 守卫：
+alidation/test_quantlab_fundamental.py **PASS 9 / FAIL 0**（套件 **171 → 172**），
   含 PIT 可见性、累计/单季往返、跨源一致（pb×权益 / (close×股本) = 1.11~1.12，
   偏差来自 pb 用全部权益/股本口径）、空面板/指数代码反证、三库只读。

@@ -13,7 +13,7 @@
 .\.venv\Scripts\python.exe -B -X utf8 validation\test_stress_suites.py
 ```
 
-## 二、守卫摘录（★套件实际 172 条；本表为可解析条目摘录；★条数以 ast 读 SUITES 长度为准）
+## 二、守卫摘录（★套件实际 173 条；本表为可解析条目摘录；★条数以 ast 读 SUITES 长度为准）
 
 | 守卫文件 | 覆盖内容 |
 |---|---|

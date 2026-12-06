@@ -144,6 +144,8 @@ last_result:
   ok_text: 成功
   fail_text: 失败
   never_text: 尚未运行
+  # ★R797：设计内跳过（非交易日/非交易时段/上游未就绪）—— 退出码 0，但不算「成功」也不算「失败」
+  skip_text: 跳过（非交易日/非交易时段）
   fail_reasons:
     - ["database is locked", "数据库被占用（另一个任务正在写同一张表）"]
     - ["database table is locked", "数据库表被占用"]

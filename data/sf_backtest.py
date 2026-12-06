@@ -48,6 +48,9 @@ def _mkt(code: str) -> str:
     c = str(code)[-6:]
     if c in INDEX:
         return "sh"
+    # ★R797：北交所 920xxx 新代码段（与 data/datafeed.py::_thscode 同口径）
+    if c.startswith("92"):
+        return "bj"
     if c.startswith(("5", "6", "9")):
         return "sh"
     if c.startswith(("4", "8")):
