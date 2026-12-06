@@ -15,6 +15,14 @@
     return v;
   }
 
+  /* ★缺陷修复：HTML 转义（_f 只做 null 兜底，不防注入）
+     接口返回的股票名/行业/备注等外部字符串拼进 innerHTML 前必须过这里 */
+  function esc(v) {
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
   // 小数  百分数（0.07  '7%'）；null  '—'
   function pct(v, digits) {
     digits = digits || 1;
@@ -35,8 +43,13 @@
   }
 
   // 表格骨架（统一列头/空态/错误态）
+  // ★R708：列名允许已经是完整 `<th …>`（需要右对齐/自定义样式的列，如数据湖的「行/体积」）。
+  //   旧实现在外面再包一层 `<th>` ⇒ 页面上多出 3 个空列头（嵌套 th 被浏览器拆开）。
   function table(cols, rowsHtml, emptyTxt) {
-    var head = '<tr>' + cols.map(function (c) { return '<th>' + c + '</th>'; }).join('') + '</tr>';
+    var head = '<tr>' + cols.map(function (c) {
+      var t = String(c == null ? '' : c);
+      return /^\s*<th[\s>]/i.test(t) ? t : '<th>' + t + '</th>';
+    }).join('') + '</tr>';
     var body = rowsHtml || '<tr><td colspan="' + cols.length + '" class="mini" style="text-align:center;opacity:.6">' + (emptyTxt || '暂无数据') + '</td></tr>';
     return '<table style="width:100%;border-collapse:collapse;font-size:12px"><thead>' + head + '</thead><tbody>' + body + '</tbody></table>';
   }
@@ -172,6 +185,7 @@
 
   win.LW = win.LW || {};
   win.LW.render = { _f: _f, pct: pct, color: color, mount: mount, table: table, spark: spark,
+    esc: esc,
     otypeClass: otypeClass, loadEnums: loadEnums, otypeCN: otypeCN, familyCN: familyCN, categoryCN: categoryCN,
     riskFlagCN: riskFlagCN,
     dimColor: dimColor, dimWeight: dimWeight, styleColor: styleColor, techDimColor: techDimColor,

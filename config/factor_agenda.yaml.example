@@ -1,0 +1,28 @@
+# 因子研究议程模板 —— 复制为 config/factor_agenda.yaml 后按需修改
+#
+# 每个方向 = id + name + **可证伪假设** + 相对配额 + 状态；配额会自动归一化。
+#   · active 的方向才参与预算分配；paused/blocked/done 保留历史但不吃预算
+#   · 假设必须能写成"如果…则…（可用 IC/分组/多空检验）"，只写名字不算假设
+#   · 跑一轮：factory cli run --direction D01 ... → 结果写入 output/factor_memory/experience.jsonl
+version: 1
+updated: "2026-11-28"
+
+policy:
+  min_quota: 0.05
+  max_active: 6
+  require_hypothesis: true
+  auto_pause_after: 3
+
+directions:
+  - id: D01
+    name: 缩量回调后反弹
+    hypothesis: 换手率回落且价格处于近 20 日低位时，后续 20 日出现均值回复的概率更高
+    quota: 0.5
+    status: active
+    tags: [量价, 反转]
+  - id: D02
+    name: 量价背离
+    hypothesis: 价格创新高但成交量未同步放大时，后续动量衰减
+    quota: 0.5
+    status: active
+    tags: [量价, 动量]

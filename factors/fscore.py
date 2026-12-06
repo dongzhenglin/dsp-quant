@@ -28,13 +28,16 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
-QD_DB = Path(r"data/cache/finance_quality.db")
+QD_DB = _CACHE_DIR / "finance_quality.db"
 
 
 def _load(code):
     """code 的全部质量历史 → {statDate: dict}"""
-    con = sqlite3.connect(str(QD_DB))
+    con = connect_ro(QD_DB)
     rows = con.execute(
         "SELECT period, roe_avg, gp_margin, np_margin, current_ratio, "
         "liability_to_asset, cfo_to_np, cfo_to_or, pub_date FROM quality "

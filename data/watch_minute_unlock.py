@@ -11,7 +11,22 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
-PY = sys.executable
+
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+# ★2026-09-13：子步骤解释器必须优先仓库自带 Python（系统 Python 常无 numpy/pandas
+#   → 子步骤全崩、产物全空；见 data/py_runtime.py 记载的 2026-09-12 事故）。
+try:
+    from data.py_runtime import repo_python as _repo_python
+    PY = _repo_python()
+except Exception:
+    PY = sys.executable
+try:                                     # 仓库自带 Python 优先（系统 Python 无 numpy/pandas 时子步骤会全崩产出全空）
+    sys.path.insert(0, str(BASE))
+    from data.py_runtime import repo_python
+    PY = repo_python()
+except Exception:
+    pass
+
 
 
 def log(msg):
@@ -25,7 +40,7 @@ def minute_writable() -> bool:
     """探测 minute.db 是否可写"""
     try:
         import sqlite3
-        con = sqlite3.connect(r"data\cache\minute.db", timeout=8)
+        con = sqlite3.connect(CACHE_DIR / "minute.db", timeout=8)
         con.execute("CREATE TABLE IF NOT EXISTS _rw_probe (x INT)")
         con.execute("DROP TABLE IF EXISTS _rw_probe")
         con.commit()

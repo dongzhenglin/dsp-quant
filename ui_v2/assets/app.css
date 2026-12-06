@@ -14,9 +14,22 @@
 /* KPI 卡（★#340 统一规范：见下方「KPI 卡规范」段，此处旧 auto-fit 定义已删，避免双定义冲突致字号/padding 不一致） */
 
 /* 摘要条（今日摘要 + 择时） */
-.v2-summary { background: linear-gradient(120deg, #5e6ad2 0%, #6b5cd2 55%, #8b5cf6 100%); color: #ffffff; border-radius: 12px; padding: 14px 18px; margin-top: 14px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
+.v2-summary { background: linear-gradient(120deg, #4a52c8 0%, #5b46c4 55%, #7346da 100%); color: #ffffff; border-radius: 12px; padding: 14px 18px; margin-top: 14px; display: flex; align-items: center; gap: 18px; flex-wrap: wrap; }
 .v2-summary .tm { font-size: 15px; font-weight: 600; }
-.v2-summary .mini { opacity: .8; }
+/* ★2026-10-06 可读性修复（用户报「摘要条底色与文字颜色相近」）——三个叠加原因：
+   ① `.v2-summary .mini{opacity:.8}` × 全局 `.mini{color:var(--muted)}`(#a1a1aa)，压在紫渐变上对比仅约 2.4:1；
+   ② 数据日语义在 portal.html 曾被染成 `var(--navy2)`=**#5e6ad2**，与本横幅渐变起始色**逐字同色**（实测 1.00:1，几乎不可见）；
+   ③ 金色 #f2c94c 作小字压在紫底上也只有约 3:1。
+   ⇒ 横幅内一律**白字体系**（或深字 + 实心亮底）；语义不再用文字色表达，改为**胶囊**（色盲也能靠底色区分）。
+   胶囊取「实心亮底 + 深色字」，避免在紫底上再叠半透明色导致的低对比。 */
+.v2-summary .mini { opacity: 1; color: rgba(255,255,255,.95); }
+.v2-summary .sm-badge { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 600;
+  color: #fff; background: rgba(0,0,0,.26); border: 1px solid rgba(255,255,255,.34); }
+.v2-summary .sm-badge.sm-ok { background: #4ade80; border-color: #4ade80; color: #06281a; }
+.v2-summary .sm-badge.sm-late { background: #f2c94c; border-color: #f2c94c; color: #3a2a00; }
+.v2-summary b.sm-hi { color: #fff; font-weight: 700; background: rgba(0,0,0,.26); padding: 1px 7px; border-radius: 999px; }
+.v2-summary b.sm-hi-ok { color: #06281a; font-weight: 700; background: #4ade80; padding: 1px 7px; border-radius: 999px; }
+.v2-summary b.sm-hi-warn { color: #3a2a00; font-weight: 700; background: #f2c94c; padding: 1px 7px; border-radius: 999px; }
 
 /* 表格微调 */
 .v2-card table th { text-align: left; font-size: 12px; color: var(--muted); padding: 4px 8px; border-bottom: 1px solid var(--line); }
@@ -54,8 +67,11 @@ body { background: radial-gradient(1200px 800px at 70% -10%, rgba(94,106,210,.13
    → 内缩 1px（进边框内侧）+ 圆角对齐 var(--r-md) */
 .v2-card::before { content:""; position:absolute; top:1px; left:1px; right:1px; height:2px;
   background: linear-gradient(90deg, var(--navy2), #8b5cf6 40%, transparent); border-radius:var(--r-md) var(--r-md) 0 0; }
-/* ★#403 渐变蓝条柔化：摘要条深蓝渐变太突兀 → 降低起始色深度 + 收窄跨度 */
-.v2-summary { background: linear-gradient(120deg, #5e6ad2 0%, #6b5cd2 55%, #8b5cf6 100%); box-shadow: 0 8px 26px -12px rgba(94,106,210,.45); }
+/* ★#403 渐变蓝条柔化：摘要条深蓝渐变太突兀 → 降低起始色深度 + 收窄跨度
+   ★2026-10-06 再调：为让#fff 小字在**最亮端点**也 ≥4.5:1（原 #8b5cf6 端只有 4.23:1），
+   端点整体压深一档 #5e6ad2→#4a52c8 / #6b5cd2→#5b46c4 / #8b5cf6→#7346da（同色系、更沉）。
+   实测:#4a52c8 6.30:1 / #5b46c4 6.74:1 / #7346da 5.81:1（`_contrast_check.py`）。 */
+.v2-summary { background: linear-gradient(120deg, #4a52c8 0%, #5b46c4 55%, #7346da 100%); box-shadow: 0 8px 26px -12px rgba(74,82,200,.5); }
 .v2-kpi .kp { position:relative; }
 .v2-kpi .kp::before { content:""; position:absolute; top:1px; left:1px; right:1px; height:2px;
   background: linear-gradient(90deg, var(--navy2), #8b5cf6 40%, transparent); border-radius:var(--r-md) var(--r-md) 0 0; }
@@ -93,25 +109,35 @@ body { background: radial-gradient(1100px 700px at 60% -8%, rgba(94,106,210,.15)
   background: linear-gradient(180deg, #131318 0%, #0f0f13 60%, #0a0a0b 100%);
   backdrop-filter: blur(14px) saturate(140%); -webkit-backdrop-filter: blur(14px) saturate(140%);
   display:flex; flex-direction:column; z-index:100; }
-/* ★2026-08-15 可调宽度侧栏：右侧拖拽手柄（--sb-w 由 sidebar.js 维护并记忆） */
-.sb-resize { position:absolute; top:0; right:-4px; width:8px; height:100%; cursor:col-resize; z-index:130;
-  background:transparent; transition:background 150ms var(--ease-hover); }
+/* ★2026-10-03 侧栏控件统一改 **body 级 position:fixed**（原因见 sidebar.js 顶部注释：
+   render() 会整块重建 .sb，append 进 .sb 的控件会被冲掉 → 改前 .sb-fold-btn/.sb-resize 实测命中 0）。 */
+/* 宽度拖拽手柄：贴侧栏右缘（--sb-w - 4px，8px 跨边缘便于抓取）；侧栏隐藏时拖宽无意义 → 不显示 */
+.sb-resize { position:fixed; top:0; left:calc(var(--sb-w, 256px) - 4px); width:8px; height:100vh;
+  cursor:col-resize; z-index:130; background:transparent; transition:background 150ms var(--ease-hover); }
 .sb-resize:hover, .sb-resize.dragging { background:rgba(94,106,210,.45); }
+body.sb-collapsed .sb-resize { display:none; }
+/* ★2026-10-03 「隐藏/显示菜单栏」**单按钮**：按一下隐藏、再按一下显示。
+   展开态贴侧栏右缘（落在 brand 行预留的右留白里，不压品牌文字）；
+   隐藏态回到窗口左上角——此时内容区已 padding-left:0，按钮浮在内容之上 → 永远够得着。
+   chevron 由 CSS 随 body.sb-collapsed 翻转（‹ 隐藏 / › 显示），无需 JS 改图标。 */
+.sb-toggle { position:fixed; top:15px; left:calc(var(--sb-w, 256px) - 42px); z-index:150;
+  display:flex; align-items:center; justify-content:center; width:30px; height:30px; flex:none;
+  border:1px solid #3f3f46; border-radius:8px; background:rgba(28,28,34,.72); color:#a1a1aa;
+  cursor:pointer; padding:0; box-shadow:0 2px 10px rgba(0,0,0,.35);
+  transition:left .22s var(--ease-hover), color 150ms var(--ease-hover),
+             border-color 150ms var(--ease-hover), background 150ms var(--ease-hover); }
+.sb-toggle:hover { color:#f4f4f5; border-color:#5e6ad2; background:rgba(94,106,210,.22); }
+.sb-toggle:focus-visible { outline:2px solid #5e6ad2; outline-offset:2px; }
+.sb-toggle svg { transition:transform .22s var(--ease-hover); }
+body.sb-collapsed .sb-toggle { left:10px; }
+body.sb-collapsed .sb-toggle svg { transform:rotate(180deg); }
 /* ★2026-08-15 侧栏折叠：折叠态 → 内容区全屏（padding-left:0），侧栏移出视口
    ★2026-08-16 不覆盖 --sb-w（宽度记忆永不被破坏）；padding 与 transform 同速过渡 */
 .sb { transition:transform .22s var(--ease-hover); }
 body.sb-collapsed { padding-left:0; }
 body.sb-collapsed .sb { transform:translateX(-100%); box-shadow:none; }
-.sb-fold-btn { display:flex; align-items:center; justify-content:center; width:26px; height:26px; flex-shrink:0;
-  border:1px solid #3f3f46; border-radius:7px; background:rgba(28,28,34,.7); color:#a1a1aa; cursor:pointer;
-  transition:color 150ms var(--ease-hover), border-color 150ms var(--ease-hover); padding:0; }
-.sb-fold-btn:hover { color:#f4f4f5; border-color:#5e6ad2; }
-.sb-toggle-open { display:none; position:fixed; left:10px; top:14px; z-index:150; align-items:center; justify-content:center;
-  width:36px; height:36px; border-radius:10px; border:1px solid #3f3f46; background:rgba(17,17,20,.94);
-  color:#d4d4d8; cursor:pointer; box-shadow:0 4px 16px rgba(0,0,0,.5); padding:0;
-  transition:color 150ms var(--ease-hover), border-color 150ms var(--ease-hover), transform 150ms var(--ease-hover); }
-.sb-toggle-open:hover { color:#f4f4f5; border-color:#5e6ad2; transform:translateX(2px); }
-.sb-brand { padding:16px 14px 16px; font-size:14px; font-weight:800; letter-spacing:.2px;
+/* ★2026-10-03 brand 行右侧留白：给 body 级 fixed 的 .sb-toggle 让位（不是 flex 项，靠 padding 避让） */
+.sb-brand { padding:16px 46px 16px 14px; font-size:14px; font-weight:800; letter-spacing:.2px;
   display:flex; align-items:center; gap:6px; color:#f4f4f5;
   border-bottom:1px solid #3f3f46; }
 /* ★2026-08-16 品牌文字：独立 flex 项（flex:1+min-width:0 → 拖拽调宽时优雅省略，不硬裁剪跳变） */
@@ -186,18 +212,16 @@ body { padding-left:var(--sb-w, 256px); transition:padding-left .22s var(--ease-
 .sb-item.active svg { color:#5e6ad2; }
 /* ★2026-08-16 β 小标（trademark 风格上标，标识 Beta 功能） */
 .sb-beta { font-size:9px; vertical-align:super; color:#a78bfa; margin-left:2px; font-weight:600; }
-/* ★2026-08-14 二级菜单（因子 → 回测） */
-.sb-sub { display:flex; flex-direction:column; gap:2px; margin:2px 0 4px; }
-.sb-sub-item { padding:8px 14px 8px 42px; font-size:13px; }
-/* ★P2 菜单收敛：主菜单与「更多」分组的分隔标签 */
-.sb-sub-label { padding:14px 14px 4px; font-size:11px; color:#52525b; letter-spacing:1px; text-transform:uppercase; }
-/* ★2026-08-16 「更多」默认折叠：标签可点击展开，箭头旋转指示 */
-.sb-more-toggle { display:flex; align-items:center; justify-content:space-between; cursor:pointer; user-select:none;
-  transition:color 150ms var(--ease-hover); }
-.sb-more-toggle:hover { color:#a1a1aa; }
-.sb-more-chev { font-size:10px; color:#52525b; transition:transform .2s var(--ease-hover); }
-.sb-more-toggle.open .sb-more-chev { transform:rotate(90deg); color:#a1a1aa; }
-.sb-more-body > div > .sb-item { margin-top:2px; }
+/* ★2026-10-03 一级菜单两列网格：「更多」二级分组取消后一级共 15 项，
+   单列在 768px 高窗口下放不下（底部菜单被截断）→ 两列排布；
+   每格 2 字标签，侧栏拖到最小 200px（--sb-w 下限）时单元约 88px，实测不折行。
+   原 .sb-sub / .sb-sub-item / .sb-sub-label / .sb-more-toggle / .sb-more-chev / .sb-more-body
+   规则随折叠组一并删除（全库已无消费者）。 */
+.sb-grid { display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:2px 4px; }
+.sb-grid .sb-item { padding:9px 8px; border-radius:8px; min-width:0; }
+.sb-grid .sb-item svg { margin-right:6px; flex:none; }
+/* 标签独立成块 → 侧栏收窄时可省略号截断（flex 容器上的 text-overflow 对匿名文本节点无效） */
+.sb-lb { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 
 /* ── ★#310 Pitch 卡片（信息完整度恢复：止损/胜率/证据/风控） ── */
 .pv-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(340px, 1fr)); gap:14px; margin-top:10px; }
@@ -370,3 +394,36 @@ div:empty[id$="-box"]:not(#chain-box) { animation: lw-loading-breathe 1.6s var(-
 }
 .tl-gauge-marker { animation: tl-marker-breathe 2.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) { .tl-gauge-marker { animation:none; } }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   ★2026-10-06 P-F-19 窄屏响应式（O-6 缺陷修复）
+   现象（修复前实测）：320/360/390/414 视口下，整个 ui_v2 站点（门户 / 决策 / ETF / 控制 / 持仓）
+   的布局视口被内容最小宽度撑到 525–680px（/pitch 390→611、/control 390→680），
+   浏览器只能把整页缩放 ≈0.6 塞进屏幕 → 字体发虚、点击热区变小。
+   根因（量测证实，不是侧栏 padding 单一因素）：body 为桌面侧栏预留 padding-left:256px；
+   且 .v2-kpi 固定 4 列 / .pv-grid 最小列宽 340px / 宽表把各自容器的 min-content 顶到 600px 上下。
+   处置：只对 ≤900px 覆盖（桌面 >900px 零改动，1440×900 截图与修复前逐字节一致，见报告 §十五）。
+   ══════════════════════════════════════════════════════════════════════════════ */
+@media (max-width: 900px) {
+  /* ① 侧栏改抽屉式覆盖层：内容不再为其让位；窄屏默认自动收起（sidebar.js autoCollapse） */
+  body { padding-left: 0; }
+  .sb { width: min(var(--sb-w, 256px), 84vw); box-shadow: 0 0 42px rgba(0,0,0,.6); }
+  body.sb-collapsed .sb { box-shadow: none; }
+  .sb-resize { display: none; }                       /* 拖宽手柄在窄屏无意义 */
+  .sb-toggle { left: 10px; }                          /* 内容已全宽 ⇒ 按钮恒贴窗口左上角 */
+  /* ② 栅格降列 + 内边距收窄（把 min-content 从 ~611px 压进视口） */
+  .v2-wrap { padding: 12px; }
+  .v2-kpi { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+  .kp { padding: 14px; }
+  .v2-card { padding: 14px; }
+  .v2-grid { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+  .pv-grid { grid-template-columns: 1fr; }            /* 原 minmax(340px,1fr)：容器 <340px 时强制溢出 */
+  .sb-grid { grid-template-columns: 1fr; }
+  /* ③ 媒体兜底：图片 / 图表 / 嵌入框不得把文档撑宽 */
+  img, svg, canvas, iframe, video { max-width: 100%; }
+  /* ④ 宽表在自己的卡片里横滚（原为把整页撑宽） */
+  .v2-card > table { display: block; overflow-x: auto; max-width: 100%; white-space: nowrap; }
+}
+@media (max-width: 560px) {
+  .v2-kpi { grid-template-columns: 1fr; }             /* 手机上 KPI 卡竖排单列 */
+}

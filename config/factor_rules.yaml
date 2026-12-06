@@ -1,0 +1,19 @@
+# 因子规则（data/factor_audit.py 自动生成）
+version: 1
+updated: "2026-12-06 10:10"
+winsorize: [1, 99]
+factors:
+  mom5: {direction: 1, ic5: 0.0094, coverage: 0.966}
+  vol60: {direction: -1, ic5: -0.0055, coverage: 0.966}
+  boll_z: {direction: -1, ic5: -0.0143, coverage: 0.966}
+  pe: {direction: -1, ic5: -0.0145, coverage: 0.895}
+  pb: {direction: -1, ic5: -0.0067, coverage: 0.966}
+  mcap: {direction: -1, ic5: -0.0563, coverage: 0.966}
+  growth: {direction: -1, ic5: -0.007, coverage: 0.887}
+  gm: {direction: -1, ic5: -0.0089, coverage: 0.847}
+  debt: {direction: -1, ic5: -0.006, coverage: 0.966}
+  # drop mom20: weak-ic(|IC5|=0.0027<0.005)
+  # drop mom60: weak-ic(|IC5|=0.0016<0.005)
+  # drop vol20: weak-ic(|IC5|=0.0016<0.005)
+  # drop roe: weak-ic(|IC5|=0.0049<0.005)
+  # drop revGrowth: weak-ic(|IC5|=0.0039<0.005)

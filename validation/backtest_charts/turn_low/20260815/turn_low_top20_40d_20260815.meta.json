@@ -28,7 +28,7 @@
   "script": "validation/gen_backtest_charts.py",
   "params_hash": "sha256:6aab6ecc356a",
   "seed": null,
-  "env": "deepseek-harness-quant .venv"
+  "env": "DSHQuant .venv"
  },
  "author": "主系统审计员",
  "date": "2026-08-15",

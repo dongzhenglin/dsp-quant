@@ -1,0 +1,53 @@
+# 推送通道配置模板（★2026-10-03 新增 monitor/notify.py）
+#
+# 用途：盘中预警 / 操作计划触发 / 异动监控 把消息推到哪里。
+# 复制为 config/notify.yaml 后填写 webhook 即可（本文件可提交，notify.yaml 已在 .gitignore 中排除）。
+#
+# 读取方：monitor/notify.py::load_config()（缺文件 → 用代码内置缺省，只有 console 通道，不会崩）
+# 自检：  python -m monitor.notify --list
+#         python -m monitor.notify --test --channel console
+#         python -m monitor.notify --test --channel dingtalk
+#
+# ★安全：webhook URL 里带 access_token ⇒ 日志与推送账本一律脱敏（monitor/notify.py::mask_url）；
+#   但**别把填好 token 的本文件提交到仓库**（.gitignore 已排除 config/notify.yaml）。
+version: 1
+enabled: true                 # false = 全局静默（只写账本不发送），用于临时关闭打扰
+
+# 不指定 channels 时推给谁；盘中最稳的是 console（写进 logs/notify/ 与控制台）
+default_channels: ["console"]
+
+retry:
+  attempts: 2                 # 单个通道最多尝试次数（含首次）
+  timeout: 8                  # 单次 HTTP 超时（秒）
+
+channels:
+  # 控制台/日志通道：永远可用，不需要配置。计划任务里它会落进 logs/notify/ 的账本（stdout 被重定向时）
+  console:
+    enabled: true
+
+  # 钉钉自定义机器人（markdown）。后台加机器人 → 安全设置选「加签」并把密钥填到 secret
+  dingtalk:
+    enabled: false
+    webhook: ""               # https://oapi.dingtalk.com/robot/send?access_token=xxxxx
+    secret: ""                # 加签密钥（安全设置=加签时必填；选「自定义关键词」则留空并保证标题含关键词）
+    at_all: false             # ★默认 false：盘中预警频率高，@所有人 = 骚扰
+    at_mobiles: []
+
+  # 飞书自定义机器人（文本）
+  feishu:
+    enabled: false
+    webhook: ""               # https://open.feishu.cn/open-apis/bot/v2/hook/xxxxx
+    secret: ""                # 开启「签名校验」时填
+
+  # 企业微信群机器人（markdown）
+  wecom:
+    enabled: false
+    webhook: ""               # https://qyapi.weixin.qq.com/cgi-bin/webhook/send?key=xxxxx
+
+  # 任意 HTTP 端点（自建中转 / 手机推送服务）：把 {title}/{content} 填进 template
+  webhook:
+    enabled: false
+    url: ""
+    method: POST
+    headers: {}
+    template: '{"title": "{title}", "content": "{content}"}'

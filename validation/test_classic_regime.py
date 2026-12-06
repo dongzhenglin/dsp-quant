@@ -26,6 +26,7 @@ import pandas as pd
 
 from data.cache import DailyCache
 from factors.classic_indicators import compute_all
+from strategy import mv_source
 from validation.test_regime_classified import load_index, metrics, regime_cash_at, START, END
 from validation.test_classic_pool import load_panel, month_end_scores, backtest_score, combine_scores
 
@@ -49,6 +50,8 @@ def backtest_regime(score_df, closes, month_ends, idx, mv_map=None, min_mv_yi=0.
     invest_w = 1.0
     for i in range(1, n):
         day = dates[i]
+        # ★R7 前视修复：调仓日收盘后换仓 → 新持仓不得赚取 prev→day 收益（旧写法每季度白赚一天）
+        rebalanced = False
         if day in rdates:
             dkey = str(day)[:10]
             cash = regime_cash_at(idx, day)
@@ -66,7 +69,8 @@ def backtest_regime(score_df, closes, month_ends, idx, mv_map=None, min_mv_yi=0.
                 cost_total += COST * 2 * invest_w
             else:
                 hold = set()
-        if hold and invest_w > 0:
+            rebalanced = True
+        if hold and invest_w > 0 and not rebalanced:
             prev = dates[i - 1]
             rets = []
             for c in hold:
@@ -81,14 +85,26 @@ def backtest_regime(score_df, closes, month_ends, idx, mv_map=None, min_mv_yi=0.
 
 
 def load_mv_map():
-    mv = {}
-    p = Path(r"data/cache\circ_mv_map_full.csv")
-    if p.exists():
-        m = pd.read_csv(p, encoding="utf-8")
-        col_code = "ts_code" if "ts_code" in m.columns else m.columns[0]
-        col_mv = "circ_mv" if "circ_mv" in m.columns else m.columns[1]
-        for _, r in m.iterrows():
-            mv[str(r[col_code]).split(".")[0].upper()] = float(r[col_mv])
+    """流通市值映射 `{code6 -> 万元}`（★2026-10-06 收敛：静态 CSV → 权威源 `hist_mv.db`）。
+
+    **原语义逐处核对**（改前）：`circ_mv_map_full.csv`（列 `ts_code,circ_mv`）⇒ 键 = **6 位裸代码**、
+    **单位 = 万元**、**单一 as-of 快照**（在 2020-2025 全区间恒定，代码自称"当前快照近似"）。
+    ⇒ 现取 `mv_source.asof_map(END, key="code6", unit="wan")`（`unit="wan"` = 亿元 × 1e4）：
+      键制/单位与旧 CSV 逐项对齐，仍是**单一快照**（本脚本只有 C 档做市值过滤，
+      "B 无过滤 vs C 过滤"的对照设计不变），as-of 收进回测区间（END=2025-12-31 → 月 2025-11）。
+    ★调用方一行未动：`mv_map.get(c.split(".")[0], 0) >= min_mv_yi * 1e4`（缺市值默认 `0` = 剔除）。
+    """
+    if not mv_source.available():
+        print(f"!! 数据缺口：{mv_source.db_path().name} 不存在 → 市值过滤档本次**不生效**"
+              f"（不静默等价于不过滤）")
+        return {}
+    mv = mv_source.asof_map(END, key="code6", unit="wan")
+    if not mv:
+        print(f"!! 数据缺口：{mv_source.db_path().name} 无 {END[:7]} 之前的月份 → "
+              f"市值过滤档本次**不生效**（不静默等价于不过滤）")
+        return {}
+    print(f"市值映射 = {mv_source.db_path().name}::hist_mv 月 {mv_source.month_before(END)}"
+          f"（单一快照 as-of {END}，单位万元），{len(mv)} 条")
     return mv
 
 

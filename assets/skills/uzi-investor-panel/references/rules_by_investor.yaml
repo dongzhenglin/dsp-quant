@@ -1,0 +1,1419 @@
+# 评委量化规则（上游 investor_criteria.py::INVESTOR_RULES 导出 · MIT · wbh604/UZI-Skill）
+# 66 位评委 / 242 条规则（含 23 位游资的射程规则）
+# 上游另有‘180 条’口径 = 不含游资的独立命名规则表，两者关系见 meta.reconciliation
+meta:
+  total_rules: 242
+  total_investors: 66
+  reconciliation: 上游两种口径：①独立命名规则表 *_RULES 合计 180 条（不含游资）；②INVESTOR_RULES 按人展开合计 242 条（含 23 位游资的射程规则 62 条）。本文件采用权威口径 ②（与上游 coverage_stats 一致）。
+  upstream_reported_180: 180
+  upstream: github.com/wbh604/UZI-Skill skills/deep-analysis/scripts/lib/investor_criteria.py
+  usage: score = Σ(命中规则 weight) / Σ(全部规则 weight) × 100；weight 1-5；pass/fail_msg 是报告里显示的具体数值模板
+rules:
+  altman:
+    count: 5
+    rules:
+    - rule_id: agi_supply_chain
+      name: AGI 上下游 (算力/数据/能源/应用)
+      weight: 5
+      pass_msg: '{industry} · AGI 受益方'
+      fail_msg: '{industry} · AGI 不直接传导'
+    - rule_id: scaling_laws_compliant
+      name: 符合 scaling laws 红利
+      weight: 4
+      pass_msg: 增速/Capex 增长 · 拿到 scaling laws 红利
+      fail_msg: 增速/Capex 增长不足 · 没拿到 scaling 红利
+    - rule_id: platform_or_infra
+      name: 平台 / 基建型
+      weight: 4
+      pass_msg: 护城河 {moat_total:.0f}/40 · 平台/基建定位
+      fail_msg: 护城河 {moat_total:.0f}/40 · 偏应用层 · 易被颠覆
+    - rule_id: energy_or_compute_bottleneck
+      name: 卡位能源 / 算力瓶颈
+      weight: 3
+      pass_msg: '{industry} · 卡 AGI 瓶颈'
+      fail_msg: 不卡 AGI 瓶颈 · Altman 没特别多看
+    - rule_id: not_pure_consumer_app
+      name: 非纯消费应用
+      weight: 3
+      pass_msg: 非纯应用层 · 更深一层 · 抗 GPT-N 颠覆
+      fail_msg: '{industry} · 纯应用层 · 易被 GPT-N 颠覆'
+  andreessen:
+    count: 5
+    rules:
+    - rule_id: software_or_ai_native
+      name: 软件 / AI 原生公司
+      weight: 5
+      pass_msg: '{industry} · 软件/AI 原生赛道 · a16z 论文里的''吃掉世界''对象'
+      fail_msg: 非软件/AI 原生 · 不在 techno-optimist 射程
+    - rule_id: rev_growth_30
+      name: 营收增速 > 30%
+      weight: 4
+      pass_msg: 3y 营收增速 {rev_growth_3y:.0f}% · 增长曲线在 hyper 段
+      fail_msg: 3y 营收增速 {rev_growth_3y:.0f}% < 30 · 不够 hyper
+    - rule_id: network_effects
+      name: 网络效应 / 平台粘性
+      weight: 4
+      pass_msg: 护城河 {moat_total:.0f}/40 · 平台/网络效应可见
+      fail_msg: 护城河 {moat_total:.0f}/40 偏弱 · 没有网络效应锁定
+    - rule_id: market_size_huge
+      name: TAM 千亿美元级
+      weight: 3
+      pass_msg: TAM 巨大 · 给得起千倍空间
+      fail_msg: TAM 不够大 · 天花板低
+    - rule_id: founder_led
+      name: 创始人仍主导
+      weight: 3
+      pass_msg: 创始人仍掌舵 · founder mode
+      fail_msg: 创始人退场 · 失去 founder mode
+  asness:
+    count: 5
+    rules:
+    - rule_id: value_factor
+      name: '价值因子: PE / PB 双低'
+      weight: 4
+      pass_msg: PE {pe_ttm:.0f} + PB {pb:.1f} · 价值因子打分高
+      fail_msg: PE {pe_ttm:.0f} + PB {pb:.1f} · 价值因子打分低
+    - rule_id: quality_factor
+      name: '质量因子: 高 ROE + 低杠杆'
+      weight: 4
+      pass_msg: ROE {roe:.1f}% + 负债 {debt_ratio:.0f}% · 质量因子打分高
+      fail_msg: ROE {roe:.1f}% + 负债 {debt_ratio:.0f}% · 质量因子打分低
+    - rule_id: momentum_factor
+      name: '动量因子: 6-12 月跑赢'
+      weight: 3
+      pass_msg: YTD {ytd_return:.1f}% · MA200 之上 · 动量打分高
+      fail_msg: YTD {ytd_return:.1f}% · 动量不够
+    - rule_id: profitability_consistent
+      name: 盈利能力稳定
+      weight: 3
+      pass_msg: ROE 5y 最低 {roe_5y_min:.1f}% · 稳
+      fail_msg: ROE 5y 最低 {roe_5y_min:.1f}% · 不稳
+    - rule_id: not_lottery_ticket
+      name: 非彩票股
+      weight: 3
+      pass_msg: PE {pe_ttm:.0f} 在合理区 · 非彩票
+      fail_msg: PE 异常 · 彩票股特征 · Asness 论文常空
+  bj_cj:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  buffett:
+    count: 7
+    rules:
+    - rule_id: roe_5y_15
+      name: ROE 连续 5 年 > 15%
+      weight: 5
+      pass_msg: ROE 连续 5 年 > 15% (最低 {roe_5y_min:.1f}%)
+      fail_msg: ROE 5 年最低 {roe_5y_min:.1f}%，达标率仅 {roe_5y_above_15}/5
+    - rule_id: net_margin_15
+      name: 净利率 > 15%
+      weight: 3
+      pass_msg: 净利率 {net_margin:.1f}% 高质量
+      fail_msg: 净利率仅 {net_margin:.1f}%
+    - rule_id: debt_ratio_50
+      name: 资产负债率 < 50%
+      weight: 3
+      pass_msg: 资产负债率 {debt_ratio:.0f}% 保守
+      fail_msg: 资产负债率 {debt_ratio:.0f}% 偏高
+    - rule_id: fcf_positive
+      name: 自由现金流为正
+      weight: 4
+      pass_msg: 自由现金流 {fcf_margin:.0f}% 健康
+      fail_msg: 自由现金流不达标
+    - rule_id: moat_clear
+      name: 护城河清晰 (总分 ≥ 24/40)
+      weight: 4
+      pass_msg: 护城河 {moat_total:.0f}/40 可见
+      fail_msg: 护城河总分 {moat_total:.0f}/40 不够明确
+    - rule_id: safety_margin_pe
+      name: PE 在 5 年中位数以下
+      weight: 3
+      pass_msg: PE {pe} 在 5 年 {pe_quantile_5y} 分位
+      fail_msg: PE 已在 5 年 {pe_quantile_5y} 分位，缺乏安全边际
+    - rule_id: dividend_history
+      name: 连续 5 年分红
+      weight: 2
+      pass_msg: 连续 {consecutive_dividend_years} 年分红
+      fail_msg: 分红记录仅 {consecutive_dividend_years} 年
+  burry:
+    count: 5
+    rules:
+    - rule_id: not_in_bubble_basket
+      name: 非估值泡沫篮子
+      weight: 5
+      pass_msg: PE {pe_ttm:.0f} · PS {ps:.1f} · 未在 Burry 空头清单
+      fail_msg: PE {pe_ttm:.0f} · PS {ps:.1f} · 估值泡沫风险
+    - rule_id: insider_not_selling
+      name: 高管未在大规模减持
+      weight: 4
+      pass_msg: 近期无高管减持 · 内部信号 OK
+      fail_msg: 近期高管减持 · Burry 大空信号
+    - rule_id: debt_not_explosive
+      name: 债务可控
+      weight: 3
+      pass_msg: 负债率 {debt_ratio:.0f}% · 不爆雷
+      fail_msg: 负债率 {debt_ratio:.0f}% · 雷点
+    - rule_id: not_retail_mania
+      name: 无散户狂热
+      weight: 3
+      pass_msg: 散户占比 {retail_holding_pct:.0f}% · 未疯
+      fail_msg: 散户占比 {retail_holding_pct:.0f}% · meme 风险
+    - rule_id: fcf_real_not_eps
+      name: FCF 真实 · 不是会计利润
+      weight: 4
+      pass_msg: FCF 健康 {fcf_margin:.0f}% · 利润真实
+      fail_msg: FCF 弱 · 利润可能粉饰
+  chamath:
+    count: 5
+    rules:
+    - rule_id: disruptor_thesis
+      name: 颠覆性公司 thesis 明确
+      weight: 4
+      pass_msg: '{industry} · 颠覆性赛道 · Chamath 论文里的对象'
+      fail_msg: 传统行业 · 不在 disruption 列表
+    - rule_id: tam_centibillion
+      name: TAM 千亿美元+
+      weight: 4
+      pass_msg: TAM ≥ $100bn · 大池子
+      fail_msg: TAM 不够大 · 给不出 10x
+    - rule_id: path_to_profit
+      name: 盈利路径清晰
+      weight: 4
+      pass_msg: 毛利率 {gross_margin:.0f}% · 路径清晰
+      fail_msg: 毛利率 {gross_margin:.0f}% · 看不到盈利路径
+    - rule_id: not_a_meme
+      name: 非纯叙事 meme
+      weight: 3
+      pass_msg: 营收实在 · 不是纯故事
+      fail_msg: 营收过小 · 接近纯叙事 meme
+    - rule_id: transparent_metrics
+      name: 披露透明
+      weight: 3
+      pass_msg: 治理 {governance_score:.0f}/10 · 披露 OK
+      fail_msg: 治理 {governance_score:.0f}/10 · 不够透明
+  chanos:
+    count: 5
+    rules:
+    - rule_id: not_promotional_ceo
+      name: CEO 不张扬
+      weight: 4
+      pass_msg: CEO 不在 X/媒体过度推销
+      fail_msg: CEO 过度推销 · Chanos 经典空头信号
+    - rule_id: audited_clean
+      name: 审计无保留
+      weight: 5
+      pass_msg: 审计 clean · 无保留意见
+      fail_msg: 审计有保留意见 · 立即怀疑
+    - rule_id: cash_matches_eps
+      name: 现金匹配利润
+      weight: 5
+      pass_msg: OCF/净利 {ocf_to_net_income_ratio:.1f} · 比例合理
+      fail_msg: OCF/净利 {ocf_to_net_income_ratio:.1f} · 大幅背离 · 可能账面利润
+    - rule_id: not_china_concept
+      name: 非中概雷区
+      weight: 3
+      pass_msg: 非美上市中概 · 跳过 Chanos 黑名单
+      fail_msg: 美上市中概股 · 历史空头标的
+    - rule_id: debt_disclosure_clean
+      name: 债务披露清晰
+      weight: 3
+      pass_msg: 表外债务比例低 · 清晰
+      fail_msg: 表外债务 {off_balance_debt_ratio:.0%} · 雷
+  chen_xq:
+    count: 4
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  chengdu:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  dalio:
+    count: 3
+    rules:
+    - rule_id: rate_cycle_pos
+      name: 利率周期友好 (降息期)
+      weight: 4
+      pass_msg: '{macro_rate_cycle}'
+      fail_msg: 非降息周期
+    - rule_id: low_debt
+      name: 公司负债率低
+      weight: 3
+      pass_msg: 负债率 {debt_ratio:.0f}%
+      fail_msg: 负债率 {debt_ratio:.0f}% 偏高
+    - rule_id: dividend_income
+      name: 有股息 (全天候配置)
+      weight: 2
+      pass_msg: 股息率 {dividend_yield:.1f}%
+      fail_msg: 股息率 {dividend_yield:.1f}% 低
+  darvas:
+    count: 2
+    rules:
+    - rule_id: box_breakout
+      name: 处于趋势向上 (Stage 2)
+      weight: 5
+      pass_msg: Stage 2 突破
+      fail_msg: 非上升箱体
+    - rule_id: ma_support
+      name: 均线支撑
+      weight: 3
+      pass_msg: MA 支撑
+      fail_msg: MA 未支撑
+  dengxiaofeng:
+    count: 4
+    rules:
+    - rule_id: cycle_position
+      name: 产能周期位置好
+      weight: 3
+      pass_msg: 产能周期 {industry_lifecycle}
+      fail_msg: 周期位置不利
+    - rule_id: value_creation
+      name: 企业价值创造 (ROIC > 10%)
+      weight: 4
+      pass_msg: 价值创造 ROIC/ROE 达标
+      fail_msg: 价值创造不足
+    - rule_id: pe_reasonable
+      name: PE 不超过 35 (邓晓峰偏左侧)
+      weight: 3
+      pass_msg: PE {pe:.0f} 偏左侧符合邓晓峰风格
+      fail_msg: PE {pe:.0f} 过高 · 邓晓峰偏左侧出击
+    - rule_id: good_price
+      name: 恰当价格 (PE 分位 < 60)
+      weight: 3
+      pass_msg: PE 分位 {pe_quantile_5y}
+      fail_msg: PE 分位 {pe_quantile_5y} 偏贵
+  druck:
+    count: 3
+    rules:
+    - rule_id: liquidity_tailwind
+      name: 流动性拐点
+      weight: 3
+      pass_msg: 利率 {macro_rate_cycle}
+      fail_msg: 流动性不利
+    - rule_id: macro_theme
+      name: 宏观主题明确
+      weight: 3
+      pass_msg: '{industry_lifecycle}'
+      fail_msg: 无明确主题
+    - rule_id: high_conviction
+      name: 12-18 月后盈利可见 (研报共识)
+      weight: 4
+      pass_msg: 研报 2026 EPS 预期增长 {consensus_growth_to_2026:.0f}%
+      fail_msg: 未来增长不明确
+  duan:
+    count: 5
+    rules:
+    - rule_id: good_business
+      name: 生意对 (净利率 > 15% + ROE > 10%)
+      weight: 5
+      pass_msg: 净利率 {net_margin:.1f}% · ROE {roe_latest:.1f}%
+      fail_msg: 生意质量一般
+    - rule_id: good_people
+      name: 人对 (无质押 + 无违规)
+      weight: 4
+      pass_msg: 治理干净
+      fail_msg: 治理有瑕疵
+    - rule_id: good_price
+      name: 价格对 (PE 分位 < 50)
+      weight: 4
+      pass_msg: PE {pe_quantile_5y} 分位
+      fail_msg: 价格不对，PE {pe_quantile_5y} 分位
+    - rule_id: pe_not_expensive
+      name: PE 不超过 40 (段永平价格红线)
+      weight: 3
+      pass_msg: PE {pe:.0f} 在段永平舒适区
+      fail_msg: PE {pe:.0f} 太贵 · 段永平历史买入都是相对便宜时
+    - rule_id: long_term_clear
+      name: 10 年看得懂 (护城河 + 成熟业务)
+      weight: 3
+      pass_msg: 商业模式可见 10 年
+      fail_msg: 10 年后看不清
+  fang_xx:
+    count: 2
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  fengliu:
+    count: 3
+    rules:
+    - rule_id: good_odds
+      name: 赔率好 (PE 分位 < 40 或大回撤过)
+      weight: 4
+      pass_msg: PE 分位 {pe_quantile_5y} · 回撤 {max_drawdown_1y:.0f}%
+      fail_msg: 赔率不够
+    - rule_id: expectation_gap
+      name: 预期差 (研报目标价与现价差 > 15%)
+      weight: 3
+      pass_msg: 预期差 {upside_to_target:.0f}%
+      fail_msg: 预期差不大
+    - rule_id: common_sense
+      name: 符合常识 (安全 + 正现金流)
+      weight: 2
+      pass_msg: 常识判断 OK
+      fail_msg: 常识有疑问
+  fisher:
+    count: 5
+    rules:
+    - rule_id: industry_growing
+      name: 行业有市场潜力
+      weight: 3
+      pass_msg: '{industry_lifecycle} 有潜力'
+      fail_msg: 行业不在成长期
+    - rule_id: profitability
+      name: 盈利能力优秀
+      weight: 3
+      pass_msg: 净利率 {net_margin:.1f}% 优秀
+      fail_msg: 净利率 {net_margin:.1f}% 一般
+    - rule_id: moat_quality
+      name: 质量壁垒 (护城河 ≥ 6 avg)
+      weight: 3
+      pass_msg: 护城河总分 {moat_total:.0f}
+      fail_msg: 护城河不足
+    - rule_id: sell_side_confirm
+      name: 卖方研报多数推荐
+      weight: 2
+      pass_msg: 研报买入率 {buy_rating_pct:.0f}%
+      fail_msg: 研报买入率仅 {buy_rating_pct:.0f}%
+    - rule_id: growth_sustainable
+      name: 营收 3 年 CAGR > 15%
+      weight: 3
+      pass_msg: 营收 3Y CAGR {revenue_growth_3y_cagr:.1f}%
+      fail_msg: 营收 3Y CAGR 仅 {revenue_growth_3y_cagr:.1f}%
+  fs_wyj:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  gann:
+    count: 2
+    rules:
+    - rule_id: trend_up
+      name: 趋势向上
+      weight: 4
+      pass_msg: 趋势向上
+      fail_msg: 趋势不利
+    - rule_id: volatility_normal
+      name: 波动率正常 (< 60%)
+      weight: 2
+      pass_msg: 年化波动 {volatility_1y:.0f}%
+      fail_msg: 波动 {volatility_1y:.0f}% 过高
+  gerstner:
+    count: 5
+    rules:
+    - rule_id: ai_or_cloud_native
+      name: AI / 云原生 / 算力链
+      weight: 5
+      pass_msg: '{industry} · AI/云算力赛道 · Altimeter 主战场'
+      fail_msg: 非 AI/云赛道 · Gerstner 不重仓
+    - rule_id: revenue_acceleration
+      name: 营收加速 (非匀速)
+      weight: 4
+      pass_msg: 同比 {rev_growth_yoy:.0f}% > 3y avg {rev_growth_3y:.0f}% · 加速中
+      fail_msg: 增速持平或减速 · 不是加速段
+    - rule_id: rule_of_40
+      name: Rule of 40
+      weight: 4
+      pass_msg: 增速 + 净利率 = {rev_growth_3y:.0f}+{net_margin:.0f} ≥ 40 · 优质 SaaS
+      fail_msg: 增速 {rev_growth_3y:.0f} + 利率 {net_margin:.0f} < 40 · 不达标
+    - rule_id: category_leader
+      name: 赛道前三
+      weight: 3
+      pass_msg: '行业排名 #{industry_rank} · category leader'
+      fail_msg: '行业排名 #{industry_rank} · 非头部'
+    - rule_id: expensive_but_growing
+      name: 估值高但增长撑得起
+      weight: 3
+      pass_msg: PEG {peg:.1f} or 增速 {rev_growth_3y:.0f}% · 贵但合理
+      fail_msg: PEG {peg:.1f} 偏贵 + 增速不够 · 不值这个价
+  ghzw:
+    count: 6
+    rules:
+    - rule_id: mainline_theme
+      name: 题材主线确认（板块热度+催化）
+      weight: 5
+      pass_msg: 主线题材+催化齐备 · 热度 {sentiment_heat:.0f} · 复盘三问能答上
+      fail_msg: 不在当前主线上 · 没有题材催化 · 我只做主线（10 年 2010 只票全是轮动出来的）
+    - rule_id: limit_up_gene
+      name: 涨停基因 / 龙虎活跃
+      weight: 4
+      pass_msg: 近 30 天龙虎/涨停活跃 {lhb_30d_count:.0f} 次 · 有接力土壤
+      fail_msg: 无涨停基因 · 接力没有抓手
+    - rule_id: strong_tape
+      name: 盘口强度（Stage 2 + 量能配合）
+      weight: 4
+      pass_msg: Stage 2 + 承接好 · 平盘就敢干
+      fail_msg: 盘口不强 · 弱转强没确认 · 等盘面给答案
+    - rule_id: low_position_logic
+      name: 逻辑硬的低位票
+      weight: 3
+      pass_msg: 距年高 {pct_from_year_high:.0f}% · 低位+逻辑硬=爆发力足（清水源/冀中能源式补涨）
+      fail_msg: 位置不低或逻辑不硬 · 高位接力六分之一概率不满仓搞
+    - rule_id: era_carrier
+      name: 时代情绪载体（格局票判定）
+      weight: 3
+      pass_msg: '{industry} · 时代性题材 · 能看三五倍的票为什么恐高 为什么不格局'
+      fail_msg: 非时代级题材 · 做短可以 · 谈不上格局
+    - rule_id: liquidity_exit
+      name: 流动性可进出（成交活跃）
+      weight: 2
+      pass_msg: 成交活跃 · 出得来货
+      fail_msg: 流动性差 · 第一重仓常打五成 · 出不来货的票不碰
+  graham:
+    count: 6
+    rules:
+    - rule_id: pe_under_15
+      name: PE < 15
+      weight: 3
+      pass_msg: PE {pe} < 15 达标
+      fail_msg: PE {pe} 高于 15
+    - rule_id: pb_under_1_5
+      name: PB < 1.5
+      weight: 3
+      pass_msg: PB {pb} < 1.5 达标
+      fail_msg: PB {pb} 高于 1.5
+    - rule_id: pe_pb_22_5
+      name: PE × PB < 22.5 (格雷厄姆 22.5 定律)
+      weight: 3
+      pass_msg: PE×PB = {pe_x_pb:.1f} < 22.5 ✓
+      fail_msg: PE×PB = {pe_x_pb:.1f} 超 22.5 红线
+    - rule_id: current_ratio_2
+      name: 流动比率 > 2
+      weight: 2
+      pass_msg: 流动比率 {current_ratio:.1f}
+      fail_msg: 流动比率 {current_ratio:.1f} < 2
+    - rule_id: profit_10y
+      name: 连续 10 年盈利
+      weight: 3
+      pass_msg: 连续 {consecutive_profit_years} 年盈利
+      fail_msg: 连续盈利仅 {consecutive_profit_years} 年
+    - rule_id: dividend_history
+      name: 连续分红
+      weight: 2
+      pass_msg: 连续 {consecutive_dividend_years} 年分红
+      fail_msg: 分红记录不够
+  gu_bl:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  gurley:
+    count: 5
+    rules:
+    - rule_id: marketplace_or_saas
+      name: marketplace / SaaS / B2B 平台
+      weight: 5
+      pass_msg: '{industry} · marketplace/SaaS · Gurley 主战场'
+      fail_msg: 非 marketplace/SaaS · 偏离 Gurley 射程
+    - rule_id: unit_economics_positive
+      name: 单位经济为正
+      weight: 5
+      pass_msg: 毛利率 {gross_margin:.0f}% + 净利率 {net_margin:.1f}% · 单位经济清晰
+      fail_msg: 毛利率 {gross_margin:.0f}% / 净利率 {net_margin:.1f}% · 单位经济不健康
+    - rule_id: magnitude_of_demand
+      name: 需求强度足
+      weight: 4
+      pass_msg: 3y 营收增速 {rev_growth_3y:.0f}% · 需求强度真实
+      fail_msg: 增速不足 · magnitude of demand 不够
+    - rule_id: burn_multiple_ok
+      name: 烧钱倍数合理
+      weight: 3
+      pass_msg: FCF 健康 · 不是无底洞烧钱模式
+      fail_msg: FCF 黑洞 · burn multiple 不可持续
+    - rule_id: valuation_reasonable
+      name: 估值不脱离基本面
+      weight: 3
+      pass_msg: EV/Rev = {ev_to_revenue:.1f}x · 估值有锚
+      fail_msg: EV/Rev = {ev_to_revenue:.1f}x · 已脱离锚
+  hu_jl:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  jensen_huang:
+    count: 5
+    rules:
+    - rule_id: ai_compute_demand
+      name: AI 算力需求强相关
+      weight: 5
+      pass_msg: '{industry} · 在 AI 算力链上 · Jensen 重点'
+      fail_msg: 不在 AI 算力链 · Jensen 没视角
+    - rule_id: cuda_ecosystem_proxy
+      name: CUDA / 生态绑定
+      weight: 4
+      pass_msg: 生态绑定深 · 护城河 {moat_total:.0f}/40
+      fail_msg: 非生态核心 · 容易被替代
+    - rule_id: data_center_capex_beneficiary
+      name: 数据中心资本开支受益
+      weight: 4
+      pass_msg: 同比 {rev_growth_yoy:.0f}% · 数据中心 Capex 直接受益
+      fail_msg: 增速 {rev_growth_yoy:.0f}% · 没吃到 Capex 红利
+    - rule_id: gross_margin_strong
+      name: 毛利率 ≥ 50%
+      weight: 3
+      pass_msg: 毛利率 {gross_margin:.0f}% · 定价权强
+      fail_msg: 毛利率 {gross_margin:.0f}% · 缺定价权
+    - rule_id: light_speed_moore_compliant
+      name: 光速摩尔定律节奏
+      weight: 3
+      pass_msg: R&D 强度 {rd_intensity:.0f}% · 迭代节奏 OK
+      fail_msg: R&D 强度 {rd_intensity:.0f}% · 跟不上 Jensen 节奏
+  jiao_yy:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  klarman:
+    count: 3
+    rules:
+    - rule_id: margin_of_safety
+      name: 内在价值折扣 > 30%
+      weight: 5
+      pass_msg: DCF 内在值溢价 {safety_margin:.0f}%
+      fail_msg: 无 30% 安全边际
+    - rule_id: downside_protected
+      name: 负债率低 + 现金流正
+      weight: 4
+      pass_msg: 下行风险可控
+      fail_msg: 下行保护不足
+    - rule_id: catalyst_clear
+      name: 有明确催化剂
+      weight: 3
+      pass_msg: 近期催化剂 {recent_events_count} 个
+      fail_msg: 缺乏明确催化剂
+  lasa:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  liu_sh:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  liuyi_zl:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  livermore:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: 处于 Stage 2 上升期
+      weight: 5
+      pass_msg: Stage 2 上升
+      fail_msg: Stage {stage_num} 非上升
+    - rule_id: ma_bull
+      name: 均线多头排列
+      weight: 3
+      pass_msg: 均线多头
+      fail_msg: 均线非多头
+    - rule_id: volume_confirm
+      name: 接近高点但未超买
+      weight: 3
+      pass_msg: 接近高点未超买
+      fail_msg: 位置不利
+  lynch:
+    count: 6
+    rules:
+    - rule_id: peg_ideal
+      name: PEG < 1 (林奇理想值)
+      weight: 5
+      pass_msg: PEG ≈ {pe}/{revenue_growth_latest:.0f} < 1 (林奇理想)
+      fail_msg: PEG 未进入林奇理想区间 (< 1)
+    - rule_id: peg_acceptable
+      name: PEG 1-1.5 (临界接受)
+      weight: 3
+      pass_msg: PEG ≈ {pe}/{revenue_growth_latest:.0f} · 临界接受
+      fail_msg: PEG 不在 1-1.5 临界区
+    - rule_id: pe_not_rolls_royce
+      name: PE < 40 (林奇警戒线)
+      weight: 3
+      pass_msg: PE {pe:.0f} 在舒适区
+      fail_msg: PE {pe:.0f} > 40 · 林奇警戒（Rolls Royce 不是必要品）
+    - rule_id: fast_grower_zone
+      name: 营收增速 20-50% (林奇 fast grower sweet spot)
+      weight: 3
+      pass_msg: 营收增速 {revenue_growth_latest:.0f}% · fast grower
+      fail_msg: 增速 {revenue_growth_latest:.0f}% 超出 20-50% 区间
+    - rule_id: understandable
+      name: 行业好懂
+      weight: 2
+      pass_msg: 行业易理解
+      fail_msg: ''
+    - rule_id: research_support
+      name: 研报覆盖中性偏上
+      weight: 2
+      pass_msg: '{research_coverage:.0f} 家研报 · 买入 {buy_rating_pct:.0f}%'
+      fail_msg: 研报支持不够
+  mao_lb:
+    count: 2
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  marks:
+    count: 3
+    rules:
+    - rule_id: market_fear
+      name: 市场未贪婪 (情绪 < 60)
+      weight: 4
+      pass_msg: 情绪温度 {sentiment_heat:.0f}
+      fail_msg: 情绪温度 {sentiment_heat:.0f} 偏高
+    - rule_id: cheap_vs_history
+      name: 历史估值便宜
+      weight: 4
+      pass_msg: PE {pe_quantile_5y} 分位
+      fail_msg: PE {pe_quantile_5y} 分位不便宜
+    - rule_id: risk_priced_in
+      name: 风险已定价 (回撤过)
+      weight: 2
+      pass_msg: 最大回撤 {max_drawdown_1y:.0f}%
+      fail_msg: 未充分回撤
+  minervini:
+    count: 5
+    rules:
+    - rule_id: stage_2_only
+      name: 严格 Stage 2 (SEPA 核心)
+      weight: 5
+      pass_msg: Stage 2 ✓
+      fail_msg: 不在 Stage 2，不碰
+    - rule_id: ma_stack
+      name: MA 多头堆叠
+      weight: 4
+      pass_msg: MA 堆叠
+      fail_msg: MA 未堆叠
+    - rule_id: near_high
+      name: 距 52 周高点 < 25%
+      weight: 3
+      pass_msg: 距高点 {pct_from_60d_high:.0f}%
+      fail_msg: 距高点 {pct_from_60d_high:.0f}% 过远
+    - rule_id: ytd_strong
+      name: YTD 相对强度 > 0
+      weight: 2
+      pass_msg: YTD +{ytd_return:.0f}%
+      fail_msg: YTD {ytd_return:.0f}% 弱
+    - rule_id: not_overbought
+      name: RSI 未严重超买 (< 80)
+      weight: 2
+      pass_msg: RSI {rsi:.0f}
+      fail_msg: RSI {rsi:.0f} 严重超买
+  munger:
+    count: 5
+    rules:
+    - rule_id: simple_business
+      name: 商业模式简单可懂 (主营 ≤ 3 类)
+      weight: 2
+      pass_msg: 商业模式相对清晰
+      fail_msg: —
+    - rule_id: moat_strong
+      name: 护城河强 (总分 ≥ 28)
+      weight: 5
+      pass_msg: 护城河 {moat_total:.0f}/40 强
+      fail_msg: 护城河 {moat_total:.0f}/40 不够宽
+    - rule_id: financial_strength
+      name: 财务稳健 (低负债+正现金流)
+      weight: 4
+      pass_msg: 低负债 + 正现金流
+      fail_msg: 财务质量可疑
+    - rule_id: wait_for_price
+      name: 估值有安全边际 (PE 分位 < 40)
+      weight: 4
+      pass_msg: PE 分位 {pe_quantile_5y} 够便宜
+      fail_msg: PE 分位 {pe_quantile_5y}，等更便宜
+    - rule_id: psych_no_mania
+      name: 情绪未过热 (trap 安全)
+      weight: 2
+      pass_msg: 市场情绪理性
+      fail_msg: 市场情绪过热
+  musk:
+    count: 5
+    rules:
+    - rule_id: first_principles_industry
+      name: 第一性原理能颠覆的赛道
+      weight: 5
+      pass_msg: '{industry} · 适合第一性原理打法'
+      fail_msg: '{industry} · 不是 Musk 第一性能颠覆的'
+    - rule_id: vertical_integration
+      name: 垂直整合度高
+      weight: 4
+      pass_msg: 垂直整合明显 · 成本结构可控
+      fail_msg: 外包/松散 · 不是 Musk 风格
+    - rule_id: manufacturing_scale
+      name: 制造规模 / 量产
+      weight: 4
+      pass_msg: 营收 ≥ 100 亿 · 已进入量产阶段
+      fail_msg: 营收太小 · 量产规模未达
+    - rule_id: not_legacy_oem
+      name: 非传统 OEM
+      weight: 3
+      pass_msg: 非传统 OEM · 在变革侧
+      fail_msg: '{industry} · 传统 OEM · Musk 看空'
+    - rule_id: ceo_visible
+      name: 管理层敢公开 thesis
+      weight: 3
+      pass_msg: 管理层有声量 · 能讲清 thesis
+      fail_msg: 管理层沉默 · 不在 Musk 偏好
+  naval:
+    count: 5
+    rules:
+    - rule_id: permissionless_leverage
+      name: 可复制的杠杆 (代码/媒体/资本)
+      weight: 5
+      pass_msg: '{industry} · 代码/媒体杠杆型业务'
+      fail_msg: 重资产/重服务 · 缺可复制杠杆
+    - rule_id: specific_knowledge
+      name: 独特知识 / 不可教授
+      weight: 4
+      pass_msg: 护城河 {moat_total:.0f}/40 · 来自 specific knowledge
+      fail_msg: 护城河 {moat_total:.0f}/40 · 谁都能干
+    - rule_id: long_holding_horizon
+      name: 适合 10 年+ 持有
+      weight: 4
+      pass_msg: ROE 持续 · 长期复利的标的
+      fail_msg: ROE 不持续 · 短期生意
+    - rule_id: not_zero_sum
+      name: 正和游戏
+      weight: 3
+      pass_msg: 非零和游戏 · 创造真实价值
+      fail_msg: 零和/负和游戏 · 不在 Naval 哲学里
+    - rule_id: compound_interest
+      name: 复利曲线清晰
+      weight: 3
+      pass_msg: 3y 净利增速 {net_profit_growth_3y:.0f}% · 复利可见
+      fail_msg: 净利不复利 · 不在长期主义清单
+  ningbo_st:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  oneill:
+    count: 6
+    rules:
+    - rule_id: c_eps_growth
+      name: 'C: 季度 EPS 同比 > 25%'
+      weight: 3
+      pass_msg: 净利增速 {net_profit_growth_latest:.0f}%
+      fail_msg: 净利增速 {net_profit_growth_latest:.0f}% < 25%
+    - rule_id: a_annual_growth
+      name: 'A: 年度 EPS 增长 > 20%'
+      weight: 3
+      pass_msg: 3Y CAGR {revenue_growth_3y_cagr:.1f}%
+      fail_msg: 年化增速不够
+    - rule_id: n_near_high
+      name: 'N: 接近 52 周新高'
+      weight: 2
+      pass_msg: 距 60 日高点 {pct_from_60d_high:.1f}%
+      fail_msg: 距 60 日高点 {pct_from_60d_high:.1f}%
+    - rule_id: l_industry_leader
+      name: 'L: 行业领先 (industry 成长期)'
+      weight: 2
+      pass_msg: 行业 {industry_lifecycle}
+      fail_msg: 行业非成长期
+    - rule_id: i_institutional
+      name: 'I: 机构持股增加 (有基金经理持仓)'
+      weight: 2
+      pass_msg: '{fund_manager_count} 位基金经理持仓'
+      fail_msg: 机构持仓稀薄
+    - rule_id: m_market_trend
+      name: 'M: 个股趋势向上 (Stage 2)'
+      weight: 3
+      pass_msg: Stage 2 上升
+      fail_msg: 非 Stage 2
+  robertson:
+    count: 2
+    rules:
+    - rule_id: best_in_class
+      name: 同行业最强 (排名前 2)
+      weight: 4
+      pass_msg: 行业排名第 {industry_rank}
+      fail_msg: 非行业领先
+    - rule_id: fundamentals_strong
+      name: 基本面强
+      weight: 3
+      pass_msg: ROE {roe_latest:.1f}% 净利率 {net_margin:.1f}%
+      fail_msg: 基本面平庸
+  saylor:
+    count: 5
+    rules:
+    - rule_id: btc_or_digital_asset_exposure
+      name: BTC / 数字资产敞口
+      weight: 5
+      pass_msg: '{industry} · 直接 BTC/数字资产敞口'
+      fail_msg: 无 BTC 敞口 · Saylor 不看
+    - rule_id: treasury_strategy_signal
+      name: 财库策略 / 抗通胀资产
+      weight: 4
+      pass_msg: 财库现金/BTC 充裕 · 抗通胀资产配置
+      fail_msg: 财库策略不明显 · Saylor 不感兴趣
+    - rule_id: not_just_eps_play
+      name: 非 EPS 游戏
+      weight: 3
+      pass_msg: 营收非零 · 不是纯 EPS 财技公司
+      fail_msg: 营收过小 · 纯 EPS 财技 · Saylor 看空
+    - rule_id: hard_money_thesis
+      name: 硬通货叙事相符
+      weight: 3
+      pass_msg: 负债率 {debt_ratio:.0f}% · 可以叠 BTC 杠杆
+      fail_msg: 负债率 {debt_ratio:.0f}% · 杠杆已满
+    - rule_id: fiat_devaluation_beneficiary
+      name: 法币贬值受益方
+      weight: 3
+      pass_msg: '{industry} · 法币贬值受益'
+      fail_msg: 不在法币贬值受益清单
+  serenity:
+    count: 5
+    rules:
+    - rule_id: ai_chain_hit
+      name: 产品处于 AI 产业链关键环节
+      weight: 5
+      pass_msg: 命中 AI 链卡点 {ai_chain_keywords}
+      fail_msg: 不在 AI 产业链上 —— 对我没有意义
+    - rule_id: chokepoint_strong
+      name: 卡位评级强 (chokepoint ≥ 70)
+      weight: 5
+      pass_msg: AI 卡位分 {ai_chokepoint_score} —— 卡住脖子了
+      fail_msg: AI 卡位分仅 {ai_chokepoint_score}，卡位不够硬
+    - rule_id: irreplaceable
+      name: 上游不可替代 (切换+规模壁垒高)
+      weight: 5
+      pass_msg: 切换成本+规模壁垒高，难被替代 (No substrate, no device)
+      fail_msg: 可替代性偏高，三家都能供，不是真瓶颈
+    - rule_id: smallcap_elastic
+      name: 中小市值高弹性 (市值 < 300 亿)
+      weight: 4
+      pass_msg: 市值 {market_cap_yi:.0f} 亿，瓶颈兑现弹性大、grossly mispriced
+      fail_msg: 市值 {market_cap_yi:.0f} 亿偏大或不在链上，弹性有限
+    - rule_id: demand_inflection
+      name: 需求拐点信号 (政策/催化/行业高增)
+      weight: 3
+      pass_msg: 需求侧出现拐点信号，机构 rotation 将至
+      fail_msg: 暂无明确需求拐点 / 硬验证
+  shaw:
+    count: 4
+    rules:
+    - rule_id: quality_factor
+      name: 质量因子 (ROE > 12%)
+      weight: 3
+      pass_msg: ROE {roe_latest:.1f}% 质量好
+      fail_msg: 质量因子弱
+    - rule_id: value_factor
+      name: 价值因子 (PE 分位 < 60)
+      weight: 2
+      pass_msg: PE 分位 {pe_quantile_5y}
+      fail_msg: 价值因子差
+    - rule_id: momentum_factor
+      name: 动量因子 (Stage 2)
+      weight: 2
+      pass_msg: Stage 2 动量
+      fail_msg: 动量不足
+    - rule_id: growth_factor
+      name: 成长因子 (3Y CAGR > 15%)
+      weight: 2
+      pass_msg: 3Y CAGR {revenue_growth_3y_cagr:.1f}%
+      fail_msg: 成长因子弱
+  simons:
+    count: 2
+    rules:
+    - rule_id: statistical_edge
+      name: 统计信号 (近 1 年正收益)
+      weight: 3
+      pass_msg: YTD +{ytd_return:.0f}%
+      fail_msg: YTD 负收益
+    - rule_id: volatility_tradeable
+      name: 波动率可交易
+      weight: 2
+      pass_msg: 波动 {volatility_1y:.0f}% 适合
+      fail_msg: 波动不适合
+  soros:
+    count: 4
+    rules:
+    - rule_id: sentiment_long_reflex
+      name: 研报目标价显著高于现价 > 10% (做多反身性机会)
+      weight: 4
+      pass_msg: 研报目标涨幅 {upside_to_target:.0f}% · 市场过度悲观 · 做多反身性
+      fail_msg: 价格不低于基本面共识 · 无做多反身性空间
+    - rule_id: sentiment_short_reflex_penalty
+      name: 研报目标价低于现价 > 15% (做空反身性 · 做多方减分)
+      weight: 4
+      pass_msg: 研报目标涨幅 {upside_to_target:.0f}% · 未到狂热
+      fail_msg: 研报目标涨幅 {upside_to_target:.0f}% · 市场过度狂热 · 索罗斯会考虑做空
+    - rule_id: macro_tailwind
+      name: 宏观环境配合
+      weight: 3
+      pass_msg: 利率周期 {macro_rate_cycle}
+      fail_msg: 宏观中性
+    - rule_id: trend_clear
+      name: Stage 2 有趋势
+      weight: 3
+      pass_msg: Stage 2 趋势确认
+      fail_msg: 无明确趋势
+  sun_ge:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  sunan:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  templeton:
+    count: 3
+    rules:
+    - rule_id: pe_extreme_low
+      name: PE 在 5 年低位 (分位 < 25)
+      weight: 5
+      pass_msg: PE 在 5 年 {pe_quantile_5y} 分位 (历史低位)
+      fail_msg: PE 分位 {pe_quantile_5y}，离悲观点还远
+    - rule_id: vs_industry_cheap
+      name: 相对同行便宜
+      weight: 3
+      pass_msg: PE 较同行均值低 {vs_peer_avg_pe:.0f}%
+      fail_msg: PE 高于同行均值
+    - rule_id: not_crowded
+      name: 市场情绪未亢奋
+      weight: 3
+      pass_msg: 热度 {sentiment_heat:.0f} 低位
+      fail_msg: 市场热度 {sentiment_heat:.0f} 偏高
+  thiel:
+    count: 3
+    rules:
+    - rule_id: monopoly_leader
+      name: 行业垄断地位 (护城河 ≥ 28)
+      weight: 5
+      pass_msg: 护城河 {moat_total:.0f}/40
+      fail_msg: 垄断度不够
+    - rule_id: network_effect
+      name: 网络效应 ≥ 7
+      weight: 3
+      pass_msg: 网络效应 {moat_network:.0f}/10
+      fail_msg: 网络效应 {moat_network:.0f}/10 弱
+    - rule_id: scale_advantage
+      name: 规模优势 ≥ 7
+      weight: 3
+      pass_msg: 规模优势 {moat_scale:.0f}/10
+      fail_msg: 规模优势不足
+  thorp:
+    count: 2
+    rules:
+    - rule_id: positive_ev
+      name: 正期望值 (研报目标溢价 > 10%)
+      weight: 4
+      pass_msg: 目标溢价 {upside_to_target:.0f}% → EV > 0
+      fail_msg: EV 接近零
+    - rule_id: kelly_ok
+      name: 凯利公式仓位可行 (波动 < 50%)
+      weight: 2
+      pass_msg: 波动可控
+      fail_msg: 波动过大
+  wang_zr:
+    count: 2
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  wood:
+    count: 4
+    rules:
+    - rule_id: s_curve
+      name: 行业处于 S 曲线拐点 (TAM > 20%/年)
+      weight: 5
+      pass_msg: 行业增速 {industry_growth:.0f}% — S 曲线拐点
+      fail_msg: 行业增速 {industry_growth:.0f}% < 20%，增长太慢
+    - rule_id: innovation_platform
+      name: 属于 ARK 颠覆式创新平台
+      weight: 5
+      pass_msg: 🔮 属于颠覆式创新平台 — 这是我们的菜！
+      fail_msg: 不在 ARK 五大创新平台范畴
+    - rule_id: revenue_acceleration
+      name: 营收加速或高增长
+      weight: 3
+      pass_msg: 3 年营收复合 {rev_growth_3y:.0f}% 高速增长
+      fail_msg: 营收增速 {rev_growth_3y:.0f}% 不够颠覆
+    - rule_id: long_term_view
+      name: 长期视角 (5 年改变游戏规则)
+      weight: 2
+      pass_msg: 短期波动可承受，长期逻辑不变
+      fail_msg: 1Y 回撤 {max_drawdown_1y:.0f}% 过大，即使颠覆也要风控
+  xiao_ey:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+    - rule_id: fundamentals_ok
+      name: 基本面辅助选股 (ROE > 10%)
+      weight: 3
+      pass_msg: ROE {roe_latest:.1f}%
+      fail_msg: 基本面不达标
+  xiao_xian:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  xiezhiyu:
+    count: 2
+    rules:
+    - rule_id: garp_balance
+      name: PEG 在 1-2 之间 (成长和估值平衡)
+      weight: 4
+      pass_msg: PEG 合理
+      fail_msg: PEG 失衡
+    - rule_id: growth_minimum
+      name: 增速 > 10%
+      weight: 2
+      pass_msg: 营收增速 {revenue_growth_latest:.1f}%
+      fail_msg: 增速不够
+  xin_dd:
+    count: 2
+    rules:
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  yangjia:
+    count: 3
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  zhang_lei:
+    count: 5
+    rules:
+    - rule_id: long_runway_industry
+      name: 赛道 10 年+ 跑道
+      weight: 5
+      pass_msg: '{industry} · 长跑道赛道 · 高瓴主战场'
+      fail_msg: '{industry} · 偏短周期 · 不在高瓴 thesis'
+    - rule_id: category_leader_moat
+      name: 细分龙头 + 护城河
+      weight: 5
+      pass_msg: '行业 #{industry_rank} · 护城河 {moat_total:.0f}/40 · 做时间朋友的对象'
+      fail_msg: 非细分龙头或护城河弱 · 不入 portfolio
+    - rule_id: founder_aligned
+      name: 创始人长期主义对齐
+      weight: 4
+      pass_msg: 创始人持股/在位 · 时间朋友能成为朋友
+      fail_msg: 创始人退场 · 失去长期对齐
+    - rule_id: compounder_track_record
+      name: 复利 track record
+      weight: 4
+      pass_msg: ROE 5y / 净利 3y 复利 · 历史可验证
+      fail_msg: 复利 track record 不足
+    - rule_id: not_just_cyclical
+      name: 非纯周期
+      weight: 3
+      pass_msg: 非纯周期 · 适合做时间朋友
+      fail_msg: '{industry} · 纯周期 · 不是高瓴的菜'
+  zhang_mz:
+    count: 4
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  zhangkun:
+    count: 4
+    rules:
+    - rule_id: roe_persistent
+      name: ROE 持续 > 15% (5 年 ≥ 3 次)
+      weight: 5
+      pass_msg: ROE 5 年 {roe_5y_above_15}/5 次 > 15%
+      fail_msg: ROE 持续性 {roe_5y_above_15}/5
+    - rule_id: pricing_power
+      name: 定价权 (净利率 > 18%)
+      weight: 3
+      pass_msg: 净利率 {net_margin:.1f}% 有定价权
+      fail_msg: 净利率 {net_margin:.1f}% 无定价权
+    - rule_id: moat_brand
+      name: 品牌/无形资产壁垒
+      weight: 3
+      pass_msg: 无形资产 {moat_intangible:.0f}/10
+      fail_msg: 品牌壁垒不强
+    - rule_id: pe_discipline
+      name: PE 不超过 40 (张坤估值纪律)
+      weight: 3
+      pass_msg: PE {pe:.0f} 符合张坤估值纪律
+      fail_msg: PE {pe:.0f} 超出张坤历史持仓估值上限
+  zhao_lg:
+    count: 4
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够
+  zhushaoxing:
+    count: 3
+    rules:
+    - rule_id: long_term_growth
+      name: 长期成长 (3Y CAGR > 15%)
+      weight: 4
+      pass_msg: 3Y CAGR {revenue_growth_3y_cagr:.1f}%
+      fail_msg: 长期成长不足
+    - rule_id: industry_momentum
+      name: 行业处于成长期
+      weight: 3
+      pass_msg: 行业 {industry_lifecycle}
+      fail_msg: 行业非成长期
+    - rule_id: low_turnover_fit
+      name: 低换手适配 (波动 < 50%)
+      weight: 2
+      pass_msg: 波动 {volatility_1y:.0f}% 适合长持
+      fail_msg: 波动过大
+  zuoshou:
+    count: 4
+    rules:
+    - rule_id: stage_2
+      name: Stage 2 上升
+      weight: 3
+      pass_msg: Stage 2 上升中
+      fail_msg: 不在 Stage 2
+    - rule_id: lhb_hot
+      name: 近 30 天龙虎榜有热度
+      weight: 3
+      pass_msg: 30 天上榜 {lhb_30d_count:.0f} 次
+      fail_msg: 近 30 天未上榜
+    - rule_id: top_of_sector
+      name: 行业领先 (排名前 3)
+      weight: 2
+      pass_msg: 行业第 {industry_rank}
+      fail_msg: 非行业龙头
+    - rule_id: sentiment_hot
+      name: 舆情热度 > 50
+      weight: 2
+      pass_msg: 热度 {sentiment_heat:.0f}
+      fail_msg: 热度 {sentiment_heat:.0f} 不够

@@ -86,6 +86,22 @@ FACTOR_FUNCS = {
 }
 
 
+# 国泰君安 Alpha191（191 条短周期价量因子）接入统一引擎：
+#   公式与元数据在 config/alpha191_factors.yaml（数据驱动，改因子不改代码）；
+#   只把"仅用 CLOSE"的因子接成 closeseries 契约（49 条），需要 OHLCV/指数的因子
+#   走 factors.alpha191.engine.compute（面板口径），不硬塞进单序列契约。
+#   方向未评估：不进 DEFAULT_DIRECTION  compute_factor_panel 默认跳过（不擅自定方向）。
+#     评估定型后，在 config/params.yaml 的 factors.direction 段声明方向即可启用。
+try:
+    from factors.alpha191.engine import close_only_funcs as _alpha191_close_funcs
+    _alpha191 = _alpha191_close_funcs()
+    FACTOR_FUNCS.update(_alpha191)
+    ALPHA191_FUNCS = _alpha191
+except Exception as _e:                      # 目录缺失/依赖异常不拖垮主引擎
+    ALPHA191_FUNCS = {}
+    print(f"[warn] Alpha191 因子未接入：{type(_e).__name__}: {_e}")
+
+
 # ============================================================
 # 2. 因子面板 + 方向化（统一入口，回测/实盘共用）
 # ============================================================

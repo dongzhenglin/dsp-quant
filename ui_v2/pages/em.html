@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 东方财富</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  .em-cmd { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid #2a2a30; border-radius:8px; margin:8px 0; background:#17171c; }
+  .em-cmd code { flex:1; font:12.5px/1.6 Consolas,monospace; color:#d4d4d8; white-space:pre-wrap; word-break:break-all; }
+  .em-note { color:#a1a1aa; font-size:12.5px; line-height:1.8; }
+  .em-badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:#3a2a12; color:#f0b45c; margin-left:6px; }
+  .em-kv { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; margin-top:8px; }
+  .em-kv a { display:block; background:#131318; border:1px solid #26262c; border-radius:8px; padding:10px 12px;
+             font-size:12.5px; color:#c9c9d1; text-decoration:none; transition:transform .15s, border-color .15s, background .15s; }
+  .em-kv a:hover { border-color:#f0a03c; background:#1a1712; transform:translateY(-1px); }
+  .em-kv a .go { float:right; color:#f0b45c; font-size:12px; }
+  .em-kv b { color:#f4f4f5; }
+  .h-pill { display:inline-block; font-size:12px; font-weight:700; padding:3px 12px; border-radius:99px; }
+  .h-ok { background:#123523; color:#4fd493; }
+  .h-warn { background:#3a2a12; color:#f0b45c; }
+  .h-bad { background:#3a1717; color:#ff8b8b; }
+  .h-none { background:#2a2a30; color:#a1a1aa; }
+  .h-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; margin-top:10px; }
+  .h-grid div { background:#131318; border:1px solid #26262c; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#c9c9d1; }
+  .h-grid b { color:#f4f4f5; font-size:15px; font-family:Consolas,monospace; }
+  .h-grid small { display:block; color:#8b8b96; font-size:11.5px; margin-top:2px; }
+  .h-meta { color:#8b8b96; font-size:12px; margin-top:10px; line-height:1.9; word-break:break-all; }
+</style>
+</head>
+<body>
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h"><span class="bar"></span><h1>东方财富桥接</h1>
+    <span class="sub">全市场截面 / 条件筛选 / 三大报表 / 掘金量化 / 终端窗口 · 只读</span>
+    <button id="refresh" class="v2-btn" style="margin-left:auto">刷新</button>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 4px"><h1 style="font-size:15px">最近一次体检</h1>
+      <span class="sub">计划任务 LWQuant-EmBridgeHealth · 每日 08:50</span>
+      <span id="health-pill" class="h-pill h-none" style="margin-left:auto">加载中</span></div>
+    <div id="health-body" class="em-note">读取中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 6px"><h1 style="font-size:15px">命令组</h1>
+      <span class="sub">来自 config/ui_run_cmds.yaml 的 <code>em:</code> 段（只读）</span></div>
+    <div id="cmds" class="em-note">加载中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 6px"><h1 style="font-size:15px">能力速查</h1><span class="sub">点击卡片跳转到对应页</span></div>
+    <div class="em-kv">
+      <a href="/market"><span class="go">→</span><b>行情 / K 线</b><br>腾讯/东财/7709 多源<span class="em-badge">push2his 被 WAF 拦时走 7709</span></a>
+      <a href="/factors"><span class="go">→</span><b>全市场截面 / 条件筛选</b><br>snapshot · screen<span class="em-badge">估值表 5,582 只</span></a>
+      <a href="/factory"><span class="go">→</span><b>掘金量化</b><br>gm-bars · gm-current · gm-instruments<span class="em-badge">gm 3.0.193 · 本地 7001</span></a>
+      <a href="/data"><span class="go">→</span><b>三大报表 / 估值</b><br>reports · valuation<span class="em-badge">datacenter</span></a>
+      <a href="/control"><span class="go">→</span><b>终端窗口</b><br>window --action screenshot<span class="em-badge">PrintWindow</span></a>
+      <a href="/execution"><span class="go">→</span><b>交易（人工）</b><br>maintrade.exe<span class="em-badge">无公开 API</span></a>
+      <a href="/pitch"><span class="go">→</span><b>选股结果</b><br>落板块 / 决策页<span class="em-badge">TDX 板块</span></a>
+      <a href="/help"><span class="go">→</span><b>说明</b><br>口径与边界<span class="em-badge">帮助页</span></a>
+    </div>
+  </div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  var pill = document.getElementById('health-pill');
+  var body = document.getElementById('health-body');
+  var box = document.getElementById('cmds');
+  try { LW.sidebar.render('sidebar', {active: 'em'}); } catch (e) { console.warn('sidebar render failed', e); }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+
+  function copy(text, btn) {
+    var done = function () { var o = btn.textContent; btn.textContent = '已复制'; setTimeout(function () { btn.textContent = o; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) { navigator.clipboard.writeText(text).then(done, done); }
+    else {
+      var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); done();
+    }
+  }
+
+  function renderHealth(d) {
+    if (!d || d.ok === false) { pill.className = 'h-pill h-bad'; pill.textContent = '接口异常'; body.textContent = (d && d.error) || '体检数据不可用'; return; }
+    var c = d.channels || null;
+    var last = d.last || null;
+    if (!last) { pill.className = 'h-pill h-none'; pill.textContent = '尚无记录'; body.innerHTML = esc(d.note || '任务还没跑过'); return; }
+    var healthy = !!d.healthy;
+    var partial = c && (c.terminalRunning || c.datacenterOk) && !healthy;
+    pill.className = 'h-pill ' + (healthy ? 'h-ok' : (partial ? 'h-warn' : 'h-bad'));
+    pill.textContent = healthy ? '正常' : (partial ? '部分可用' : '异常');
+    var cells = '';
+    if (c) {
+      cells += '<div><b>' + (c.terminalRunning ? 'running' : 'down') + '</b><small>东方财富终端 ' + (c.terminalPids || []).join(',') + '</small></div>';
+      cells += '<div><b>' + (c.datacenterOk ? 'ok' : 'fail') + '</b><small>datacenter · ' + esc(c.tradeDate || '—') + '</small></div>';
+      cells += '<div><b>' + (c.push2Ok ? 'ok' : 'blocked') + '</b><small>push2 行情</small></div>';
+      cells += '<div><b>' + (c.gmAvailable ? 'ok' : '未登录') + '</b><small>掘金量化</small></div>';
+      cells += '<div><b>' + (c.autoTradeApi ? 'yes' : 'no') + '</b><small>自动交易 API</small></div>';
+    }
+    body.innerHTML = '<div class="h-grid">' + cells + '</div>' +
+      '<div class="h-meta">上次运行 ' + esc(last.ts) + ' · rc=' + esc(last.rc) + ' · ' + esc(last.dur_s) + 's · ' + esc(last.source) +
+      '<br>日志：' + esc(last.log) + '</div>';
+  }
+
+  function renderCmds(d) {
+    var list = (d && d.run_cmds) || [];
+    if (!list.length) { box.innerHTML = '暂无命令（检查 config/ui_run_cmds.yaml 的 em: 段）'; return; }
+    box.innerHTML = '';
+    list.forEach(function (line) {
+      var row = document.createElement('div'); row.className = 'em-cmd';
+      var code = document.createElement('code'); code.textContent = line;
+      var btn = document.createElement('button'); btn.className = 'v2-btn v2-btn-ghost'; btn.textContent = '复制';
+      btn.addEventListener('click', function () { copy(line, btn); });
+      row.appendChild(code); row.appendChild(btn); box.appendChild(row);
+    });
+    if (d.note) {
+      var note = document.createElement('div'); note.className = 'em-note'; note.style.marginTop = '10px';
+      note.textContent = '说明：' + d.note + '（来源 ' + (d.source || 'config/ui_run_cmds.yaml') + '）';
+      box.appendChild(note);
+    }
+  }
+
+  function load() {
+    pill.className = 'h-pill h-none'; pill.textContent = '刷新中';
+    fetch('/api/live/em_health', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(renderHealth)
+      .catch(function (e) { pill.className = 'h-pill h-bad'; pill.textContent = '接口异常'; body.textContent = '体检接口不可用：' + e; });
+    fetch('/api/live/em_cmds', {cache: 'no-store'}).then(function (r) { return r.json(); }).then(renderCmds)
+      .catch(function (e) { box.textContent = '接口不可用：' + e; });
+  }
+  document.getElementById('refresh').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>

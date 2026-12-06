@@ -14,6 +14,10 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+# ★2026-10-06：`circ_mv_map.csv` 静态分支删除后本模块不再直接用 _CACHE_DIR（市值走 strategy/mv_source）
+from data.cache import CACHE_DIR as _CACHE_DIR    # noqa: F401  （保留：下游可能 `style_timing._CACHE_DIR`）
 
 import numpy as np
 import pandas as pd
@@ -84,7 +88,7 @@ if __name__ == "__main__":
     import sqlite3
 
     cache = DailyCache()
-    con = sqlite3.connect(str(cache.db_path))
+    con = connect_ro(cache.db_path)
     codes = [r[0] for r in con.execute(
         "SELECT DISTINCT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'")][:400]
     con.close()
@@ -96,13 +100,20 @@ if __name__ == "__main__":
         panel[code] = df.set_index("date").sort_index()["close"]
     closes = pd.DataFrame(panel).ffill()
 
-    mv_map = {}
-    try:
-        m = pd.read_csv(r"data\cache\circ_mv_map.csv")
-        m["code6"] = m["code"].astype(str).str[:6]
-        mv_map = dict(zip(m["code6"], m["mv_yi"]))
-    except Exception:
-        pass
+    # ★2026-10-06 收敛（数据边界第 38 条）：原读静态快照 `circ_mv_map.csv` 且**静默 `{}`**
+    #   （缺口不可见）⇒ 统一走唯一取数入口 `strategy/mv_source.py`（hist_mv.db：月度/亿元/带后缀）。
+    #   静态分组口径 = as-of **面板起点**的 PIT 月（整条强度序列只用起点可见信息，无前视）；
+    #   分组只算一次、不逐月重算（诊断口径，已在下方打印）。
+    from strategy import mv_source as _mvsrc
+    _asof = str(closes.index.min())[:10] if len(closes.index) else None
+    _mv_month, _raw = _mvsrc.load_asof(_asof)
+    mv_map = {str(k).split(".")[0]: v for k, v in _raw.items()}
+    if mv_map:
+        print(f"市值映射 = {_mvsrc.MV_DB.name}::hist_mv 月 {_mv_month}（PIT < {_asof}），"
+              f"{len(mv_map)} 只（亿元）；大小盘分组 = 该月静态分组（as-of 面板起点，无前视）")
+    else:
+        print(f"!! 市值缺口：{_mvsrc.MV_DB.name} 无 {str(_asof)[:7]} 之前的月份 → 大小盘分组不可用，"
+              f"本脚本结论不可用（不静默出表）")
 
     print("=== 大小盘相对强度自测（400只样本）===")
     st = small_large_strength(closes, mv_map)

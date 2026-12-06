@@ -38,8 +38,10 @@ def _perf(r: pd.Series):
 
 def main():
     monthly = load_monthly()
-    dd, mom = compute_signal(monthly)
-    states, episodes = run_state_machine(monthly, dd, mom)
+    # ★data.traffic_light 现行 API：compute_signal → (ma_fast, ma_slow, ratio)；
+    #   run_state_machine(monthly, ratio) → (states, episodes)
+    _ma_fast, _ma_slow, ratio = compute_signal(monthly)
+    states, episodes = run_state_machine(monthly, ratio)
 
     mret = monthly.pct_change()          # 月 t 收益（close[t]/close[t-1]-1）
     s = pd.Series(states)

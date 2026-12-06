@@ -312,7 +312,8 @@ def main():
     ym = dates.str[:7]
     month_ends = dates.groupby(ym).max().tolist()
     month_ends = [d for d in month_ends if args.start <= d <= args.end]
-    print(f"月末截面数：{len(month_ends)}（{month_ends[0]} ~ {month_ends[-1]}）")
+    print(f"月末截面数：{len(month_ends)}"
+          + (f"（{month_ends[0]} ~ {month_ends[-1]}）" if month_ends else "（缓存无可用交易日，请先跑数据下载）"))
 
     print("构建因子面板...")
     panel = build_factor_panel(cache, codes, args.start, args.end, month_ends)

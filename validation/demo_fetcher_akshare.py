@@ -7,7 +7,7 @@
 3. 东财业绩预告 stock_yjyg_em 跑通
 4. 东财机构调研 stock_jgdy_tj_em 跑通
 
-运行：cd deepseek-harness-quant && .venv/Scripts/python.exe validation/demo_fetcher_akshare.py
+运行：cd DSHQuant && .venv/Scripts/python.exe validation/demo_fetcher_akshare.py
 """
 import sys
 import time
@@ -45,24 +45,30 @@ if df is not None and len(df) > 0:
     check("价格自洽", bool((df["high"] >= df["low"]).all()) and bool((df["close"] > 0).all()))
     check("pct_chg 自算自洽", abs(last["pct_chg"] - (last["close"] / last["preclose"] - 1)) < 1e-9)
 
-# 缓存写入 + 秒回
+# 缓存写入 + 秒回（★新浪源不可用时 df 为 None：本节与第 2 节都依赖它，显式跳过而非崩在 len(None)）
 cache = DailyCache()
-t0 = time.time()
-n = cache.put_daily(CODE, df, adjust="qfq", source="akshare")
-t_put = time.time() - t0
-check("缓存写入", n == len(df), f"{n} 行 upsert，用时 {t_put*1000:.0f}ms")
+df_c = None
+if df is not None and len(df) > 0:
+    t0 = time.time()
+    n = cache.put_daily(CODE, df, adjust="qfq", source="akshare")
+    t_put = time.time() - t0
+    check("缓存写入", n == len(df), f"{n} 行 upsert，用时 {t_put*1000:.0f}ms")
+else:
+    print("[SKIP] 新浪日线不可用 → 缓存写入/秒回用例跳过（后续用例继续）")
 
-t0 = time.time()
-df_c = fa.ensure_daily(CODE, START, END, adjust="qfq", cache=cache)
-t_cached = time.time() - t0
-check("缓存秒回(ensure_daily 二次零网络)", len(df_c) == len(df) and t_cached < 1.0,
-      f"{len(df_c)} 行，用时 {t_cached*1000:.0f}ms")
+if df is not None and len(df) > 0:
+    t0 = time.time()
+    df_c = fa.ensure_daily(CODE, START, END, adjust="qfq", cache=cache)
+    t_cached = time.time() - t0
+    check("缓存秒回(ensure_daily 二次零网络)",
+          df_c is not None and len(df_c) == len(df) and t_cached < 1.0,
+          f"{0 if df_c is None else len(df_c)} 行，用时 {t_cached*1000:.0f}ms")
 
 # ---------------- 2. 与 baostock 交叉校验（多源双写校验雏形）----------------
 print("=" * 70)
 print("2) 交叉校验：baostock(主) vs akshare-新浪(备) 同区间收盘价")
 df_bs = fb.ensure_daily(CODE, START, END, adjust="qfq", cache=cache)
-if df_bs is not None and len(df_bs) > 0:
+if df_bs is not None and len(df_bs) > 0 and df_c is not None:
     m = df_bs[["date", "close"]].merge(df_c[["date", "close"]], on="date",
                                        suffixes=("_bs", "_ak"))
     if len(m) > 0:
@@ -75,7 +81,7 @@ if df_bs is not None and len(df_bs) > 0:
     else:
         check("双源交叉校验", False, "无共同交易日，无法校验")
 else:
-    check("双源交叉校验", False, "baostock 侧无数据（网络异常？）")
+    check("双源交叉校验", False, "baostock 或新浪侧无数据（网络异常？）")
 
 # ---------------- 3. 同花顺财务摘要 + finance_calc 反向校验 ----------------
 print("=" * 70)

@@ -36,7 +36,10 @@ sys.path.insert(0, str(BASE))
 
 import pandas as pd
 
-PARQUET_BASE = Path(r"data/minute/download/tushare_15000_history_by_api_packages_20260627")
+# ★2026-09-25 路径锚定：原 Path(r"data/minute/download/...") 依赖 CWD，非仓库根启动时恒找不到
+#   该 parquet 包（模块降级为"数据源缺失"）。锚定为仓库根（docstring 声明的位置即 <repo>/data/...）。
+#   注：本机当前**未下载**该 15000 包（data/minute/download/ 下无此目录），属既有数据缺口，非本次引入。
+PARQUET_BASE = BASE / "data" / "minute" / "download" / "tushare_15000_history_by_api_packages_20260627"
 OUT = BASE / "logs" / "beneish_report_full.json"
 
 M_HIGH, M_WATCH = -1.78, -2.22

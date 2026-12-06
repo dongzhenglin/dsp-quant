@@ -19,9 +19,14 @@ import sqlite3
 
 from data.cache import DailyCache
 from factors.factor_engine import FACTOR_FUNCS
+from strategy import mv_source
 
 START, END = "2020-01-01", "2025-12-31"
-MV_MAP_CSV = r"data/cache\circ_mv_map.csv"
+# ★2026-10-06 收敛（数据边界第 38 条）：删除静态快照 `circ_mv_map.csv`（列 `code,mv_yi`）
+#   —— 本机不存在 / 全仓含 git 均无生产者 / 会过期 ⇒ 市值档统一走 `strategy/mv_source.py`
+#   （权威源 `hist_mv.db`：月度、亿元、`code` 带后缀）。
+#   ★**单位陷阱**：本文件旧读的 `circ_mv_map.csv` 是 **亿元**（`mv_yi`），而同批收敛的另外三个
+#   脚本读的 `circ_mv_map_full.csv` 是 **万元**（`circ_mv`）⇒ 这里必须用 `unit="yi"`，不是 `"wan"`。
 
 # 中银五等分组边界（市值排名分位）
 GROUP_EDGES = [0.0, 0.20, 0.45, 0.55, 0.80, 1.0]
@@ -46,10 +51,40 @@ def load():
     return closes
 
 
-def load_mv():
-    m = pd.read_csv(MV_MAP_CSV)
-    m["code6"] = m["code"].astype(str).str[:6]
-    return dict(zip(m["code6"], m["mv_yi"]))
+def load_mv(month_end=None):
+    """流通市值映射 `{code6 -> 亿元}` 的 **PIT** 取数（★2026-10-06 收敛：静态 CSV → `hist_mv.db`）。
+
+    **原语义逐处核对**（改前）：`circ_mv_map.csv`（列 `code,mv_yi`）⇒ 键 = `code` 前 6 位、
+    **单位 = 亿元**、**一次性静态快照**（在 2020-2025 全区间恒定）。缺文件时原实现返回 `{}`，
+    由 `main()` 显式声明"不产出任何分组结论"（**不**静默退化为全市场分组）。
+    ⇒ 现取 `mv_source.asof_map(month_end, key="code6", unit="yi")` —— 键制与单位与旧 CSV **逐项对齐**。
+    ★`month_end=None` = 库内最新月（仅展示用）；PIT 调用一律显式传月末截面日期。
+    """
+    if not mv_source.available():
+        print(f"!! 数据缺口：{mv_source.db_path().name} 不存在 → 市值分组不可用"
+              f"（不再 FileNotFoundError 直接崩）")
+        return {}
+    mv = mv_source.asof_map(month_end, key="code6", unit="yi")
+    if not mv:
+        print(f"!! 数据缺口：{mv_source.db_path().name} 无 {str(month_end)[:7]} 之前的月份 → "
+              f"该截面市值不可用")
+    return mv
+
+
+def pit_grouping(codes, month_end):
+    """★2026-10-06（④ PIT 逐月分组）：**单个**月末截面的市值五等分组。
+
+    原实现 = "一次性静态边界 + 一次性 `code_group`"（全区间恒定 ⇒ 隐含前视：用末日市值给
+    2020 年的截面分组）；现**每个月末截面各自**用该截面当时可见的 PIT 市值重算分位边界与分组。
+    返回 `(code_group 或 None, mv_edges 或 None, 有市值只数)`。
+    """
+    mv_map = load_mv(month_end)
+    mvs = pd.Series([mv_map.get(c.split(".")[0], np.nan) for c in codes]).dropna()
+    if len(mvs) < 20:                      # 少于 20 只无法分五组（与原 guard 同精神）
+        return None, None, len(mvs)
+    q = mvs.quantile([0.20, 0.45, 0.55, 0.80]).tolist()
+    edges = [mvs.min(), q[0], q[1], q[2], q[3], mvs.max()]
+    return {c: group_of(c, mv_map, edges) for c in codes}, edges, len(mvs)
 
 
 def group_of(code, mv_map, mv_edges):
@@ -74,19 +109,12 @@ def ic_in_group(fvals, fwd_ret):
 def main():
     print("加载数据...")
     closes = load()
-    mv_map = load_mv()
-    print(f"面板: {closes.shape[0]} 天 × {closes.shape[1]} 只 | 市值映射 OK")
-
-    # 市值分位边界（当前样本，动态）
-    mvs = pd.Series([mv_map.get(c.split('.')[0], np.nan) for c in closes.columns]).dropna()
-    quantiles = mvs.quantile([0.20, 0.45, 0.55, 0.80]).tolist()
-    mv_edges = [mvs.min(), quantiles[0], quantiles[1], quantiles[2], quantiles[3], mvs.max()]
-    print(f"市值分组边界(亿): {[round(e,1) for e in mv_edges]}")
-
-    # 每只股票所属组
-    code_group = {c: group_of(c, mv_map, mv_edges) for c in closes.columns}
-    group_counts = pd.Series([g for g in code_group.values() if g is not None]).value_counts().sort_index()
-    print(f"各组股票数: {dict(group_counts)}")
+    if not mv_source.available():
+        print(f"!! 数据缺口：{mv_source.db_path().name} 不存在 → 本脚本全部结论均按市值分组得出"
+              f" ⇒ 缺市值映射时**不产出任何分组结论**（不静默按全市场出表，也不生成假市值）")
+        return
+    print(f"面板: {closes.shape[0]} 天 × {closes.shape[1]} 只 | 市值源 = {mv_source.db_path().name}"
+          f"::hist_mv（★PIT **逐月末**重算分组，单位亿元，键 6 位裸码）")
 
     # 因子面板
     print("计算因子面板...")
@@ -103,12 +131,22 @@ def main():
     month_ends = [d for d in month_ends if START <= str(d) <= END]
 
     results = {f: {g: [] for g in range(5)} for f in FACTORS}
+    edges_log, counts_log, n_cut, n_skip = [], [], 0, 0
     for me in month_ends:
         if me not in closes.index:
             continue
         pos = closes.index.get_loc(me)
         if pos < 120:
             continue
+        # ★PIT 逐月末重算分组（改前：code_group/mv_edges 在循环外算一次，全区间恒定）
+        code_group, mv_edges, n_have = pit_grouping(closes.columns, me)
+        if code_group is None:
+            n_skip += 1
+            continue
+        n_cut += 1
+        edges_log.append((str(me)[:10], n_have, mv_edges))
+        counts_log.append(pd.Series([g for g in code_group.values()
+                                     if g is not None]).value_counts().sort_index())
         fwd = fwd_ret.iloc[pos]
         for fname in FACTORS:
             fv = fpanels[fname].iloc[pos]
@@ -120,8 +158,25 @@ def main():
                 if not np.isnan(ic):
                     results[fname][g].append(ic)
 
+    if n_cut == 0:
+        print(f"!! 数据缺口：{mv_source.db_path().name} 在 {START}~{END} 内无可用月份 "
+              f"→ **不产出任何分组结论**（不静默按全市场出表，也不生成假市值）")
+        return
+    _e = np.array([[r[2][1], r[2][2], r[2][3], r[2][4]] for r in edges_log])
+    _n = [r[1] for r in edges_log]
+    print(f"★PIT 分组：{n_cut} 个月末截面**各自重算**边界（跳过 {n_skip} 个无市值截面）")
+    print(f"  首/末截面边界(亿): {edges_log[0][0]} {[round(x, 1) for x in edges_log[0][2]]}"
+          f"  →  {edges_log[-1][0]} {[round(x, 1) for x in edges_log[-1][2]]}")
+    print(f"  q20/q45/q55/q80 跨月区间(亿): q20 {_e[:, 0].min():.1f}~{_e[:, 0].max():.1f} | "
+          f"q45 {_e[:, 1].min():.1f}~{_e[:, 1].max():.1f} | q55 {_e[:, 2].min():.1f}~{_e[:, 2].max():.1f} | "
+          f"q80 {_e[:, 3].min():.1f}~{_e[:, 3].max():.1f}")
+    print(f"  每截面有市值只数: min={min(_n)} / 中位={int(np.median(_n))} / max={max(_n)}"
+          f"（面板 {closes.shape[1]} 只）")
+    print(f"  各组股票数（跨截面中位）: {dict(pd.concat(counts_log, axis=1).median(axis=1).astype(int))}")
+
     print("\n" + "=" * 78)
     print(f"市值分组 × 因子 RankIC（月末截面 / 未来60日收益 / {START}~{END}）")
+    print("★市值分组口径 = PIT **逐月末**（各截面用该月末可见的 hist_mv 月 < 该月末月；非一次性静态）")
     print("=" * 78)
     print(f"{'因子':<16s} {'G1大市值':>9s} {'G2中大':>9s} {'G3中市值':>9s} {'G4中小':>9s} {'G5小市值':>9s} | 结论")
     print("-" * 78)

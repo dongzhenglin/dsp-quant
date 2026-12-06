@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 公开访谈/媒体报道（详见报告）
   license_note: 仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 林园深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：林园（价值投资派）
@@ -74,3 +89,4 @@ metadata:
 - **证据卡（浓缩）**：`references/林园证据卡_20260815.md`
 - **完整调研报告（含全部 URL 与三级可信度）**：`references/../niu-san-distillation/references/牛散调研报告_林园与陈小群_20260815.md`
 - 资料来源：中证报/界面/钛媒体/每经/第一财经等公开渠道
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_林园_20261003.md`——⚠️ **上游 66 人名单不含林园**，该文件用的是 E 组（中国价投）+ A 组（经典价值）**代理口径**，已明确标注

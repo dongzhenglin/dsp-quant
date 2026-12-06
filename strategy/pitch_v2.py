@@ -26,13 +26,16 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
 import numpy as np
 
 OP_POOL_GLOB = BASE / "logs" / "opp_pool_*.json"
 DECK_OUT = BASE / "logs" / f"pitch_deck_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"
 DECISIONS = BASE / "logs" / "deck_decisions.json"
-BARS_DB = r"data\cache\bars.db"
+BARS_DB = str(_CACHE_DIR / "bars.db")
 
 
 def get_latest_pool() -> Path:
@@ -83,7 +86,7 @@ def _hist_holdout(code: str, years: int, idx: dict, dyn: dict) -> dict:
     择时修正：持有期逐月 pos 复利（简化，与 pitch.py 一致）
     Returns {avg, med, win, n}（% 年化）
     """
-    con = sqlite3.connect(BARS_DB)
+    con = connect_ro(BARS_DB)
     rows = con.execute(
         "SELECT date, close FROM daily_bar WHERE code=? AND adjust='qfq' ORDER BY date",
         (code,)).fetchall()
@@ -144,6 +147,12 @@ def build_deck(force: bool = False) -> dict:
         batch_check_one = None
 
     out_deck = []
+    # ★2026-12-04：龙虎榜席位代理（只标注；Pitch 审批人可见，不做硬过滤）
+    try:
+        from strategy.seat_flow_classifier import annotate as _annotate_seat
+        deck = _annotate_seat(deck, datetime.now().strftime("%Y-%m-%d"))
+    except Exception:
+        pass
     for o in deck:
         code = o["code"]
         # 历史回测 1/2/3 年
@@ -176,6 +185,8 @@ def build_deck(force: bool = False) -> dict:
             "factors": o.get("factors", {}),
             "hist": hist,
             "risk": risk,
+            "seat_flow": o.get("seat_flow"),
+            "seat_confirm": o.get("seat_confirm"),
             "thesis": thesis,
         })
 
@@ -214,8 +225,13 @@ def main():
 
     if args.force:
         import subprocess
-        r = subprocess.run([sys.executable, str(BASE / "factors" / "opportunities" / "scan.py"), "--pitch"],
-                           capture_output=True, text=True, timeout=900)
+        # ★2026-09-13：子步骤必须用仓库自带 Python（系统 Python 无 numpy/pandas）
+        #   + 显式 utf-8 解码（避 GBK/UTF-8 混杂导致 reader 崩溃）。
+        from data.py_runtime import repo_python as _rpy
+        r = subprocess.run(
+            [_rpy(), "-X", "utf8", str(BASE / "factors" / "opportunities" / "scan.py"), "--pitch"],
+            capture_output=True, text=True, timeout=900,
+            encoding="utf-8", errors="replace")
         print(f"重新扫描: exit={r.returncode}")
 
     r = build_deck()

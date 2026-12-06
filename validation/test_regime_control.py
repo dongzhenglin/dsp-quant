@@ -50,6 +50,26 @@ def load_panel(limit=200):
     return closes
 
 
+def load_opens_for(closes):
+    """装载与 closes 同 index/columns 的 **open 面板**（T+1 开盘建仓价）。
+
+    ★2026-10-06：建仓首日改为按**信号日次一交易日的开盘价**成交（与
+    `backtest/bt_runner.py::_holds_to_returns`:300-310 同口径）⇒ 需要 open。
+    复用 `BtEngine.load_opens()`（**同源、不自己写 SQL**）；它**不做 ffill** ⇒
+    缺 bar 日的 open 保持 NaN，由调用方按"该只首日记 0"处理（不回退前视口径）。
+    """
+    from backtest.bt_engine import BtEngine
+    eng = BtEngine(topn=TOP_N)
+    o = eng.load_opens(list(closes.columns))
+    if o is None:
+        print("!! open 面板不可得 → 建仓首日**无法**按 T+1 开盘，本次输出只能标旧口径")
+        return None
+    o = o.reindex(index=closes.index, columns=closes.columns)
+    print(f"   执行价口径: T+1 open（建仓首日 close[entry]/open[entry]-1）；"
+          f"open 缺口 {int(o.isna().sum().sum())} 格（缺口格该只首日记 0）")
+    return o
+
+
 def load_index():
     cache = DailyCache()
     df = cache.get_daily("sh.000300", start=START, end=END, adjust="none")
@@ -83,8 +103,12 @@ def rebalance_dates(closes):
     return [d for d in dates if START <= str(d) <= END]
 
 
-def run(closes, idx, use_regime):
-    """运行一次回测。use_regime=True 时按 Regime 控仓。"""
+def run(closes, idx, use_regime, opens=None):
+    """运行一次回测。use_regime=True 时按 Regime 控仓。
+
+    `opens`：open 面板（与 closes 同 index/columns）。给了 ⇒ 建仓首日按 **T+1 开盘**成交
+    （`close[entry]/open[entry]-1`，open 缺失 ⇒ 该只记 0）；不给 ⇒ 保持旧口径并**打印标注**。
+    """
     score = build_scores(closes)
     rdates = rebalance_dates(closes)
     rd = RegimeDetector({"confirm_days": 5})
@@ -121,6 +145,19 @@ def run(closes, idx, use_regime):
             nxt = closes.index[-1]
         nxt_pos = closes.index.get_loc(nxt)
         seg = closes.iloc[pos + 1 : nxt_pos + 1].pct_change().fillna(0)
+        # ★R8 off-by-one 修复：pct_change 使区间**首日收益恒为 0**，把 pos→pos+1 这一天丢掉；
+        #   持仓在 pos 日收盘建立，该日收益应计入（与 bt_runner._period_backtest 补回首日的正例一致）。
+        if len(seg) and pos + 1 < len(closes):
+            # ★2026-10-06 T+1 开盘口径（与 backtest/bt_runner.py::_holds_to_returns:300-310 同）：
+            #   建仓首日 = 信号日次一交易日 pos+1，收益 = close[pos+1]/open[pos+1]-1；
+            #   旧写法 close[pos+1]/close[pos]-1 等价"用信号日收盘价成交" ⇒ 前视。
+            #   open 缺失/≤0 ⇒ 该只记 0（与 bt_engine._entry_day_returns 的兜底逐字同口径）。
+            entry = closes.iloc[pos + 1] / closes.iloc[pos] - 1
+            if opens is not None:
+                o = opens.iloc[pos + 1]
+                ok = o.notna() & (o > 0)
+                entry = (closes.iloc[pos + 1] / o - 1).where(ok, 0.0)
+            seg.iloc[0] = entry.fillna(0).values
 
         cash = 0.0
         state = ""
@@ -148,6 +185,7 @@ def main():
     print("加载股票面板...")
     closes = load_panel()
     print(f"股票面板: {closes.shape[0]} 天 × {closes.shape[1]} 只")
+    opens = load_opens_for(closes)          # ★T+1 开盘建仓价（见 load_opens_for）
     idx = load_index()
     print(f"沪深300: {len(idx)} 天（{idx.index[0]:%Y-%m-%d} → {idx.index[-1]:%Y-%m-%d}）")
 
@@ -157,8 +195,8 @@ def main():
     print(f"{'策略':<18s} {'年化':>8s} {'回撤':>8s} {'夏普':>7s} {'总成本':>8s}")
     print("-" * 60)
 
-    a, _ = run(closes, idx, use_regime=False)
-    b, cash_hist = run(closes, idx, use_regime=True)
+    a, _ = run(closes, idx, use_regime=False, opens=opens)
+    b, cash_hist = run(closes, idx, use_regime=True, opens=opens)
     for name, r in [("A 无Regime(满仓)", a), ("B 有Regime(控仓)", b)]:
         print(f"{name:<18s} {r['annual']:>8.1%} {r['dd']:>8.1%} {r['sharpe']:>7.2f} {r['cost']:>8.1%}")
 

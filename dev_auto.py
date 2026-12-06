@@ -17,7 +17,7 @@
   5) ★学习笔记监控：用户会持续往项目根目录《课程笔记_*》文件夹放学习笔记
      - 每轮自动扫描，检测"新增/改动"的笔记文件（指纹：大小+修改时间）
      - 发现新笔记 → 自动追加到待办队列.md（【笔记吸收】任务）
-     - WorkBuddy 会话读到后：读笔记 → 评估对 deepseek-harness-quant 的价值 → 落地
+     - WorkBuddy 会话读到后：读笔记 → 评估对 DSHQuant 的价值 → 落地
      - 首次运行只建立基线（不排队），只对基线之后的更新排队
 
 用法：
@@ -26,8 +26,8 @@
   python dev_auto.py --update    仅确定性数据更新（M1 管道就绪后启用）
   python dev_auto.py --bridge    桥接模式（会话调用）：输出待办队列给 AI 执行
   python dev_auto.py --status    查看进度/队列/熔断状态
-  python dev_auto.py --stop      熔断：停止循环（禁用计划任务 + 写 STOP.md）
-  python dev_auto.py --reset     恢复：清除熔断（启用计划任务）
+  python dev_auto.py --stop      熔断：停止循环（写 STOP.md + 状态文件；默认**不**禁用计划任务）
+  python dev_auto.py --reset     恢复：清除熔断标记（无需管理员；若计划任务已被禁用则尝试启用，需管理员）
 """
 import argparse
 
@@ -42,6 +42,7 @@ except Exception:
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import time
@@ -50,6 +51,14 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent
 PROJECT = BASE.parent                       # 项目根目录（桌面DeepSeek HARNESS Quant）
+PY = sys.executable
+try:                                     # 子步骤统一走仓库自带 Python（详见 data/py_runtime.py）
+    sys.path.insert(0, str(BASE))
+    from data.py_runtime import repo_python
+    PY = repo_python()
+except Exception:
+    pass
+
 PROGRESS = BASE / "进度.md"
 QUEUE = BASE / "待办队列.md"
 LOG_DIR = BASE / "logs"
@@ -67,7 +76,14 @@ STATE_FILE = LOG_DIR / "breaker_state.json"  # 熔断状态（自动熔断记录
 TASK_NAME = "LWQuant-DevDriver"              # Windows 计划任务名
 MAX_STALE_ROUNDS = 3                          # 连续 N 轮进度无变化 → 自动熔断
 MAX_ERRORS_PER_RUN = 5                        # 单轮异常 ≥N 次 → 熔断
-RUN_TIMEOUT_MIN = 60                          # 每轮超时（分钟）
+# ★2026-10-10 业主报障「LWQuant-DevDriver 已禁用」：预算 60 分钟与实际严重不符 ——
+#   实测正常轮次 29–70 分钟、最长 ~102 分钟（logs/dev_auto.log：02:00→02:48/02:54、
+#   06:00→06:27/06:33/06:47、10:00→10:29/11:09/11:42），而**超时检查在轮末**
+#   ⇒ 11:09:18 那轮是先打「数据更新: 本轮完成」**再**判超时并熔断 = 误杀一个已经跑完的轮次。
+#   150 分钟短于 4h 周期（不会跨轮重叠），给长轮次留足余量。
+RUN_TIMEOUT_MIN = 150                         # 每轮超时（分钟；超预算**不再**自动禁用计划任务，见 _set_breaker）
+RUN_TIMEOUT_STRIKES = 2                       # 连续 N 轮超预算才熔断（单次抖动不熔断）
+BREAKER_DISABLE_TASK = False                  # 熔断时是否顺手禁用计划任务（★默认 False，理由见 _set_breaker）
 
 
 def log(msg):
@@ -76,6 +92,26 @@ def log(msg):
     print(line)
     with open(LOG_DIR / "dev_auto.log", "a", encoding="utf-8") as f:
         f.write(line + "\n")
+
+
+_SKIPPED_PRIVATE = []
+
+
+def _skip_missing(script) -> bool:
+    """报告/看板类私有模块不在开源包内 → 调用前先判存在，**静默**跳过。
+
+    ★2026-09-13 新增：本安装 report/ 下只有 daily_signal.py（其余 16 个看板/档案/导出
+    生成器属主系统私有模块，开源包未含）→ 原实现每轮打 15+ 条 can't open file 失败。
+    ★2026-11-18 R365：改为**完全静默**（只记入 `_SKIPPED_PRIVATE` 去重，不再上屏）——
+    这些模块不存在是**常量事实**，每轮往任务窗口打「跳过（本安装未含模块…）」属噪声；
+    旧看板页已由 ui_v2 实时页替代（见 config/page_inventory.yaml）。
+    """
+    if Path(script).exists():
+        return False
+    name = Path(script).name
+    if name not in _SKIPPED_PRIVATE:
+        _SKIPPED_PRIVATE.append(name)
+    return True
 
 
 # ---------------- ★熔断机制（fail-safe） ----------------
@@ -93,27 +129,138 @@ def _write_state(state: dict):
     STATE_FILE.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
+# ·★2026-10-07 R1 修复：**通道不可用 != 任务启用**。
+#   原 _task_enabled() 只做「输出里没有『禁用/Disabled』就是启用」，于是把**查询失败**
+#   也当成「启用中」：非提权的 schtasks /Query 一旦拒绝，函数恒返回 True => --status
+#   恒显示「启用中」（假绿），而真实状态可能是 Disabled 甚至任务根本不存在。
+#   本机实测（_tmp/audit_r1/p0_schtasks_probe.py）：schtasks /Query /TN <name> /FO LIST
+#   在非提权进程下**可读**，而 /Change（写）返回 「ERROR: Access is denied.」 rc=1 ——
+#   即「读得到状态、改不动状态」。因此把状态探测改成**显式五态**，未知就是未知。
+TASK_FIVE_STATES = ("enabled", "disabled", "unknown", "missing", "error")
+_TASK_STATE_CN = "禁用"           # schtasks 中文输出的状态词
+_TASK_STATE_EN = "disabled"       # schtasks 英文输出的状态词（本机实测为英文标签）
+
+# ★2026-10-10（R339）：状态解析收敛到**单一真源** `data/sched_tasks.py`，本文件不再自写第二份判据。
+#   本机实测坐实两条（见 docs/数据边界全量明细.md 第 46 条）：
+#   ① `schtasks /Query /TN <名> /FO LIST` 的**字段标签随有无控制台切语言** ——
+#      有控制台=英文 `Status: Disabled`；计划任务 / CREATE_NO_WINDOW 等无控制台环境=中文
+#      `模式: 已禁用`（GBK）。同一台机器、同一条命令，两种文本。
+#   ② **不能**用「整块找『禁用/Disabled』字样」判状态：`/V` 的每个块里都有
+#      `Idle Time: Disabled`（2026-10-09 已坐实会把 28/29 条 Ready 任务全判成禁用）。
+#   ⇒ 只认**状态字段的值**（Status/状态/模式）；解析器借用 data.sched_tasks，漂移由守卫钉住。
+try:
+    from data import sched_tasks as _sched_tasks      # 仓库根已在 sys.path（见文件头）
+except Exception:                                     # noqa: BLE001
+    _sched_tasks = None
+
+_RE_STATUS_FALLBACK = re.compile(r"(?mi)^\s*(?:Status|\u72b6\u6001|\u6a21\u5f0f):\s*([^\r\n]*)")
+
+
+def _status_field(blob: str) -> str:
+    """从 schtasks 输出里取**状态字段的值**（Status / 状态 / 模式，中英双语）；取不到 ⇒ ""。"""
+    rx = getattr(_sched_tasks, "_RE_STATUS", None) or _RE_STATUS_FALLBACK
+    m = rx.search(blob or "")
+    return (m.group(1).strip().lower() if m else "")
+
+
+def _state_is_disabled(value: str) -> bool:
+    """状态字段的值是否表示「已禁用」（走 data.sched_tasks 的同一判据，中英双语）。"""
+    fn = getattr(_sched_tasks, "status_is_disabled", None)
+    if fn is not None:
+        return bool(fn(value))
+    st = str(value or "").strip().lower()
+    return st.startswith("disab") or ("\u7981\u7528" in st)
+
+
+def _task_state(rc: int = None, out: bytes = b"", err: bytes = b"") -> str:
+    """计划任务五态探测：enabled / disabled / unknown / missing / error。
+
+    传参则为纯解析（供回归测试注入字节）；不传参则**真跑一次** schtasks /Query。
+
+    · enabled  —— 查询成功且**状态字段**不是「已禁用」
+    · disabled —— 查询成功且状态字段是「已禁用 / Disabled」（中英双语都认）
+    · unknown  —— 查询成功但**读不到状态字段**（如实说"不可知"，不猜成 enabled ——
+                  旧实现正是"没有禁用字样就算启用"，在查询被拒/格式变化时给出假绿），
+                  或查询失败但**不是**「不存在」（典型：Access is denied.，读权限不足）
+    · missing  —— 查询失败且报「找不到/does not exist」（任务确实未注册）
+    · error    —— 调用异常（schtasks.exe 缺失等）
+    """
+    if rc is None:
+        try:
+            r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"],
+                               capture_output=True, timeout=15)
+            rc, out, err = r.returncode, r.stdout or b"", r.stderr or b""
+        except Exception:
+            return "error"
+    blob = out.decode("gbk", errors="replace") + err.decode("gbk", errors="replace")
+    if rc == 0:
+        val = _status_field(blob)
+        if not val:
+            log("⚠ 读不到计划任务状态字段（%s）：按「不可知」处理，不猜" % TASK_NAME)
+            return "unknown"
+        return "disabled" if _state_is_disabled(val) else "enabled"
+    low = blob.lower()
+    if ("找不到" in blob) or ("不存在" in blob) or ("does not exist" in low) or ("cannot find the file" in low):
+        return "missing"
+    return "unknown"
+
+
 def _task_enabled() -> bool:
-    """查询计划任务是否启用（Windows 输出可能为 GBK 编码，容错处理）"""
-    try:
-        r = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/FO", "LIST"],
-                           capture_output=True, timeout=15)
-        out = r.stdout.decode("gbk", errors="ignore") + r.stderr.decode("gbk", errors="ignore")
-        return "禁用" not in out and "Disabled" not in out
-    except Exception:
-        return True  # 查询失败时保守假设启用（由自动熔断兜底）
+    """是否**确认**启用（五态里只有 enabled 算 True）。
+
+    ·★与旧实现的差别：unknown（查询被拒/调用异常）**不再**返回 True —— 把「不知道」
+    说成「启用中」正是本机导致 --status 假绿的根因；现在由上层如实披露原因。
+    """
+    return _task_state() == "enabled"
 
 
-def _set_task(enabled: bool) -> bool:
-    """启用/禁用计划任务"""
+_TASK_STATE_HINT = {
+    "unknown": "查询被拒（非提权进程读不到，需管理员命令行看 schtasks /Query /TN " + TASK_NAME + "）",
+    "error": "schtasks 调用异常",
+    "missing": "未注册",
+}
+
+
+def _set_task_rc(enabled: bool) -> dict:
+    """启用/禁用计划任务，返回 {"rc", "ok", "err"}（rc=None 表示调用异常）。
+
+    ★2026-10-10：把 rc 也带出来。旧实现只回一个 bool，于是"写调用成功、但紧随其后的复核
+    读到旧值"时，日志只能写「禁用失败」，**看不到 schtasks 到底返回了几** ——
+    本机 11:09:18 那次实际 rc=0（任务确实被禁用了），日志却写「禁用失败（请手动确认）」。
+    """
     flag = "/Enable" if enabled else "/Disable"
     try:
         r = subprocess.run(["schtasks", "/Change", "/TN", TASK_NAME, flag],
                            capture_output=True, timeout=15)
-        return r.returncode == 0
+        err = (r.stderr or b"").decode("gbk", errors="replace").strip()
+        return {"rc": r.returncode, "ok": r.returncode == 0, "err": err}
     except Exception as e:
-        log(f"计划任务 {flag} 失败: {e}")
-        return False
+        log(f"计划任务 {flag} 调用异常: {e}")
+        return {"rc": None, "ok": False, "err": str(e)}
+
+
+def _set_task(enabled: bool) -> bool:
+    """兼容旧签名（只回 bool）；需要 rc 的新代码请用 `_set_task_rc`。"""
+    return bool(_set_task_rc(enabled)["ok"])
+
+
+def _confirm_task_state(target: str, budget: float = 10.0) -> str:
+    """写后复核：**重读到截止时间**，返回最后一次读到的状态。
+
+    ★2026-10-10 实测坐实（业主报障「LWQuant-DevDriver 已禁用」的根因之一）：
+      11:09:18 那次熔断对任务执行了 `/Change /Disable`，**任务定义真的被改写并生效**
+      （`C:\\Windows\\System32\\Tasks\\LWQuant-DevDriver` 的 mtime = 同一秒），
+      但紧随其后的**单次** `/Query` 读回 `Status: Enabled` ⇒ 旧实现把这次**成功**写成
+      「计划任务**禁用失败**（schtasks /Change /Disable 未成功）—— 请手动确认」，
+      state 文件也记成 `task_state: enabled`（与现状矛盾）。
+      Task Scheduler 的「写 → 读」有延迟/缓存 ⇒ 复核必须重试到截止时间，一次读不能定生死。
+    """
+    deadline = time.time() + max(0.0, float(budget))
+    st = _task_state()
+    while st != target and time.time() < deadline:
+        time.sleep(0.5)
+        st = _task_state()
+    return st
 
 
 def breaker_active() -> bool:
@@ -125,29 +272,101 @@ def breaker_active() -> bool:
 
 
 def _set_breaker(reason: str, auto: bool):
-    """触发熔断：写 STOP.md + 状态 + 禁用计划任务（彻底断开）"""
+    """触发熔断：写 STOP.md + 状态文件；**默认不动计划任务**（见下方设计说明）。
+
+    ★2026-10-10 改设计（业主报障「LWQuant-DevDriver 已禁用」的根因）：
+      原实现在熔断时会 `/Change /Disable` 掉计划任务（注释写"彻底断开"）。但 `/Disable`
+      在本机是**单程票** —— 该任务以管理员身份注册，`/Change /Enable` 在非提权会话里被拒
+      （实测 `ERROR: Access is denied.` rc=1）⇒ 一次自动熔断就把自动循环变成
+      "必须人工提权才能恢复"的状态（业主看到的「已禁用」正是这么来的）。
+      而熔断想要的语义（**停止继续跑**）已经由 `run_sched()` 开头的跳过分支达成：
+      标记在，之后每轮只写一行「熔断中，本轮跳过」就退出，不烧 CPU、不再改数据。
+      ⇒ 默认只写标记 + 如实告诉业主恢复方式（`python dev_auto.py --reset`，**无需管理员**）。
+      需要"彻底断开"时把 `BREAKER_DISABLE_TASK` 置 True（保留原能力，且复核已改成
+      `_confirm_task_state`：重读到截止时间，不再把成功的写读成失败）。
+    """
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     STOP_FILE.write_text(
         f"# 熔断标记（STOP）\n\n- 触发时间：{ts}\n- 原因：{reason}\n"
-        f"- 来源：{'自动' if auto else '手动'}\n\n> 删除本文件或运行 `python dev_auto.py --reset` 恢复。\n",
+        f"- 来源：{'自动' if auto else '手动'}\n"
+        f"- 循环状态：已暂停（此后每轮只写一行「熔断中，本轮跳过」即退出）\n\n"
+        f"> 恢复：删除本文件与 `logs/breaker_state.json`，或运行 `python dev_auto.py --reset`"
+        f"（**无需管理员**：本版本熔断不再禁用计划任务）。\n",
         encoding="utf-8")
-    _write_state({"breaker": True, "reason": reason, "auto": auto, "at": ts})
-    if _task_enabled():
-        ok = _set_task(False)
-        log(f"★熔断触发[{reason}]：计划任务{'已禁用' if ok else '禁用失败，请手动处理'}")
+    # ·★2026-10-07 R1：如实记录"到底断开没有"（`--status` 要能看到真实原因）。
+    # ·★2026-10-10：复核改成"重读到截止时间"，并记录 schtasks 的 rc。
+    _st = _task_state()
+    rec = {"breaker": True, "reason": reason, "auto": auto, "at": ts,
+           "task": TASK_NAME,               # ★带任务名：页面/--status 才能逐行匹配到这是谁被熔断
+           "task_state": _st, "disable_ok": None, "write_rc": None,
+           "disabled_task": False, "timeout_min": RUN_TIMEOUT_MIN}
+    if BREAKER_DISABLE_TASK and _st in ("enabled", "unknown"):
+        w = _set_task_rc(False)
+        rec["write_rc"] = w["rc"]
+        _st2 = _confirm_task_state("disabled")
+        rec["task_state"] = _st2
+        rec["disabled_task"] = (_st2 == "disabled")
+        rec["disable_ok"] = rec["disabled_task"]
+        if rec["disabled_task"]:
+            log(f"★熔断触发[{reason}]：计划任务已禁用（写 rc={w['rc']}，复核 Status=Disabled）")
+        else:
+            log(f"★熔断触发[{reason}]：计划任务**禁用未确认**（写 rc={w['rc']}，复核仍是 {_st2}）"
+                + (f"；stderr={w['err'][:80]}" if w.get("err") else ""))
     else:
-        log(f"★熔断触发[{reason}]：计划任务已处于禁用状态")
-    log(f"熔断原因已写入 STOP.md（恢复方式: python dev_auto.py --reset）")
+        log(f"★熔断触发[{reason}]：循环已暂停（之后每轮直接跳过，不再继续跑）")
+        log(f"  计划任务状态={_st} · 本版本**不**自动禁用计划任务"
+            f"（禁用后必须管理员才能恢复；熔断只写标记，恢复免管理员）")
+    _write_state(rec)
+    log("熔断原因已写入 STOP.md / " + STATE_FILE.name
+        + "（恢复: python dev_auto.py --reset，无需管理员）")
+
+
+def _reset_task_reason() -> str:
+    """清除熔断后**重启用计划任务**，返回需要披露的原因（"" = 真恢复了）。
+
+    ★2026-10-07 R1 修复：旧 clear_breaker() **无条件**打印
+    「★熔断已清除，计划任务已启用，循环恢复」—— 而本机实测 `schtasks /Change /Enable`
+    在非提权进程下返回 `ERROR: Access is denied.` (rc=1) ⇒ 计划任务**仍是 Disabled**，
+    但用户看到的是「循环恢复」：**loud success on silent failure**。
+    现在改为「先做、后验、再报」：只有读回 `enabled` 才敢说已恢复。
+    """
+    st = _task_state()
+    if st == "enabled":
+        return ""
+    if st == "unknown":
+        log("计划任务状态不可知（" + _TASK_STATE_HINT.get("unknown", "") + "）：先尝试启用再复核")
+    ok = _set_task(True)
+    st2 = _confirm_task_state("enabled")        # ★重读到截止时间（写→读有延迟，一次读不算数）
+    if st2 == "enabled":
+        return ""
+    if st2 == "disabled":
+        return ("计划任务 " + TASK_NAME + " **仍为 Disabled**（schtasks /Change /Enable " +
+                ("成功但复核仍禁用" if ok else "被拒：非提权进程无法改任务计划") +
+                "） ⇒ 循环**不会**自动恢复，请以**管理员**身份执行：" +
+                "schtasks /Change /TN \"" + TASK_NAME + "\" /Enable  或  " +
+                "双击仓库根的「一键修复_计划任务与巡检.cmd」（弹 UAC 点「是」）  或  " +
+                "python scripts/install_tasks.py --install")
+    if st2 == "missing":
+        return ("计划任务 " + TASK_NAME + " **未注册** ⇒ 请以管理员身份跑：" +
+                "python scripts/install_tasks.py --install")
+    if st2 == "unknown":
+        return ("计划任务 " + TASK_NAME + " 状态**不可知**（" + _TASK_STATE_HINT.get("unknown", "") +
+                "） ⇒ 请以管理员身份复核：schtasks /Query /TN \"" + TASK_NAME + "\" /FO LIST")
+    return "计划任务 " + TASK_NAME + " 状态=error（schtasks 调用异常）⇒ 请人工复核"
 
 
 def clear_breaker():
-    """恢复：清除熔断 + 启用计划任务"""
+    """恢复：清除熔断标记 + **验证后**启用计划任务（做不到就如实说不）"""
     if STOP_FILE.exists():
         STOP_FILE.unlink()
     if STATE_FILE.exists():
         STATE_FILE.unlink()
-    _set_task(True)
-    log("★熔断已清除，计划任务已启用，循环恢复")
+    why = _reset_task_reason()
+    if why:
+        log("★熔断标记已清除（STOP.md / breaker_state.json 已删）")
+        log("★但循环**未**恢复：" + why)
+    else:
+        log("★熔断已清除，计划任务已启用（复核 Status=Ready），循环恢复")
 
 
 def _progress_fingerprint() -> str:
@@ -294,7 +513,7 @@ def run_notes_check():
             return
         desc = "；".join(new[:5]) + ("；..." if len(new) > 5 else "")
         task = (f"【笔记吸收】发现 {len(new)} 个学习笔记更新（{desc}）→ "
-                f"读项目根目录《课程笔记_*》文件夹对应笔记，评估对 deepseek-harness-quant 的价值："
+                f"读项目根目录《课程笔记_*》文件夹对应笔记，评估对 DSHQuant 的价值："
                 f"有用的落地（更新 params.yaml/代码/主文档/待办），无用的忽略并说明理由")
         ok = append_todo(task)
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -362,7 +581,7 @@ def run_m3_trigger():
     import subprocess
     try:
         # 参数构造：报告未生成时用快速模式（抽样 200 只验证逻辑），已生成则全量
-        cmd = [sys.executable, str(M3_SCRIPT)]
+        cmd = [PY, str(M3_SCRIPT)]
         if not M3_REPORT.exists():
             cmd.append("--quick")
         r = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True,
@@ -386,13 +605,20 @@ def run_update():
     """确定性数据更新：数据审计（风控前置）+ 因子池巡检（挖→抓→测）"""
     log("== run_update ==")
     # 0) ★Deck 守护（2026-08-10：桌面门户自愈，挂了自动拉起）
+    #    ★2026-11-18 R369：`--no-side` + timeout 60→180 ——
+    #    18:00 实测 `Deck 守护失败: ensure_deck.py timed out after 60 seconds`：
+    #    ensure_deck 在 Deck 健康检查**之前**顺带跑 harness/watcher/keep_awake/ETF 兜底，
+    #    其中 `scripts/ensure_harness.py` 单步实测 **60s** 未返回 ⇒ 必然超时；
+    #    而 dev_auto 只需要「Deck 在不在，不在就拉起」。侧任务仍由 LWQuant-DeckGuard
+    #    （每 30min 无参 ensure）完整负责。
     try:
         import subprocess as _sp
-        _rd = _sp.run([sys.executable, "-X", "utf8", str(BASE / "deck" / "ensure_deck.py")],
-                      capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
-        log(f"Deck 守护: {(_rd.stdout or '').strip()}")
+        _rd = _sp.run([PY, "-X", "utf8", str(BASE / "deck" / "ensure_deck.py"), "--no-side"],
+                      capture_output=True, text=True, timeout=180, encoding="utf-8", errors="replace")
+        _out = ((_rd.stdout or "") + (" " + _rd.stderr if _rd.stderr else "")).strip()
+        log(f"Deck 守护(--no-side): {_out or '无输出'} (rc={_rd.returncode})")
     except Exception as _e:
-        log(f"Deck 守护失败: {_e}")
+        log(f"Deck 守护失败: {type(_e).__name__}: {_e}")
     # 1) 数据审计（风控前置闸门）
     try:
         from risk.data_audit import DataAuditor, _load_config
@@ -413,48 +639,68 @@ def run_update():
     except Exception as e:
         log(f"数据审计失败: {e}")
     # 2) 因子池巡检（抓数据 → 评估候选/巡检 active → 报告）
+    #    ★2026-09-13 加固：原实现把 fetch/evaluate/write_report 放在同一个 try 里——
+    #    外部数据源（FRED EPU，本机不可达）一失败就整块跳出，**报告永不落盘**
+    #    （report/factor_pool_report.json 恒滞后）。改为分步容错：抓取/评估失败只记日志，
+    #    最后必定写报告（空池也是有效状态，供 health_check/门户显示真实池规模）。
     try:
         from factors.pool.lifecycle import fetch_policy_data, evaluate_pool, write_report
         from factors.pool.registry import FactorRegistry
-        n = fetch_policy_data()
-        log(f"因子池: 政策数据刷新 {n} 条")
         reg = FactorRegistry()
-        results = evaluate_pool(reg)
-        actives = [x for x in reg.list_factors(status="active")]
-        log(f"因子池评估 {len(results)} 个，活跃因子 {len(actives)} 个: {[f['name'] for f in actives]}")
-        write_report(reg)
+        try:
+            n = fetch_policy_data()
+            log(f"因子池: 政策数据刷新 {n} 条")
+        except Exception as _e:
+            log(f"因子池: 政策数据抓取失败（外部源不可达？）{str(_e)[:80]} → 用现有数据继续")
+        try:
+            results = evaluate_pool(reg)
+            actives = [x for x in reg.list_factors(status="active")]
+            log(f"因子池评估 {len(results)} 个，活跃因子 {len(actives)} 个: {[f['name'] for f in actives]}")
+        except Exception as _e:
+            log(f"因子池: 评估失败 {str(_e)[:80]} → 跳过评估")
+        try:
+            write_report(reg)
+            log(f"因子池报告已更新: report/factor_pool_report.json（池规模 "
+                f"{reg.stats().get('total', 0)}）")
+        except Exception as _e:
+            log(f"因子池: 报告写入失败 {str(_e)[:80]}")
     except Exception as e:
         log(f"因子池巡检失败: {e}")
     # 3) 每日信号（v3 口径）+ 看板（数据驱动版）
     try:
         import subprocess
         r = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "report" / "daily_signal.py")],
+            [PY, "-X", "utf8", str(BASE / "report" / "daily_signal.py")],
             capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         out = (r.stdout or "")[-800:]
         log(f"每日信号(v3): exit={r.returncode} {out.strip()[:200]}")
-        r2 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "report" / "dashboard.py")],
-            capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
-        log(f"看板更新: exit={r2.returncode} {((r2.stdout or '')[-200:]).strip()}")
+        if not _skip_missing(BASE / "report" / "dashboard.py"):
+            r2 = subprocess.run(
+                [PY, "-X", "utf8", str(BASE / "report" / "dashboard.py")],
+                capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+            log(f"看板更新: exit={r2.returncode} {((r2.stdout or '')[-200:]).strip()}")
     except Exception as e:
         log(f"每日信号/看板失败: {e}")
     # 4) Tushare 精确版历史市值增量（--one：每轮尝试拉 1 个月，72 轮 ≈ 12 天补齐 hist_mv_ts，
     #    与后台连续版互不冲突；反推版 hist_mv 已用于 PIT 验收）
+    #    ★2026-11-18 R365：未配置 token 时**静默跳过**（原来 `_pro` 抛异常、stdout 为空，
+    #    日志只剩「Tushare 市值增量: 无输出」；本地 hist_mv 才是主用口径，精确版是可选补强）。
     try:
-        import subprocess
-        r3 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "fetcher_hist_mv.py"), "--one"],
-            capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
-        out3 = (r3.stdout or "")[-300:].strip()
-        log(f"Tushare 市值增量: {out3.splitlines()[-1] if out3 else '无输出'}")
+        from data.fetcher_tushare import token_configured as _ts_ready
+        if _ts_ready():
+            import subprocess
+            r3 = subprocess.run(
+                [PY, "-X", "utf8", str(BASE / "data" / "fetcher_hist_mv.py"), "--one"],
+                capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+            out3 = (r3.stdout or "")[-300:].strip()
+            log(f"Tushare 市值增量: {out3.splitlines()[-1] if out3 else '无输出'}")
     except Exception as e:
         log(f"Tushare 市值增量失败: {e}")
     # 5) 模拟盘信号跟踪（S1：每日 v3 信号 → 模拟净值累积，幂等）
     try:
         import subprocess
         r4 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "strategy" / "paper_tracker.py")],
+            [PY, "-X", "utf8", str(BASE / "strategy" / "paper_tracker.py")],
             capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
         out4 = (r4.stdout or "")[-200:].strip()
         log(f"模拟盘跟踪: {out4.splitlines()[-1] if out4 else '无输出'}")
@@ -462,12 +708,15 @@ def run_update():
         log(f"模拟盘跟踪失败: {e}")
     # 5.1) ★#417 模拟盘月度双轨回测（sim_tracks——config 轨 vs pitch 轨；paper_tracker 是每日信号，
     #   sim_tracks 是月度回测，之前漏入调度导致 sim_tracks.json 停 08-09/08-10）。每周一跑一次即可（月度粒度）
+    #   ★2026-09-13：timeout 600→1800s。全区间（2020-01 起 ~70 期）逐期重算滚动因子实测
+    #   约 14 分钟（口径一致性优先，repo 已明确不采用 precompute 快路径）→ 600s 必然超时，
+    #   这正是 sim_tracks 长期滞后/空产物的原因之一。
     try:
         if datetime.now().weekday() == 0:
             import subprocess as _sp2
             _r5b = _sp2.run(
-                [sys.executable, "-X", "utf8", str(BASE / "strategy" / "sim_tracks.py")],
-                capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
+                [PY, "-X", "utf8", str(BASE / "strategy" / "sim_tracks.py")],
+                capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
             _o5b = (_r5b.stdout or "")[-120:].strip()
             log(f"模拟盘双轨: {_o5b.splitlines()[-1] if _o5b else '无输出'}")
     except Exception as e:
@@ -476,7 +725,7 @@ def run_update():
     try:
         import subprocess
         r5 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "fetch_index_daily.py")],
+            [PY, "-X", "utf8", str(BASE / "data" / "fetch_index_daily.py")],
             capture_output=True, text=True, timeout=180, encoding="utf-8", errors="replace")
         out5 = (r5.stdout or "")[-300:].strip()
         log(f"指数增量: {out5.splitlines()[-1] if out5 else '无输出'}")
@@ -486,21 +735,39 @@ def run_update():
     try:
         import subprocess
         r6 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "strategy" / "ranking_v2.py"), "--n", "100"],
-            capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
+            [PY, "-X", "utf8", str(BASE / "strategy" / "ranking_v2.py"), "--n", "100"],
+            # ★2026-11-29 R719：900s → 1800s。实测裸跑 **293s**（21:05 空载），900s 只有 3×
+            #   余量；本轮 19:00 那轮撞上「卡死的 IndexValuation（19:45→20:14 空转 30min）」
+            #   ⇒ 排名被挤到 900s 超时（同款超时 11-27/11-28 各一次）。
+            #   超时=整步作废（排名与三层池一起丢），宁给 1800s 也别丢产物。
+            capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
         out6 = (r6.stdout or "")[-300:].strip()
         log(f"精选排名: {out6.splitlines()[0] if out6 else '无输出'}")
         # 三层池（读 daily_signal 的现金比例做防守档判断）
+        # ★2026-09-13 修复：原读固定名 output/daily_signal.json（生产端是时间戳文件
+        #   daily_signal_*.json，固定名可能缺失/滞后）→ 改 glob 取最新，固定名兜底。
         import json as _json
+        import glob as _gl2
         sig = {}
-        sp = BASE / "output" / "daily_signal.json"
-        if sp.exists():
-            sig = _json.loads(sp.read_text(encoding="utf-8"))
+        _sf = sorted(_gl2.glob(str(BASE / "output" / "daily_signal_*.json")),
+                     key=lambda p: __import__("os").path.getmtime(p))
+        _sp_fixed = BASE / "output" / "daily_signal.json"
+        _sig_path = _sf[-1] if _sf else (_sp_fixed if _sp_fixed.exists() else None)
+        if _sig_path:
+            try:
+                sig = _json.loads(Path(_sig_path).read_text(encoding="utf-8"))
+            except Exception:
+                sig = {}
+        if not sig:
+            log("三层池: 无 daily_signal（先跑 report/daily_signal.py）→ 用默认防守档参数")
         r6b = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "strategy" / "pool_layers.py"),
+            [PY, "-X", "utf8", str(BASE / "strategy" / "pool_layers.py"),
              "--n", "100", "--capital", str(sig.get("capital", 200000)),
              "--regime-cash", str(sig.get("regime_cash_ratio", 0.3))],
-            capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
+            # ★2026-11-29 R719：900s → 1800s。实测基线 **780~860s**（11:37→11:51:37 = 14m18s、
+            #   15:41:53→15:54:33 = 12m40s），900s 只剩 **5~14%** 余量 —— 11-28 00:07 就是这么红的
+            #   （`pool_layers.py … timed out after 900 seconds`）。与 ranking_v2 / pitch_replay 同病。
+            capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
         out6b = (r6b.stdout or "")[-300:].strip()
         log(f"三层池: {out6b.splitlines()[0] if out6b else '无输出'}")
     except Exception as e:
@@ -510,7 +777,7 @@ def run_update():
     try:
         import subprocess
         r6c = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "strategy" / "base_pool.py")],
+            [PY, "-X", "utf8", str(BASE / "strategy" / "base_pool.py")],
             capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         out6c = (r6c.stdout or "")[-200:].strip()
         log(f"底座池: {out6c.splitlines()[1] if len(out6c.splitlines()) > 1 else out6c}")
@@ -527,7 +794,7 @@ def run_update():
                 pass
         if stale:
             r6d = subprocess.run(
-                [sys.executable, "-X", "utf8", str(BASE / "strategy" / "pitch.py"), "--n", "5"],
+                [PY, "-X", "utf8", str(BASE / "strategy" / "pitch.py"), "--n", "5"],
                 capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
             out6d = (r6d.stdout or "")[-200:].strip()
             log(f"Pitch: {out6d.splitlines()[0] if out6d else '无输出'}")
@@ -540,7 +807,7 @@ def run_update():
     try:
         import subprocess
         r7 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "traffic_light.py")],
+            [PY, "-X", "utf8", str(BASE / "data" / "traffic_light.py")],
             capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         out7 = (r7.stdout or "")[-300:].strip()
         log(f"动态择时(均线金叉6/12): {out7.splitlines()[0] if out7 else '无输出'}")
@@ -550,7 +817,7 @@ def run_update():
     try:
         import subprocess
         r8 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "factors" / "opportunities" / "scan.py"), "--pitch"],
+            [PY, "-X", "utf8", str(BASE / "factors" / "opportunities" / "scan.py"), "--pitch"],
             capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
         out8 = (r8.stdout or "")[-400:].strip()
         log(f"机会扫描: {out8.splitlines()[0] if out8 else '无输出'}")
@@ -566,19 +833,20 @@ def run_update():
     except Exception as e:
         log(f"机会扫描失败: {e}")
     # 8.55) ★机会池看板（2026-08-10 总指导：UI A4 核心，机会扫描后自动刷新 dashboard_opp.html）
-    try:
-        import subprocess
-        r8b = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "report" / "dashboard_opp.py")],
-            capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
-        out8b = (r8b.stdout or "").strip()
-        log(f"机会池看板: {out8b.splitlines()[-1] if out8b else '无输出'}")
-    except Exception as e:
-        log(f"机会池看板失败: {e}")
+    if not _skip_missing(BASE / "report" / "dashboard_opp.py"):
+        try:
+            import subprocess
+            r8b = subprocess.run(
+                [PY, "-X", "utf8", str(BASE / "report" / "dashboard_opp.py")],
+                capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+            out8b = (r8b.stdout or "").strip()
+            log(f"机会池看板: {out8b.splitlines()[-1] if out8b else '无输出'}")
+        except Exception as e:
+            log(f"机会池看板失败: {e}")
     # 8.57) ★科技突破 Pitch 池 + 突破监控（2026-08-10 用户需求 2：技术信号独立池 + NEW 监控提示）
     try:
         import subprocess as _sp2
-        _rt = _sp2.run([sys.executable, "-X", "utf8",
+        _rt = _sp2.run([PY, "-X", "utf8",
                         str(BASE / "factors" / "opportunities" / "tech_pitch_v3.py")],
                        capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
         _ot = (_rt.stdout or "").strip().splitlines()
@@ -588,7 +856,7 @@ def run_update():
     # 8.58) ★突破实时监控（每轮检测新突破 → 提示）
     try:
         import subprocess as _sp3
-        _rb = _sp3.run([sys.executable, "-X", "utf8",
+        _rb = _sp3.run([PY, "-X", "utf8",
                         str(BASE / "factors" / "opportunities" / "breakout_monitor.py")],
                        capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         _ob = (_rb.stdout or "").strip().splitlines()
@@ -598,7 +866,7 @@ def run_update():
     # 8.59) ★假信号 flag 打标（2026-08-10 固化研究员《假信号识别大全》FS-1~FS-12）
     try:
         import subprocess as _sp4
-        _rf = _sp4.run([sys.executable, "-X", "utf8",
+        _rf = _sp4.run([PY, "-X", "utf8",
                         str(BASE / "risk" / "fake_signal_flags.py")],
                        capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         _of = (_rf.stdout or "").strip().splitlines()
@@ -608,7 +876,7 @@ def run_update():
     # 8.595) ★止损自动监测（2026-08-10 用户需求：自动检测止损条件是否达成 → 待处理面板）
     try:
         import subprocess as _sp5
-        _rs = _sp5.run([sys.executable, "-X", "utf8",
+        _rs = _sp5.run([PY, "-X", "utf8",
                         str(BASE / "risk" / "stop_monitor.py")],
                        capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         _os = (_rs.stdout or "").strip().splitlines()
@@ -618,7 +886,7 @@ def run_update():
     # 8.597) ★涨跌幅榜 + 引擎/风控对照（2026-08-10 用户需求：涨幅榜/跌幅榜实时 + 命中率/拦截率）
     try:
         import subprocess as _sp6
-        _rr = _sp6.run([sys.executable, "-X", "utf8",
+        _rr = _sp6.run([PY, "-X", "utf8",
                         str(BASE / "data" / "rank_live.py")],
                        capture_output=True, text=True, timeout=600, encoding="utf-8", errors="replace")
         _or = (_rr.stdout or "").strip().splitlines()
@@ -628,9 +896,13 @@ def run_update():
     # 8.60) ★Pitch 历史回放回测（2026-08-10 用户需求：PIT 回放远期收益；每天重跑更新远期）
     try:
         import subprocess as _sp5
-        _rq = _sp5.run([sys.executable, "-X", "utf8",
+        _rq = _sp5.run([PY, "-X", "utf8",
                         str(BASE / "factors" / "opportunities" / "pitch_replay.py")],
-                       capture_output=True, text=True, timeout=1800, encoding="utf-8", errors="replace")
+                       # ★2026-11-29 R719：1800s → 2700s。实测基线 = 5 个回放点 × 约 275s
+                       #   ≈ **1375s**（16:05→16:27 实测 22min），1800s 只剩 1.3× 余量；
+                       #   一旦撞上同期计划任务（19:45 指数估值 / 20:00~20:30 那批）就必然超时
+                       #   （11-27、11-28、11-29 12:43、11-29 20:54 共 4 次同款红）。
+                       capture_output=True, text=True, timeout=2700, encoding="utf-8", errors="replace")
         _oq = (_rq.stdout or "").strip().splitlines()
         log(" | ".join(_oq[-2:]) if _oq else "回放: 无输出")
     except Exception as e:
@@ -639,21 +911,22 @@ def run_update():
     #        —— mom_20_120 修正定义（mom20-mom120）+ verdict 映射；build_factor_archive.py 公式
     #        （shift20/shift120）口径不同，停止调用避免双版本混淆；17:40 计划任务 LWQuant-FactorArchive
     #        另跑 C 包产物链（拥挤度/EP/基本面/裁决），本步只刷档案本体）
-    try:
-        import subprocess as _sp7
-        _ra = _sp7.run([sys.executable, "-X", "utf8",
-                        str(BASE / "report" / "gen_factor_archive.py")],
-                       capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
-        _oa = (_ra.stdout or "").strip().splitlines()
-        log(" | ".join(_oa[-3:]) if _oa else "因子档案: 无输出")
-    except Exception as e:
-        log(f"因子档案失败: {e}")
+    if not _skip_missing(BASE / "report" / "gen_factor_archive.py"):
+        try:
+            import subprocess as _sp7
+            _ra = _sp7.run([PY, "-X", "utf8",
+                            str(BASE / "report" / "gen_factor_archive.py")],
+                           capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
+            _oa = (_ra.stdout or "").strip().splitlines()
+            log(" | ".join(_oa[-3:]) if _oa else "因子档案: 无输出")
+        except Exception as e:
+            log(f"因子档案失败: {e}")
     # 8.57) ★因子风险评估 + 强因子清单（2026-08-11 用户指示：强因子直通 + 统计误差审计）
     #       读外包 E7 health → 家族归并 → 独立强因子 → output/factor_risk_*.json（scan 直通分支消费）
     try:
         import subprocess
         _rr = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "factors" / "risk" / "factor_risk.py")],
+            [PY, "-X", "utf8", str(BASE / "factors" / "risk" / "factor_risk.py")],
             capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
         _or = (_rr.stdout or "").strip().splitlines()
         log(" | ".join(_or[-2:]) if _or else f"factor_risk: 无输出（{_rr.stderr[-80:]}）")
@@ -667,21 +940,27 @@ def run_update():
         # ★因子池回测全景解析器（外包 60 因子全历史回测 → dashboard_factors 区块 5 + /api/live/factors.backtest）
         try:
             import subprocess
-            _rb = subprocess.run(
-                [sys.executable, "-X", "utf8", str(BASE / "report" / "factor_pool_backtest.py")],
-                capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
-            log(f"factor_pool_backtest: {( _rb.stdout or '').strip().splitlines()[-1] if (_rb.stdout or '').strip() else '无输出'}")
+            if not _skip_missing(BASE / "report" / "factor_pool_backtest.py"):
+                _rb = subprocess.run(
+                    [PY, "-X", "utf8", str(BASE / "report" / "factor_pool_backtest.py")],
+                    capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
+                log(f"factor_pool_backtest: {( _rb.stdout or '').strip().splitlines()[-1] if (_rb.stdout or '').strip() else '无输出'}")
         except Exception as _e:
             log(f"factor_pool_backtest 失败: {_e}")
+        # ★2026-11-18 R365：缺失的私有生成器不再逐模块（也不汇总）打「跳过/未含」日志 ——
+        #   本安装不含它们是常量事实，旧看板页已冻结（config/page_inventory.yaml），
+        #   实时页见 ui_v2。
         for _s in ("enhance_factor_report", "dashboard_factors", "dashboard_watch",
                    "dashboard_holdings", "dashboard_pitchtrack", "dashboard_techpitch",
                    "dashboard_actions", "dashboard_live", "dashboard_backtest", "dashboard_u2",
                    "dashboard_pool", "dashboard_monitor", "dashboard_research",
-                   "dashboard_dynamic", "dashboard_portal"):   # ★2026-08-13 #233：移除 dashboard_research_lib 冗余条目（lib 页由 dashboard_research.py 生成，无独立 py，原条目每轮留"无输出"失败日志）
+                   "dashboard_dynamic", "dashboard_portal"):
+            if not (BASE / "report" / f"{_s}.py").exists():
+                continue
             try:
                 import subprocess
                 _r = subprocess.run(
-                    [sys.executable, "-X", "utf8", str(BASE / "report" / f"{_s}.py")],
+                    [PY, "-X", "utf8", str(BASE / "report" / f"{_s}.py")],
                     capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
                 log(f"{_s}: {( _r.stdout or '').strip().splitlines()[-1] if (_r.stdout or '').strip() else '无输出'}")
             except Exception as _e:
@@ -696,7 +975,7 @@ def run_update():
     # 8.57) ★版本清理（每日首轮生成后尝试；写保护下删除失败忽略）
     try:
         import subprocess as _sp_c
-        _rc = _sp_c.run([sys.executable, "-X", "utf8", str(BASE / "data" / "cleanup_versions.py")],
+        _rc = _sp_c.run([PY, "-X", "utf8", str(BASE / "data" / "cleanup_versions.py")],
                         capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _oc = (_rc.stdout or "").strip().splitlines()
         log(" | ".join(_oc[-2:]) if _oc else "清理: 无输出")
@@ -705,7 +984,7 @@ def run_update():
     # 8.58) ★系统一键巡检（2026-08-10：全链时效 + 计划任务 + Deck + 数据库，每 4h 自动留档）
     try:
         import subprocess as _sp_h
-        _rh = _sp_h.run([sys.executable, "-X", "utf8", str(BASE / "data" / "health_check.py"), "--json"],
+        _rh = _sp_h.run([PY, "-X", "utf8", str(BASE / "data" / "health_check.py"), "--json"],
                         capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _oh = (_rh.stdout or "").strip().splitlines()
         log(" | ".join(_oh[:3] + _oh[-2:]) if _oh else "巡检: 无输出")
@@ -713,20 +992,35 @@ def run_update():
         log(f"巡检失败: {e}")
     # 8.59) ★全站健康扫描（2026-08-12 百轮#82：20 页面 + 27 API + 13 项一致性 → 时间戳报告，
     #       防回归工程底座；失败时 log 标注（预警中心 5min 轮询自动上报））
+    #       ★R669：`--quiet` **按语义就是不打 stdout** ⇒ 原来「stdout 空就写'无输出'」等于永远写"无输出"
+    #       （而且真正的崩溃也被这句吞掉：实测 `--quiet` 曾必抛 UnboundLocalError，rc=1、stdout 空）。
+    #       现在改为**按 rc + 报告文件**说话：rc=0/1 是语义（0=全绿 / 1=有失败），
+    #       `report/health_scan_latest.json` 的 `ts` 是"报告是哪一刻的"。
     try:
         import subprocess as _sp_hs
-        _rhs = _sp_hs.run([sys.executable, "-X", "utf8", str(BASE / "data" / "health_scan.py"), "--quiet"],
+        _rhs = _sp_hs.run([PY, "-X", "utf8", str(BASE / "data" / "health_scan.py"), "--quiet"],
                           capture_output=True, text=True, timeout=360, encoding="utf-8", errors="replace")
-        _ohs = (_rhs.stdout or "").strip()
-        log(f"健康扫描: {_ohs.splitlines()[0] if _ohs else '无输出'}" +
-            (f"｜{_ohs.splitlines()[-1]}" if _ohs and len(_ohs.splitlines()) > 1 else ""))
+        _hs_err = (_rhs.stderr or "").strip()
+        if "Traceback" in _hs_err:
+            log("健康扫描: ❌ 崩溃（rc=%s）｜%s" % (_rhs.returncode, _hs_err.splitlines()[-1][:120]))
+        else:
+            _hs_ts = "—"
+            try:
+                import json as _json_hs
+                _hj = _json_hs.loads((BASE / "report" / "health_scan_latest.json")
+                                     .read_text(encoding="utf-8"))
+                _hs_ts = str(_hj.get("ts") or "—")
+            except Exception:                                       # noqa: BLE001
+                pass
+            log("健康扫描: %s ｜ rc=%s ｜ 报告 %s" % (
+                "✅ 全绿" if _rhs.returncode == 0 else "❌ 有失败", _rhs.returncode, _hs_ts))
     except Exception as e:
         log(f"健康扫描失败: {e}")
     # 8.595) ★实盘裁决快照（2026-08-12 百轮后#114：降权/观察/维持每日落盘 → 演进可追溯；
     #         同日期覆盖安全（一天多轮只留最新）；08-14 T+5 复核后自动记录恢复/确认状态）
     try:
         import subprocess as _sp_v
-        _rv = _sp_v.run([sys.executable, "-X", "utf8", str(BASE / "data" / "verdict_snapshot.py"),
+        _rv = _sp_v.run([PY, "-X", "utf8", str(BASE / "data" / "verdict_snapshot.py"),
                          "--days", "3"], capture_output=True, text=True, timeout=120,
                         encoding="utf-8", errors="replace")
         _ov = [l for l in (_rv.stdout or "").splitlines() if "当前:" in l or "快照仓:" in l]
@@ -737,7 +1031,7 @@ def run_update():
     #         防管道静默中断（18:30 exit=143 案例）——每 4h 自动探测）
     try:
         import subprocess as _sp_ph
-        _rph = _sp_ph.run([sys.executable, "-X", "utf8", str(BASE / "data" / "pipeline_health.py")],
+        _rph = _sp_ph.run([PY, "-X", "utf8", str(BASE / "data" / "pipeline_health.py")],
                           capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _oph = [l for l in (_rph.stdout or "").splitlines() if "✅" in l or "❌" in l or "⚠️" in l]
         log("管道健康: " + " ｜ ".join(_oph[:6]) if _oph else "管道健康: 无输出")
@@ -748,7 +1042,7 @@ def run_update():
     try:
         import subprocess
         r9 = subprocess.run(
-            [sys.executable, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_v2.py")],
+            [PY, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_v2.py")],
             capture_output=True, text=True, timeout=900, encoding="utf-8", errors="replace")
         out9 = (r9.stdout or "")[-500:].strip()
         log(f"Pitch Deck: {out9.splitlines()[0] if out9 else '无输出'}")
@@ -761,7 +1055,7 @@ def run_update():
         _pf = sorted(_gl.glob(str(BASE / "logs" / "pitch_v2_*.json")))
         if _pf:
             _r = _sp.run(
-                [sys.executable, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_track.py"),
+                [PY, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_track.py"),
                  "--append", _pf[-1], "--update"],
                 capture_output=True, text=True, timeout=300, encoding="utf-8", errors="replace")
             _out = (_r.stdout or "").strip().splitlines()
@@ -774,7 +1068,7 @@ def run_update():
     try:
         import subprocess as _sp_m
         _rm = _sp_m.run(
-            [sys.executable, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_track.py"),
+            [PY, "-X", "utf8", str(BASE / "factors" / "opportunities" / "pitch_track.py"),
              "--machine", "5", "--update"],
             capture_output=True, text=True, timeout=180, encoding="utf-8", errors="replace")
         _om = [l for l in (_rm.stdout or "").splitlines() if "机器池" in l]
@@ -785,7 +1079,7 @@ def run_update():
     try:
         import subprocess as _sp_m   # 独立导入（不依赖 8.65 的 try 绑定）
         _rr = _sp_m.run(
-            [sys.executable, "-X", "utf8", str(BASE / "risk" / "pitch_review.py")],
+            [PY, "-X", "utf8", str(BASE / "risk" / "pitch_review.py")],
             capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _or = [l for l in (_rr.stdout or "").splitlines() if "已存" in l or "待核" in l or "T+5" in l]
         log("T+5复核: " + " ｜ ".join(_or[:3]) if _or else f"T+5复核: 已生成（rc={_rr.returncode}）")
@@ -795,18 +1089,22 @@ def run_update():
     try:
         import subprocess as _sp_fp
         _fr = _sp_fp.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "build_factor_pitch_db.py")],
+            [PY, "-X", "utf8", str(BASE / "data" / "build_factor_pitch_db.py")],
             capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _fl = [l for l in (_fr.stdout or "").splitlines() if "建库完成" in l or "因子" in l]
         log("因子业绩库: " + (_fl[-1] if _fl else f"rc={_fr.returncode}"))
     except Exception as e:
         log(f"因子业绩库失败: {e}")
     # 8.68) ★2026-08-13 用户需求#273：unified.db 整合库重建（资产清单 + 数据链路 + 因子业绩统一查询）
+    #   ★2026-10-10 修超时口径 120→1200s：原 120s 与实际严重不符 —— 实测完整建成需 **484–769s**
+    #   （R336 量测；与 data/daily_pipeline.py:521 的 1200s 同口径），导致 dev_auto **每一轮**都
+    #   报「整合库失败: … timed out after 120 seconds」（10-06/10-07/10-08/10-10 全部轮次，见
+    #   logs/dev_auto.log）。超时值改动必须与日链/手册链同步，否则又是"两处口径不同"。
     try:
         import subprocess as _sp_ud
         _ur = _sp_ud.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "build_unified_db.py")],
-            capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+            [PY, "-X", "utf8", str(BASE / "data" / "build_unified_db.py")],
+            capture_output=True, text=True, timeout=1200, encoding="utf-8", errors="replace")
         _ul = [l for l in (_ur.stdout or "").splitlines() if "unified.db" in l or "asset_inventory" in l]
         log("整合库: " + (_ul[0] if _ul else f"rc={_ur.returncode}"))
     except Exception as e:
@@ -815,7 +1113,7 @@ def run_update():
     try:
         import subprocess as _sp_fb
         _br = _sp_fb.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "build_factor_backtest_db.py")],
+            [PY, "-X", "utf8", str(BASE / "data" / "build_factor_backtest_db.py")],
             capture_output=True, text=True, timeout=180, encoding="utf-8", errors="replace")
         _bl = [l for l in (_br.stdout or "").splitlines() if "已入库" in l or "daily_scores" in l]
         log("因子回测库: " + (_bl[-1] if _bl else f"rc={_br.returncode}"))
@@ -825,7 +1123,7 @@ def run_update():
     try:
         import subprocess as _sp_th
         _tr = _sp_th.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "timing_history.py")],
+            [PY, "-X", "utf8", str(BASE / "data" / "timing_history.py")],
             capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
         _tl = [l for l in (_tr.stdout or "").splitlines() if "score 序列" in l or "归档" in l]
         log("择时历史: " + (_tl[0] if _tl else f"rc={_tr.returncode}"))
@@ -835,20 +1133,25 @@ def run_update():
     try:
         import subprocess as _sp_mk
         _mr = _sp_mk.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "build_market_kb.py"), "--dump"],
+            [PY, "-X", "utf8", str(BASE / "data" / "build_market_kb.py"), "--dump"],
             capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
         _ml = [l for l in (_mr.stdout or "").splitlines() if "市场知识库" in l or "AI 导出" in l]
         log("市场知识库: " + (_ml[0] if _ml else f"rc={_mr.returncode}"))
     except Exception as e:
         log(f"市场知识库失败: {e}")
     # 8.71) ★2026-08-14 #431 时间戳版本文件归档（logs/output 多写侧每轮写时间戳累积几百个 → 保留最新 N 个移垃圾桶）
+    #       ★R665：加 `--task-logs-days 30` —— `logs/task_*.log`（每次运行的第一现场）实测 1 万个散文件、
+    #       最老 48 天、每天 +350~650 ⇒ 超过 30 天的**按月打包**进 `logs/archive/task_logs_<YYYYMM>.zip`
+    #       （只压不删）。守卫 `test_repo_hygiene::B8` 盯着"最老 ≤45 天"，此前**没有任何调度在跑它**。
+    #       ★R694（2026-11-27，业主拍板）：保留期 **30 → 14 天** —— 30 天档实测仍有 **8,215** 个散文件，
+    #       而"每次运行的第一现场"真正会被回看的通常只有最近两周（更早的按月 zip 里仍可查）。
     try:
         import subprocess as _sp_la
         _lr = _sp_la.run(
-            [sys.executable, "-X", "utf8", str(BASE / "data" / "logs_archive.py")],
-            capture_output=True, text=True, timeout=60, encoding="utf-8", errors="replace")
-        _ll = [l for l in (_lr.stdout or "").splitlines() if "合计" in l]
-        log("时间戳归档: " + (_ll[0] if _ll else f"rc={_lr.returncode}"))
+            [PY, "-X", "utf8", str(BASE / "data" / "logs_archive.py"), "--task-logs-days", "14"],
+            capture_output=True, text=True, timeout=120, encoding="utf-8", errors="replace")
+        _ll = [l for l in (_lr.stdout or "").splitlines() if "合计" in l or "task_*.log" in l]
+        log("时间戳/任务日志归档: " + (" ｜ ".join(_ll[:2]) if _ll else f"rc={_lr.returncode}"))
     except Exception as e:
         log(f"时间戳归档失败: {e}")
     # 8.7) ★数据健康巡检（2026-08-09 加入：重复/最新日期/格式残留自检）
@@ -897,7 +1200,7 @@ def run_sched():
     elif "M2 全市场数据入库" in progress_text and "下一步：写 `data/bulk_loader.py`" in progress_text:
         todos.append("M2 全市场入库：写 data/bulk_loader.py（批量下载器：多源主备 + 断点续传 + 进度日志），先小样本 50 只验证速率，再全量 5538 只（夜间分片跑）")
     if not todos:
-        todos.append("读取 deepseek-harness-quant/进度.md 判断当前里程碑，执行下一个开发任务（写代码→验证→更新进度）")
+        todos.append("读取 DSHQuant/进度.md 判断当前里程碑，执行下一个开发任务（写代码→验证→更新进度）")
 
     push_todo(todos)
 
@@ -907,14 +1210,77 @@ def run_sched():
     # ★M3 自动触发：M2 完成后自动跑因子验证（幂等，不重复）
     run_m3_trigger()
 
-    # ★熔断检查 3：超时
+    # ★熔断检查 3：超预算
+    # ★2026-10-10：① 预算 60→150 分钟（实测正常轮次 29–70、最长 ~102 分钟）；
+    #   ② 引入**连续计数**：超预算本身多半是"这一轮恰好长"，单次不熔断，连续
+    #   RUN_TIMEOUT_STRIKES 轮才熔断（原先一次就熔断，且超时检查在轮末 ⇒
+    #   11:09:18 那轮已经打完「数据更新: 本轮完成」才被误杀）；
+    #   ③ 熔断只暂停循环、不再禁用计划任务（理由见 _set_breaker）。
     if time.time() - start_ts > RUN_TIMEOUT_MIN * 60:
-        _set_breaker(f"本轮运行超时（>{RUN_TIMEOUT_MIN} 分钟）", auto=True)
+        _st_t = _read_state()
+        _over = int(_st_t.get("over_budget_rounds") or 0) + 1
+        _st_t["over_budget_rounds"] = _over
+        _write_state(_st_t)
+        if _over >= RUN_TIMEOUT_STRIKES:
+            _set_breaker(f"连续 {_over} 轮运行超预算（>{RUN_TIMEOUT_MIN} 分钟）", auto=True)
+            return
+        log(f"[预警] 本轮运行超预算（>{RUN_TIMEOUT_MIN} 分钟，第 {_over}/{RUN_TIMEOUT_STRIKES} 次）"
+            f" —— 本轮已完成的部分照常保留；连续超预算才熔断")
         return
 
+    # 本轮在预算内跑完 ⇒ 清掉"连续超预算"计数（避免历史抖动累积到熔断）
+    _st_c = _read_state()
+    if _st_c.get("over_budget_rounds"):
+        _st_c["over_budget_rounds"] = 0
+        _write_state(_st_c)
+
     log("== 快照 ==")
-    log(read_tail(PROGRESS, 10).replace("\n", " | "))
+    # ★R666：`PROGRESS = 进度.md` 本机**不存在** ⇒ 原来这步只打印「(文件不存在)」，是**死步**。
+    #   现在打印三行真实状态（数据湖 / 任务健康 / 最近健康扫描）；旧文件若存在仍照旧附上尾部。
+    if PROGRESS.exists():
+        log(read_tail(PROGRESS, 10).replace("\n", " | "))
+    for _l in status_snapshot_lines():
+        log("  " + _l)
     log("== dev_auto --sched 完成 ==")
+
+
+def status_snapshot_lines():
+    """★R666：「== 快照 ==」的**真实内容**（原来只 echo `进度.md`，而本机根本没有这个文件 ⇒ 每轮打印「(文件不存在)」）。
+
+    只读**既有本地产物**，不联网、不写文件；每一节各自降级（一节失败不影响其余）：
+      ① 数据湖矩阵 `data/cache/lake_matrix.json` → 数据集/状态计数/生成时刻
+      ② 任务健康 `data/task_verdict.py`（★R660 合并判据）→ 各状态计数
+      ③ 最近健康扫描 `report/health_scan_latest.json` → 时刻 / 页面 / API / 一致性 / 总判定
+    """
+    out = []
+    # ① 数据湖
+    try:
+        import json as _json
+        m = _json.loads((BASE / "data" / "cache" / "lake_matrix.json").read_text(encoding="utf-8"))
+        s = m.get("stats") or {}
+        out.append("数据湖: 数据集=%s fresh=%s lag=%s stale=%s error=%s na=%s ｜ 生成 %s"
+                   % (s.get("datasets"), s.get("fresh"), s.get("lag"), s.get("stale"),
+                      s.get("error"), s.get("na"), m.get("generated_at")))
+    except Exception as e:                                          # noqa: BLE001
+        out.append("数据湖: 读不到 lake_matrix.json（%s）" % type(e).__name__)
+    # ② 任务健康（合并判据：台账 ∪ 调度层）
+    try:
+        from data import task_verdict as _tv
+        _c = _tv.summarise(_tv.verdicts())
+        out.append("任务健康: " + " ".join("%s=%d" % (k, _c[k]) for k in sorted(_c)))
+    except Exception as e:                                          # noqa: BLE001
+        out.append("任务健康: 取不到（%s）" % type(e).__name__)
+    # ③ 最近健康扫描
+    try:
+        import json as _json
+        h = _json.loads((BASE / "report" / "health_scan_latest.json").read_text(encoding="utf-8"))
+        _p, _a = (h.get("pages") or {}), (h.get("apis") or {})
+        out.append("健康扫描: %s ｜ 页面 %s/%s ｜ API %s/%s ｜ 一致性=%s ｜ 总判定=%s"
+                   % (h.get("ts"), _p.get("ok"), _p.get("n"), _a.get("ok"), _a.get("n"),
+                      h.get("consistency"), h.get("all_ok")))
+    except Exception as e:                                          # noqa: BLE001
+        out.append("健康扫描: 读不到 health_scan_latest.json（%s）" % type(e).__name__)
+    return out
 
 
 def run_bridge():
@@ -931,7 +1297,41 @@ def run_status():
     st = _read_state()
     print(f"\n熔断状态: {'🔴 已熔断' if breaker_active() else '🟢 正常'}"
           f"（原因: {st.get('reason', '无')}）")
-    print(f"计划任务: {'🔴 已禁用' if not _task_enabled() else '🟢 启用中'}（{TASK_NAME}）")
+    # ·★2026-10-07 R1：五态如实显示 —— 旧实现只有「已禁用/启用中」两态，查询被拒时
+    #   一律显示「🟢 启用中」（假绿）。现在 unknown/missing/error 各自带原因，不再冒充正常。
+    _ts = _task_state()
+    _ts_txt = {
+        "enabled": "\U0001F7E2 启用中",
+        "disabled": "\U0001F534 已禁用",
+        "missing": "\u26AA 未注册",
+        "unknown": "\U0001F7E1 不可知",
+        "error": "\u26AA 探测异常",
+    }.get(_ts, _ts)
+    _ts_extra = "" if _ts == "enabled" else ("（" + _TASK_STATE_HINT.get(_ts, _ts) + "）")
+    print(f"计划任务: {_ts_txt}（{TASK_NAME}）{_ts_extra}")
+    # ★2026-11-18 R365：可选数据源能力只在诊断页说明；任务窗口不再逐条打「未配置/无输出」
+    try:
+        from data.fetcher_tushare import token_configured as _ts_ok
+        print("Tushare 精确源: " + ("🟢 已配置" if _ts_ok()
+                                  else "⚪ 未接入（可选；本地 hist_mv / 资金流 / 估值替代；设 TUSHARE_TOKEN 可启用）"))
+    except Exception:
+        pass
+    _dok = st.get("disable_ok")
+    if st.get("breaker"):
+        _src = "自动" if st.get("auto") else "手动"
+        print(f"  熔断于 {st.get('at', '?')}（{_src}）：{st.get('reason', '?')}"
+              f" ⇒ 之后每轮只写一行「熔断中，本轮跳过」即退出；恢复: python dev_auto.py --reset（无需管理员）")
+    if _dok is False:
+        print("  ⚠ 上次熔断按配置试图禁用计划任务，但**复核未通过**（写 rc=%s）—— 以计划任务实际状态为准"
+              % st.get("write_rc"))
+    elif st.get("disabled_task"):
+        print("  ⚠ 上次熔断已把计划任务**禁用**（BREAKER_DISABLE_TASK=True）⇒ 恢复必须先启用计划任务（需管理员）")
+    if _ts in ("disabled", "unknown", "missing", "error") and not breaker_active():
+        print("  ⚠ 当前无熔断标记，但任务并非「启用中」⇒ 自动循环不会继续跑；"
+              "python dev_auto.py --reset 只能清标记，重启用需管理员权限："
+              f'schtasks /Change /TN "{TASK_NAME}" /Enable（或双击仓库根的「一键修复_计划任务与巡检.cmd」）')
+    print(f"  （每轮预算 {RUN_TIMEOUT_MIN} 分钟，连续 {RUN_TIMEOUT_STRIKES} 轮超预算才熔断；"
+          f"熔断{'会' if BREAKER_DISABLE_TASK else '不会'}禁用计划任务）")
 
 
 def main():
@@ -941,8 +1341,8 @@ def main():
     ap.add_argument("--update", action="store_true", help="仅确定性数据更新")
     ap.add_argument("--bridge", action="store_true", help="桥接模式：输出待办队列")
     ap.add_argument("--status", action="store_true", help="状态查看（含熔断状态）")
-    ap.add_argument("--stop", action="store_true", help="熔断：停止循环（禁用计划任务+写 STOP.md）")
-    ap.add_argument("--reset", action="store_true", help="恢复：清除熔断（启用计划任务）")
+    ap.add_argument("--stop", action="store_true", help="熔断：停止循环（写 STOP.md+状态文件；默认不禁用计划任务）")
+    ap.add_argument("--reset", action="store_true", help="恢复：清除熔断标记（清标记免管理员；启用计划任务需管理员）")
     ap.add_argument("--ui", action="store_true", help="★UI 框架手动重建：删除今日 flag 后重跑全部页面模板生成器（框架改动立即生效，不等次日首轮）")
     args = ap.parse_args()
 

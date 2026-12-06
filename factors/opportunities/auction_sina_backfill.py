@@ -52,10 +52,12 @@ SLEEP = 0.4           # 新浪接口节流（防限流）
 
 
 def _sina_symbol(code: str) -> str:
-    """6 位代码 → 新浪 symbol（sz000001 / sh600000）"""
-    if code.endswith(".SH") or code.startswith("6"):
-        return "sh" + code.split(".")[0]
-    return "sz" + code.split(".")[0]
+    """6 位代码 → 新浪 symbol（bj920061 / sh600519 / sz000001）。
+
+    ★Q1（2026-10-09）：原实现只有 sh/sz 两分支 ⇒ `920061` 被拼成 `sz920061`（报障原文）。
+      收敛到 data/code_norm 单一事实来源。"""
+    from data.code_norm import to_sina   # ★单一事实来源（Q1）
+    return to_sina(code)
 
 
 def fetch_one(code: str) -> pd.DataFrame:
@@ -194,6 +196,20 @@ def main():
         days = sorted(result.keys())
         n_codes = sum(len(v) for v in result.values())
         print(f"完成：成功{ok} 失败{fail} | 输出 {p.name} | {len(days)} 天 {n_codes} 条信号", flush=True)
+        # ★2026-11-16 修「决策链竞价信号永远显示断链」：
+        #   `deck/live_api.py` 的链条目用 `auction_signal_[0-9]*.json` 匹配，并**刻意排除**
+        #   `auction_signal_sina_*`（历史原因：数据源软件 auction 域每天只回填 30 只，算"窄回填"）。
+        #   但本脚本是 **LWQuant-AuctionSignal 的主生产者**：实测今晚 1,376 只 / 11,298 条信号，
+        #   却因为文件名带 `_sina_` 不被链条目看见 ⇒ 链上永远停在 11-11 的旧文件（假断链）。
+        #   处置：**全量跑**（覆盖 ≥ BROAD_CODES 只）时额外写一份规范名 `auction_signal_<ts>.json`
+        #   —— 窄回填（30 只）不写，链条目口径不变（不把窄回填当"新鲜"）。
+        BROAD_CODES = 300
+        if n_codes >= BROAD_CODES:
+            canon = OUT / f"auction_signal_{ts}.json"
+            canon.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
+            print(f"  同时写规范名（供决策链读取）：{canon.name}", flush=True)
+        else:
+            print(f"  ★仅 {n_codes} 条（< {BROAD_CODES}，视为窄回填）→ 不写规范名", flush=True)
         print(f"  日期范围: {days[0]} ~ {days[-1]}")
     else:
         print("无有效信号（全部失败）")

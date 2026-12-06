@@ -19,12 +19,27 @@ from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
-import py7zr
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-OUT_DIR = Path(r"data/minute/incr_parquet")
+
+def _load_py7zr():
+    """延迟导入 py7zr（★2026-09-13）。
+
+    原为模块顶层 `import py7zr`，而本机 .venv 未安装该包（requirements.txt 也未列，
+    它只服务 7z 增量这一可选通道）→ 每日管道第 1 步必然 ModuleNotFoundError 退出，
+    日志首行即 py7zr 报错，反而掩盖后续真正要跑的数据步骤。
+    改为懒加载：缺包时由调用方给出明确提示并按"无待转任务"正常结束（不污染链路）。
+    """
+    try:
+        import py7zr
+        return py7zr
+    except Exception:
+        return None
+
+
+OUT_DIR = BASE / "data" / "minute" / "incr_parquet"
 CN_COLS = {"日期": "trade_time", "时间": "trade_time", "开盘": "open", "最高": "high",
            "最低": "low", "收盘": "close", "成交量": "volume", "成交额": "amount"}
 
@@ -80,6 +95,9 @@ def parse_csv(content: str, date_s: str) -> pd.DataFrame:
 
 def ingest_7z_file(path: Path) -> tuple:
     """单个 7z → 单日 parquet。返回 (date_s, n_rows, err)"""
+    py7zr = _load_py7zr()
+    if py7zr is None:
+        return path.stem, 0, "缺 py7zr 依赖（pip install py7zr）→ 跳过 7z 增量"
     date_s = path.stem
     tmp_dir = Path(tempfile.mkdtemp(prefix="c7z_"))
     try:
@@ -145,8 +163,8 @@ def main():
     args = ap.parse_args()
 
     # ★2026-08-10 自动发现最新更新目录（用户每日数据更新生成新目录）
-    _ROOT = Path(r"data/minute/download/【2】2026单年A股分钟日频-持续更新到年底")
-    _DEFAULT_DIR = Path(r"data/minute/download/【2】2026单年A股分钟日频-持续更新到年底/8.9日更新/2026(1)/每日数据")
+    _ROOT = BASE / "data" / "minute" / "download" / "【2】2026单年A股分钟日频-持续更新到年底"
+    _DEFAULT_DIR = _ROOT / "8.9日更新" / "2026(1)" / "每日数据"
     if _ROOT.exists():
         cands = []
         for p in _ROOT.glob("*日更新*"):
@@ -163,7 +181,12 @@ def main():
     else:
         d = Path(args.dir) if args.dir else DEFAULT_DIR
         if not d.exists():
-            log(f"目录不存在: {d}")
+            # ★2026-09-13 本机：7z 增量源目录不存在（定期更新包未下载/未解压）
+            #   → 属于"无待转任务"，不应作为失败让整条日更链报错
+            if _load_py7zr() is None:
+                log("未装 py7zr 且 7z 增量目录不存在 → 无需转换（跳过，分钟数据走年度 zip/parquet 通道）")
+            else:
+                log(f"目录不存在: {d}（无 7z 增量，跳过）")
             return
         paths = sorted(d.glob("*.7z"))
 

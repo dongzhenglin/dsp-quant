@@ -1,0 +1,127 @@
+# 执行层配置（模板）
+# ---------------------------------------------------------------------------
+# 本文件是执行层的唯一配置入口。所有"会变的阈值"都在这里，代码只读取分发
+# （遵守 AGENTS.md 架构铁律：禁止把阈值/清单写死在代码里）。
+#
+# 缺失时的行为：文件不存在或字段缺失 -> 一律走代码内缺省值，不崩溃。
+# 落地步骤：复制本文件为 execution.yaml 后按需修改。
+# ---------------------------------------------------------------------------
+
+# 执行层总开关。**默认 false**：未显式开启前，任何下单调用都会被拒绝，
+# 避免"接了代码就误触下单"。
+enabled: false
+
+# 券商适配器：paper（模拟盘，当前已实现） | tdx（通达信桥，待接） | qmt（待接）
+broker: paper
+
+# 账本名（对应券商侧账户/模拟盘账户名）
+account: default
+
+# 实盘二次确认口令：非空时，place_order 必须带 reason 前缀匹配才放行。
+# 留空 = 不校验（仅模拟盘建议留空）
+live_confirm_token: ""
+
+dispatch:
+  # 下单通道队列上限（超出立即回绝，不阻塞调用方）
+  order_lane_maxsize: 500
+  # 撤单通道队列上限（独立通道，避免被大单饿死）
+  cancel_lane_maxsize: 200
+  # 下单通道节流：相邻两次"向券商提交"的最小间隔（毫秒）。
+  # 注意：下单通道为**单线程串行**，因此该值真实约束了柜台请求速率。
+  submit_interval_ms: 50
+  # 撤单通道节流（毫秒）。撤单要快，默认 0 = 不节流。
+  cancel_interval_ms: 0
+  # 队列满时：reject（立即回写 REJECTED）| drop（静默丢弃，不推荐）
+  queue_full_action: reject
+
+order_lifecycle:
+  # 已提交但超过该秒数仍未终结 -> 自动撤单
+  pending_cancel_after_seconds: 60
+  # 与券商对账周期（秒）
+  reconcile_interval_seconds: 15
+  # 单笔订单最大撤单尝试次数，超过则标记为需要人工介入
+  max_cancel_attempts: 5
+
+stop_daemon:
+  enabled: true
+  # 轮询周期（秒）
+  poll_interval_seconds: 5
+  # 触发卖出后的处理策略：retry（保持监控并重试，默认）| disarm（放弃监控）
+  # ⚠️ 强烈建议保持 retry：disarm 会在卖出失败时静默失去保护
+  on_exit_failure: retry
+  # 最大卖出尝试次数（on_exit_failure=retry 时生效）
+  max_exit_attempts: 5
+  # 重试退避（秒）：第 n 次失败后等待 n * retry_backoff_seconds 再试
+  retry_backoff_seconds: 10
+  # 是否要求注册时提供 entry_price。true = 缺失则拒绝注册并告警
+  # （缺失成本价会让所有百分比规则失效，属于静默失效场景）
+  require_entry_price: true
+  # 行情最大可接受陈旧度（自然日）。超过则拒绝用该价格判定，并告警。
+  # 防止"用了过期价格"导致止损该触发没触发。
+  max_price_staleness_days: 7
+
+paper:
+  # 模拟盘账户初始资金
+  initial_cash: 1000000
+  # 行情口径：none（不复权，贴近真实成交价，止损判定首选）| qfq | hfq
+  price_adjust: none
+  # 模拟盘即时成交价来源：bars（读 data/cache/bars.db）| dict（测试注入）
+  price_source: bars
+  # 是否强制 T+1（当日买入不可卖）。建议保持 true
+  enforce_t1: true
+  # 模拟盘账本路径。留空 = 生产 data/cache/paper.db。
+  # 想试手工下单又不污染真实模拟盘记录时，指向一个沙箱文件即可（如 data/cache/paper_sandbox.db）
+  db_path: ""
+
+# ---------------------------------------------------------------------------
+# 行情特征层（execution/features.py）
+# 为 ATR / 移动均线 / 极值类止损规则供数。
+# 说明：这三类规则的入参此前无人提供，导致它们在实盘上"永不触发"——静默失效。
+# ---------------------------------------------------------------------------
+features:
+  # 关闭则 ATR/均线类规则自动跳过（并写告警，不静默）
+  enabled: true
+  # ATR/均线计算所用的复权口径。none = 不复权，与真实成交价一致，止损判定首选
+  price_adjust: none
+  # ATR 窗口（Wilder 平滑，需要 window+1 根日线）
+  atr_window: 14
+  # 机会类型未指定移动均线窗口时的兜底
+  ma_fallback_window: 50
+  # 同一轮巡检内按标的缓存行情，避免重复查库（秒）
+  cache_ttl_sec: 300
+
+# ---------------------------------------------------------------------------
+# 可量化的「逻辑失效」止损规则（execution/logic_rules.py）
+# 把 risk/type_stop_rules 的文字描述里的价量类条件变成机器规则。
+# 每条：id / name / otypes（为空=全部机会类型）/ action（sell=触发卖出 | warn=仅告警）/ 参数
+# 缺失或 rules 为空 -> 走 execution/logic_rules.DEFAULT_RULES 内置缺省（下列即该缺省值）。
+# ---------------------------------------------------------------------------
+logic_rules:
+  enabled: true
+  rules:
+    - id: momentum_negative
+      name: 动量再转负
+      otypes: [reversal]
+      window: 20
+      threshold: 0.0
+      action: sell
+      desc: N 日动量重新 < 阈值 → 反转逻辑失效
+    - id: new_low_break
+      name: 跌破入场前低点
+      otypes: [reversal]
+      window: 60
+      action: sell
+      desc: 跌破入场前 N 日最低价（创新低）→ 支撑失效
+    - id: shrink_rally
+      name: 缩量上涨
+      otypes: [pv_consensus]
+      window: 5
+      ratio: 0.6
+      action: warn
+      desc: 上涨但量能 < N 日均量的 ratio 倍 → 量价背离（仅预警，不清仓）
+
+alerts:
+  # 告警落库之外是否同时打印到 stdout
+  echo_to_stdout: true
+  # 单条告警消息最大长度（防止把超长异常写爆库）
+  max_message_chars: 800

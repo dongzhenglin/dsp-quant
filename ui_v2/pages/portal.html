@@ -23,14 +23,14 @@
   .pt-k-vl small { font-size:13px; font-weight:600; color:#a1a1aa; margin-left:2px; }
   .pt-k-dt { font-size:12px; color:#a1a1aa; margin-top:6px; }
   .pt-k-sp { margin-top:8px; }
-  /* 择时大信息块 */
-  .pt-timing { display:grid; grid-template-columns:230px 1fr; gap:22px; }
-  .pt-score-box { display:flex; flex-direction:column; align-items:center; justify-content:center; gap:6px; padding:8px 0; border-right:1px solid rgba(255,255,255,.08); }
+  /* 择时大信息块（★2026-10-06 用户要求改「上下结构」：数值带在上，四维打分/市场状态在下） */
+  .pt-timing { display:flex; flex-direction:column; gap:16px; }
+  .pt-score-box { display:flex; flex-direction:row; align-items:baseline; flex-wrap:wrap; gap:14px; padding:0 0 14px; border-right:none; border-bottom:1px solid rgba(255,255,255,.08); }
   .pt-score { font-size:52px; font-weight:700; font-variant-numeric:tabular-nums; letter-spacing:-1px; line-height:1;
     background:linear-gradient(135deg, #a5b4fc 0%, #5e6ad2 55%, #8b5cf6 100%);
     -webkit-background-clip:text; background-clip:text; color:transparent; }
   .pt-level { font-size:15px; font-weight:700; color:var(--navy); }
-  .pt-zone { font-size:12px; color:#a1a1aa; text-align:center; line-height:1.5; }
+  .pt-zone { font-size:12px; color:#a1a1aa; text-align:left; line-height:1.5; margin-left:auto; }
   .pt-right { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
   .pt-dim-h { font-size:12px; font-weight:700; color:#5e6ad2; letter-spacing:.5px; margin-bottom:6px; }
   .pt-info-row { font-size:12px; line-height:1.8; color:#d4d4d8; }
@@ -61,7 +61,7 @@
   .chain-checking { color:#5e6ad2; }
   .chain-done { color:#27ae60; }
   @media (max-width:1120px){ .pt-kpi{grid-template-columns:repeat(3,1fr);} }
-  @media (max-width:860px){ .pt-kpi{grid-template-columns:repeat(2,1fr);} .pt-timing{grid-template-columns:1fr;} .pt-score-box{border-right:none;border-bottom:1px solid rgba(255,255,255,.08);padding-bottom:14px;} .pt-right{grid-template-columns:1fr;} }
+  @media (max-width:860px){ .pt-kpi{grid-template-columns:repeat(2,1fr);} .pt-score-box{flex-direction:column; align-items:flex-start; gap:4px;} .pt-zone{margin-left:0;} .pt-right{grid-template-columns:1fr;} }
   /* ★2026-08-16 门户 grid 排版：优先级两列（主列=择时/轮动/KPI/行情；次列=要点/状态/API/决策链），窄屏单列 */
   .pt-grid { display:grid; grid-template-columns:1.55fr 1fr; gap:14px; align-items:start; margin-top:14px; }
   .pt-col { display:flex; flex-direction:column; gap:14px; min-width:0; }
@@ -74,6 +74,61 @@
   .wf-bar i { display:block; height:100%; border-radius:4px; }
   .wf-pct { min-width:54px; text-align:right; font-variant-numeric:tabular-nums; font-weight:700; }
   .wf-tag { font-size:10px; color:var(--muted); margin-left:4px; white-space:nowrap; }
+  /* ★2026-10-05 系统运行状态：计划任务定行（名称 + 摘要 + 右侧倒计时），替代原来内联块换行的一堵字墙 */
+  .sys-row { display:flex; align-items:baseline; gap:6px; padding:3px 0; border-bottom:1px dashed rgba(255,255,255,.06); font-size:12px; line-height:1.5; }
+  .sys-row:last-child { border-bottom:none; }
+  /* ★2026-10-06 用户要求：「数据源健康」与「下次计划运行」改上下结构（原先并排两列）。
+     根因：sys-box 原用 inline `grid-template-columns:1fr 1fr`，而任务名 <b> 是 flex:none
+     ⇒ 任务行 min-content = 名称 + ≤22 字摘要 + 倒计时（最长名 LWQuant-BreadthSentimentCache ≈210px）
+     ⇒ 第 1 列被撑到 ~380px、格宽合计 ~572px > 卡内容宽 ~370px ⇒ 右侧「数据源健康」整列被挤出卡外裁掉。
+     现改为上下堆叠；同时任务名改为可收缩 + 省略号，防止再度超宽。 */
+  .sys-row b { color:#d4d4d8; font-weight:600; flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sys-row > span { color:var(--muted); flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .sys-stack { display:flex; flex-direction:column; gap:12px; min-width:0; }
+  .sys-stack > div { min-width:0; }
+  .sys-stack > div + div { border-top:1px dashed rgba(255,255,255,.08); padding-top:10px; }
+  .sys-eta { flex:none; font-weight:600; font-variant-numeric:tabular-nums; }
+  /* ★2026-10-05 识图诊断后的清爽化四项（一律作用域限定在 .pt-grid 内，不外溢到其它页）：
+     ① 四维打分行：描述文字贴分割线、行距紧（原 .dim-row padding:8px 0 + note margin-top:3px）；
+     ② 择时趋势刻度标签 10px/#a1a1aa 太小太暗 ⇒ 放大提亮（标尺是读数用的，不是装饰）；
+     ③ KPI 卡内部留白不一（有/无 sparkline 时分配不同）⇒ 内部改弹性列、sparkline 贴底对齐；
+     ④ 今日要点：长文案（如夹带脚本命令的健康条）原样铺开会撑成一堵字墙 ⇒ 每条最多 2 行 + 全文进 title。 */
+  .pt-grid .dim-row { padding:9px 0 11px; }
+  .pt-grid .dim-row:last-child { border-bottom:none; padding-bottom:2px; }
+  .pt-grid .tl-gauge-nums { font-size:11px; color:#d4d4d8; }
+  .pt-grid .tl-legend { font-size:11px; color:#d4d4d8; }
+  .pt-grid .pt-k { display:flex; flex-direction:column; }
+  .pt-grid .pt-k-sp { margin-top:auto; }
+  .brief-item.brief-clamp { align-items:flex-start; line-height:1.75; }
+  .brief-item.brief-clamp .lv-dot { margin-top:7px; }
+  .brief-item.brief-clamp .brief-txt { flex:1; min-width:0; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+  /* ★2026-11-21 决策链行排版：原实现把「名称+日期+徽标+备注」全塞进一个 flex 行，窄屏（≈316 CSS px）
+     时 50+ 字备注会把名称挤成「止盈引/擎」、把日期挤成「2026-11-/20」，备注再被 clipTitle 硬截 34 字
+     ⇒ 用户截图里三处断字。改为两段式：第 1 行只放 圆点+名称+徽标+日期（全部 nowrap，互不挤压）；
+     第 2 行放备注全文（可换行，title 仍是全文），彻底去掉 34 字硬截断。 */
+  .chain-row { padding:1px 0; }
+  .chain-top { display:flex; align-items:baseline; gap:6px; flex-wrap:wrap; }
+  .chain-name { color:#e4e4e7; font-weight:600; flex:none; white-space:nowrap; }
+  .chain-date { flex:none; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .chain-flag { flex:none; white-space:nowrap; }
+  .chain-note { color:var(--muted); font-size:11px; line-height:1.45; margin:1px 0 2px 15px; word-break:break-word; }
+  /* ★2026-10-06 用户要求：「API 接口状态」「系统运行状态」参照「数据决策链」改成可折叠，让页面更清爽。
+     三张折叠卡共用一套 .card-sum（标题 + 动态 tag），折叠时**标题行仍显示状态**（计划任务 N 项待跑 / N/N 在线）
+     ⇒ 清爽但不丢状态；箭头 ▸/▾ 指示当前是展开还是收起。 */
+  .pt-grid details.v2-card > summary.card-sum { cursor:pointer; font-weight:600; font-size:14px;
+    display:flex; align-items:baseline; gap:8px; list-style:none; }
+  .pt-grid details.v2-card > summary.card-sum::-webkit-details-marker { display:none; }
+  .pt-grid details.v2-card > summary.card-sum::before { content:'▸'; flex:none; color:var(--muted); font-size:12px; }
+  .pt-grid details.v2-card[open] > summary.card-sum::before { content:'▾'; }
+  .pt-grid details.v2-card > summary.card-sum:hover { color:#fff; }
+  .pt-grid details.v2-card > summary.card-sum > .tag { font-size:12px; color:var(--muted); font-weight:400; }
+  /* ★2026-11-21：窄屏（≈316 CSS px）下摘要标题「数据决策链」原会被长 tag 挤成「数据决/策链」；
+     标题单独包 .card-title 并 nowrap，tag 在窄屏整体换到第 2 行（不再拆标题）。 */
+  .pt-grid details.v2-card > summary.card-sum > .card-title { flex:none; white-space:nowrap; }
+  @media (max-width: 520px) {
+    .pt-grid details.v2-card > summary.card-sum { flex-wrap:wrap; }
+    .pt-grid details.v2-card > summary.card-sum > .tag { flex:1 1 100%; margin-left:14px; }
+  }
 </style>
 </head>
 <body style="background:var(--bg);margin:0">
@@ -83,12 +138,12 @@
 
   <!-- 今日摘要条 -->
   <div class="v2-summary anim-fade-in-up" id="summary-box">
-    <span class="mini" style="opacity:.6"> 加载今日摘要…</span>
+    <span class="mini"> 加载今日摘要…</span>
   </div>
 
   <!-- ★2026-08-16 门户 grid 排版：按优先级两列（主列=择时/轮动/KPI/行情；次列=要点/状态/API/决策链） -->
   <div class="pt-grid">
-    <!-- 主列（P0：市场判断与资产轮动） -->
+    <!-- 主列（P0：市场判断 + 盘面水位；★2026-10-05 五福轮动/跨资产防守 移入次列以消除右栏 ~1300px 空洞） -->
     <div class="pt-col">
       <!-- 择时大信息块（四维打分 + 拥挤度 + 风格适配） -->
       <div class="v2-card anim-fade-in-up d0" id="timing-box">
@@ -102,26 +157,29 @@
         <div class="mini" style="opacity:.6"> 加载中…</div>
       </div>
 
-      <!-- ★2026-08-16 五福轮动摆件（全球 ETF 代理池常态动量面板 + 弱市防守建议，常显） -->
-      <div class="v2-card anim-fade-in-up d0" id="wufu-box">
-        <h2> 五福轮动 <span class="tag">9 只全球 ETF 代理池 · 25日动量×R²</span></h2>
-        <div id="wufu-body" class="mini" style="opacity:.6;line-height:2"> 加载中…</div>
-      </div>
-
       <!-- KPI 大信息块（机会池 / Pitch 长线 / Pitch 短线 / 远期池 / 止损预警） -->
       <div class="pt-kpi anim-stagger" id="kpi-box"></div>
 
-      <!-- 实时行情快照（新浪实时 · 60s 轮询） -->
+      <!-- 实时行情快照（腾讯主源 / 新浪备源 · 60s 轮询） -->
       <div class="v2-card anim-fade-in-up d1">
-        <h2> 实时行情 <span class="tag">盘中快照 · 60s 刷新 · 新浪</span></h2>
+        <h2> 实时行情 <span class="tag">盘中快照 · 60s 刷新 · 腾讯/新浪</span></h2>
         <div id="rt-box" class="mini" style="line-height:2"> 加载中…</div>
       </div>
 
-      <!-- ★2026-08-14 跨资产轮动防守卡（A股弱市时显示：建议加配黄金/债券/现金） -->
-      <div class="v2-card anim-fade-in-up d1" id="global-rot-box" style="display:none"></div>
+      <!-- ★2026-09-30 A股平均股价（同花顺 830000）：主口径同花顺 830000，未接入时退回本地自算（口径名/公式一律取接口，见下方代码注释） -->
+      <div class="v2-card anim-fade-in-up d1">
+        <h2> A股平均股价 <span class="tag" id="avgp-tag">同花顺 830000 · 自有数据以来 · <a href="/market" style="color:var(--navy2)">看完整走势 →</a></span></h2>
+        <div id="avgp-box" class="mini" style="line-height:2"> 加载中…</div>
+      </div>
+
+      <!-- ★2026-08-14 跨资产轮动防守卡（A股弱市时显示：建议加配黄金/债券/现金）。
+           ★2026-10-05 曾迁入次列；★2026-10-06 迁回主列置末——「系统运行状态」面板修好后
+           次列被撑到 2324px 而主列只有 1991px（`_layout_scan.py` 像素实测差 333px），
+           把这张条件卡放回主列末尾，两栏底部差回到 63px。 -->
+      <div class="v2-card anim-fade-in-up d3" id="global-rot-box" style="display:none"></div>
     </div>
 
-    <!-- 次列（P1/P2：要点/状态/接口/决策链） -->
+    <!-- 次列（P1/P2：要点/资产轮动/状态/接口/决策链） -->
     <div class="pt-col">
       <!-- 今日要点 -->
       <div class="v2-card anim-fade-in-up d2">
@@ -129,30 +187,42 @@
         <div id="brief-box" class="mini" style="line-height:2"> 加载中…</div>
       </div>
 
-      <!-- 系统运行状态窗口（数据流通 · 下次计划 · 数据源健康） -->
-      <div class="v2-card anim-fade-in-up d2">
-        <h2> 系统运行状态 <span class="tag">数据流通 · 下次计划 · 数据源健康</span></h2>
-        <div id="sys-box" class="mini" style="line-height:2"> 加载中…</div>
+      <!-- ★2026-08-16 五福轮动摆件（全球 ETF 代理池常态动量面板 + 弱市防守建议，常显）；★2026-10-05 自主列迁入 -->
+      <div class="v2-card anim-fade-in-up d2" id="wufu-box">
+        <h2> 五福轮动 <span class="tag">9 只全球 ETF 代理池 · 25日动量×R²</span></h2>
+        <div id="wufu-body" class="mini" style="opacity:.6;line-height:2"> 加载中…</div>
       </div>
 
-      <!-- API 接口状态窗口（全端点自探测，接口是否在线/响应耗时） -->
-      <div class="v2-card anim-fade-in-up d2">
-        <h2> API 接口状态 <span class="tag" id="api-status-tag">探测中…</span></h2>
-        <div id="api-box" class="mini" style="line-height:2"> 加载中…</div>
-      </div>
+      <!-- 系统运行状态窗口（数据流通 · 下次计划 · 数据源健康）
+           ★2026-10-06 用户要求：参照「数据决策链」改**可折叠**（默认收起，标题行 tag 仍显示"计划任务 N 项待跑 · 数据源健康"） -->
+      <details class="v2-card anim-fade-in-up d2" style="margin:0">
+        <summary class="card-sum"> 系统运行状态 <span class="tag" id="sys-tag">数据流通 · 下次计划 · 数据源健康</span></summary>
+        <div id="sys-box" class="mini" style="line-height:2;padding-top:10px"> 加载中…</div>
+      </details>
 
-      <!-- 决策链（折叠） -->
+      <!-- API 接口状态窗口（全端点自探测，接口是否在线/响应耗时）
+           ★2026-10-06 用户要求：参照「数据决策链」改**可折叠**（默认收起，标题行 tag 仍显示"N/N 在线 · 时刻"） -->
+      <details class="v2-card anim-fade-in-up d2" style="margin:0">
+        <summary class="card-sum"> API 接口状态 <span class="tag" id="api-status-tag">探测中…</span></summary>
+        <div id="api-box" class="mini" style="line-height:2;padding-top:10px"> 加载中…</div>
+      </details>
+
+      <!-- 决策链（折叠）★2026-10-06 与「系统运行状态」「API 接口状态」共用 .card-sum 样式（同一套折叠观感） -->
       <details class="v2-card anim-fade-in-up d3" style="margin:0">
-        <summary style="cursor:pointer;font-weight:600;font-size:14px"> 数据决策链 <span class="tag" id="chain-tag">健康度</span></summary>
+        <summary class="card-sum"><span class="card-title">数据决策链</span> <span class="tag" id="chain-tag">健康度</span></summary>
         <div style="padding-top:10px">
-          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px">
+          <div style="display:flex;align-items:center;gap:10px;margin-bottom:4px;flex-wrap:wrap">
             <button id="chain-refresh-btn" class="v2-btn" style="font-size:12px;padding:5px 16px">更新全域数据</button>
+            <!-- ★2026-10-01 互补入口：按"缺哪个环节 → 补哪个数据域"定向更新（数据源软件执行） -->
+            <button id="chain-fix-btn" class="v2-btn v2-btn-ghost" style="font-size:12px;padding:5px 14px"
+                    title="读决策链 → 找出缺数据的环节 → 只更新它们对应的数据域（数据源软件执行，可选备用源）">用数据源软件补缺口</button>
             <span class="mini" style="color:var(--muted)">触发完整数据管道，完成后按「数据日 vs 最新交易日」刷新下方各环节状态</span>
             <div id="chain-progress" style="display:none;flex:1;align-items:center;gap:8px">
               <div class="chain-progress-bar"><div id="chain-progress-fill" class="chain-progress-fill"></div></div>
               <span id="chain-progress-pct" class="mini" style="font-variant-numeric:tabular-nums;color:var(--navy2);font-weight:600;min-width:42px;text-align:right">0%</span>
             </div>
           </div>
+          <div id="chain-cover" class="mini" style="margin:0 0 6px;opacity:.85"> 互补视图加载中…</div>
           <div id="chain-box" class="mini" style="line-height:2"> 加载中…</div>
         </div>
       </details>
@@ -181,11 +251,41 @@
       .replace(/\s+/g, ' ').trim();
   }
 
+  // ★2026-10-05 清爽化工具：长描述统一截断，全文留在 title 悬浮里（信息不丢，首屏密度可控）
+  function clip(s, n) {
+    var t = String(s == null ? '' : s).replace(/\s+/g, ' ').trim();
+    return t.length > n ? t.slice(0, n - 1) + '…' : t;
+  }
+  // ★2026-10-05 清爽化工具：带 title 全文的一行文本（用于计划任务描述/决策链备注）
+  //   ★顺带剥掉字段里的 Markdown 记号（`**加粗**`/反引号）——接口备注常带这些，直接渲染
+  //   会在页面上露出裸 `**`（实测决策链「为**生成时刻**而非数据日期」），属纯噪声。
+  function clipTitle(s, n) {
+    var full = String(s == null ? '' : s)
+      .replace(/\*\*/g, '').replace(/`/g, '')
+      .replace(/\s+/g, ' ').trim();
+    if (!full) return '';
+    return '<span title="' + R.esc(full) + '">' + R.esc(clip(full, n)) + '</span>';
+  }
+
   // 门户 1 API 聚合（★#347 封装 loadPortal，60s 轮询）
   function loadPortal() {
   LW.api.get('/api/live/portal_dash').then(function (d) {
     var tm = (d.timing && d.timing.timing) || {};
     var dd = d.data_date || (d.brief && d.brief.date) || (tm && tm.date) || '—';
+
+    // ★2026-10-05 数据链路修复：「市场温度分区」在 timing_dash **顶层**（d.timing.temp_zone /
+    //   d.timing.sentiment.zone / temp_hist 末值），**不在** timing 子对象（tm.temp_zone）——
+    //   与 2026-08-14 拥挤度那次错位同型（见本文件「拥挤度层级修复」注释）。原实现只读 tm.temp_zone
+    //   ⇒ 恒 undefined：②市场择时 大分数块下方那行**永久空白**，①摘要条退化成被截断的 reason 半句话。
+    var tdz = d.timing || {};
+    var tempZone = tm.temp_zone || tdz.temp_zone || (tdz.sentiment && tdz.sentiment.zone) || '';
+    var tempVal = null;
+    var _tHist = tdz.temp_hist || [];
+    if (_tHist.length && _tHist[_tHist.length - 1] != null) tempVal = +_tHist[_tHist.length - 1];
+    else if (tdz.sentiment && tdz.sentiment.temp != null) tempVal = +tdz.sentiment.temp;
+    var tempTxt = (tempVal != null ? '市场温度 ' + tempVal.toFixed(1) + '/100' : '')
+      + (tempZone ? (tempVal != null ? ' · ' : '') + tempZone : '');
+    var snap = tdz.snapshot || {};
 
     // ★2026-08-14 跨资产轮动防守卡（A股弱市时显示：建议加配黄金/债券/现金）
     var gr = d.global_rotation || {};
@@ -198,7 +298,7 @@
           '<h2> ⚠ 跨资产轮动防守提示 <span class="tag">A股弱市 · 四指数 MA10 ' + gr.weak_vote + '/4 投票</span></h2>' +
           '<div class="mini" style="line-height:2">' +
             'A 股弱市确认（' + gr.date + '）→ <b style="color:var(--navy2)">建议加配避险资产</b>：' +
-            (g.name ? '<b style="color:#f2c94c">' + R._f(g.name) + '</b>（动量×R² score ' + g.score + '）' : '黄金/债券/现金') +
+            (g.name ? '<b style="color:#f2c94c">' + R.esc(R._f(g.name)) + '</b>（动量×R² score ' + g.score + '）' : '黄金/债券/现金') +
             ' · 与降档 -15 仓位并列，非强制调仓 · 最小持有 ' + (gr.params && gr.params.min_hold) + ' 天' +
           '</div>';
       } else {
@@ -206,15 +306,25 @@
       }
     }
 
-    // ★2026-08-14 择时趋势计（均线金叉6/12：连续趋势强度标尺，替代三灯）
+    // ★2026-09-15 v3 择时趋势计（均线金叉6/12）
+    //   定档信号 = 只用**完整月**（月末才定档，今天 2026-09 未走完 → 取 2026-08）
+    //   月内读数 = 当月最新收盘当虚拟月末（未定档，每天跟着价格动）
+    //   两者并列展示：针（月内读数）会动，状态（定档）才是仓位依据
     var tl = d.traffic_light || {};
     var tlBox = document.getElementById('traffic-light-box');
     if (tlBox && tl.state) {
-      var ratio = tl.ratio != null ? +tl.ratio : 0;
-      var pos = Math.max(0, Math.min(100, (ratio + 5) / 10 * 100));  // -5%~+5% → 0~100%
-      var stateColor = tl.color === 'red' ? '#eb5757' : tl.color === 'yellow' ? '#f2c94c' : '#27ae60';
+      var ratio = tl.ratio != null ? +tl.ratio : 0;                 // 定档（完整月）
+      var mtd = tl.mtd || null;
+      var mtdRatio = (mtd && mtd.ratio != null) ? +mtd.ratio : null; // 月内读数（未定档）
+      function _pos(r) { return Math.max(0, Math.min(100, (r + 5) / 10 * 100)); }
+      var pos = _pos(ratio);
+      var posM = mtdRatio != null ? _pos(mtdRatio) : null;
+      function _col(c) { return c === 'red' ? '#eb5757' : c === 'yellow' ? '#f2c94c' : c === 'grey' ? '#a1a1aa' : '#27ae60'; }
+      var stateColor = _col(tl.color);
+      var mtdColor = mtd ? _col(mtd.color) : '';
       var bt = tl.backtest || {};
       var btR = bt.recent || {};
+      var btF = bt.full || {};
       var hist = tl.history || {};
       var hk = Object.keys(hist).sort();
       var ma6 = hk.map(function (k) { return hist[k].ma6; });
@@ -225,9 +335,12 @@
         return '<div class="tl-tick" style="left:' + ((t + 5) / 10 * 100).toFixed(1) + '%"></div>';
       }).join('');
 
-      // 距离提示（距下一次翻灯）
+      // 距下一次翻档：优先用「月末需要的沪深300点位」（跟着价格走，每天可读）
       var dist;
-      if (ratio > 1) dist = '距回观望 -' + (ratio - 1).toFixed(2) + 'pp';
+      var nf = tl.next_flip;
+      if (nf && nf.level != null) {
+        dist = nf.target + '：月末收盘需 <b>' + R.esc(R._f(nf.level, '—')) + '</b>（现 ' + R.esc(R._f(tl.hs300, '—')) + '，' + (nf.gap_pct > 0 ? '+' : '') + R.esc(R._f(nf.gap_pct, '—')) + '%）';
+      } else if (ratio > 1) dist = '距回观望 -' + (ratio - 1).toFixed(2) + 'pp';
       else if (ratio < -1) dist = '距回观望 +' + (-1 - ratio).toFixed(2) + 'pp';
       else dist = '距翻绿 +' + (1 - ratio).toFixed(2) + 'pp · 距翻红 -' + (ratio + 1).toFixed(2) + 'pp';
 
@@ -235,7 +348,7 @@
       var lc = tl.last_cross;
       var lcTxt = lc ? '上次' + lc.dir + ' ' + lc.month : '—';
 
-      // 均线双线图（MA6 快线 / MA12 慢线，交叉=金叉/死叉）
+      // 均线双线图（MA6 快线 / MA12 慢线，交叉=金叉/死叉）；含未走完当月 → 末段虚线
       function dualLine(a6, a12) {
         var n = a6.length;
         if (n < 2) return '<div class="mini" style="opacity:.6">数据积累中</div>';
@@ -249,18 +362,33 @@
           p6.push(X(i).toFixed(1) + ',' + Y(a6[i]).toFixed(1));
           p12.push(X(i).toFixed(1) + ',' + Y(a12[i]).toFixed(1));
         }
+        var tailN = (tl.partial_month && hk[hk.length - 1] === tl.partial_month) ? 2 : 0;
+        function seg(arr, dash, color, w) {
+          var head = tailN ? arr.slice(0, arr.length - tailN) : arr;
+          var tail = tailN ? arr.slice(arr.length - tailN - 1) : [];
+          var s = '<polyline points="' + head.join(' ') + '" fill="none" stroke="' + color + '" stroke-width="' + w + '"' + (dash ? ' stroke-dasharray="' + dash + '"' : '') + '/>';
+          if (tail.length > 1) s += '<polyline points="' + tail.join(' ') + '" fill="none" stroke="' + color + '" stroke-width="' + w + '" stroke-dasharray="2 2" opacity=".55"/>';
+          return s;
+        }
         var area = p6.concat(p12.slice().reverse()).join(' ');
         var bull = a6[n - 1] > a12[n - 1];
         return '<svg viewBox="0 0 100 40" preserveAspectRatio="none" style="width:100%;height:46px;display:block">' +
           '<polygon points="' + area + '" fill="' + (bull ? 'rgba(39,174,96,.10)' : 'rgba(235,87,87,.10)') + '"/>' +
-          '<polyline points="' + p12.join(' ') + '" fill="none" stroke="#a1a1aa" stroke-width="1.3" stroke-dasharray="3 2"/>' +
-          '<polyline points="' + p6.join(' ') + '" fill="none" stroke="#5e6ad2" stroke-width="1.8"/>' +
+          seg(p12, '3 2', '#a1a1aa', 1.3) + seg(p6, '', '#5e6ad2', 1.8) +
           '</svg>';
       }
+
+      // 月内读数条（未定档提示）
+      var mtdRow = mtd ? (
+        '<div class="pt-info-row">月内读数（未定档）：<b style="color:' + mtdColor + '">' + R.esc(R._f(mtd.label)) + '</b>' +
+        '（乖离 <b>' + R.esc(R._f(mtd.ratio, '—')) + '%</b>，' + R.esc(R._f(mtd.month, '—')) + ' 用 ' + R.esc(R._f(mtd.close, '—')) +
+        ' 虚拟月末 · 已 ' + R.esc(R._f(mtd.days_used, '—')) + ' 天）</div>'
+      ) : '';
 
       tlBox.innerHTML =
         '<h2> 择时趋势 <span class="tag">均线金叉6/12 · 趋势强度</span></h2>' +
         '<div class="tl-gauge-track">' + tickHtml +
+          (posM != null ? '<div class="tl-gauge-marker" style="left:' + posM.toFixed(1) + '%;background:transparent;border:2px solid ' + mtdColor + ';box-sizing:border-box"></div>' : '') +
           '<div class="tl-marker-val" style="left:' + pos.toFixed(1) + '%">' + (ratio > 0 ? '+' : '') + ratio.toFixed(2) + '%</div>' +
           '<div class="tl-gauge-marker" style="left:' + pos.toFixed(1) + '%"></div>' +
         '</div>' +
@@ -271,20 +399,22 @@
         '<div class="tl-dist">' + dist + '</div>' +
         '<div class="tl-meta">' +
           '<div>' +
-            '<div class="pt-dim-h">当前趋势</div>' +
-            '<div class="pt-info-row">状态：<b style="color:' + stateColor + '">' + R._f(tl.label) + '</b>（乖离 <b>' + R._f(tl.ratio, '—') + '%</b>）</div>' +
-            '<div class="pt-info-row">MA6 <b>' + R._f(tl.ma6, '—') + '</b> / MA12 <b>' + R._f(tl.ma12, '—') + '</b></div>' +
-            '<div class="pt-info-row">沪深300 <b>' + R._f(tl.hs300, '—') + '</b> · ' + R._f(tl.asof, '—') + ' · ' + lcTxt + '</div>' +
+            '<div class="pt-dim-h">定档信号 <span class="mini" style="font-weight:400">（只用完整月 · 月末定档 → 次月执行）</span></div>' +
+            '<div class="pt-info-row">状态：<b style="color:' + stateColor + '">' + R.esc(R._f(tl.label)) + '</b>（乖离 <b>' + R.esc(R._f(tl.ratio, '—')) + '%</b>）· 截至 <b>' + R.esc(R._f(tl.confirmed_month, '—')) + '</b></div>' +
+            '<div class="pt-info-row">MA6 <b>' + R.esc(R._f(tl.ma6, '—')) + '</b> / MA12 <b>' + R.esc(R._f(tl.ma12, '—')) + '</b></div>' +
+            mtdRow +
+            '<div class="pt-info-row">沪深300 <b>' + R.esc(R._f(tl.hs300, '—')) + '</b> · ' + R.esc(R._f(tl.asof, '—')) + ' · ' + lcTxt + '</div>' +
           '</div>' +
           '<div>' +
-            '<div class="pt-dim-h">回测（近7年 · T+1执行）</div>' +
-            '<div class="pt-info-row">回撤 <b>' + R._f(btR.mdd, '—') + '%</b> vs 满仓 ' + R._f(btR.bench_mdd, '—') + '%</div>' +
-            '<div class="pt-info-row">夏普 <b>' + R._f(btR.sharpe, '—') + '</b> vs 满仓 ' + R._f(btR.bench_sharpe, '—') + '</div>' +
-            '<div class="pt-info-row" style="color:#a1a1aa">趋势跟随 · 降回撤/控风险参考</div>' +
+            '<div class="pt-dim-h">回测（T+1执行）</div>' +
+            '<div class="pt-info-row">近7年：回撤 <b>' + R.esc(R._f(btR.mdd, '—')) + '%</b> vs 满仓 ' + R.esc(R._f(btR.bench_mdd, '—')) + '%</div>' +
+            '<div class="pt-info-row">近7年：夏普 <b>' + R.esc(R._f(btR.sharpe, '—')) + '</b> vs 满仓 ' + R.esc(R._f(btR.bench_sharpe, '—')) + '</div>' +
+            '<div class="pt-info-row">全周期(2010+)：年化 <b>' + R.esc(R._f(btF.annual, '—')) + '%</b> vs 满仓 ' + R.esc(R._f(btF.bench_annual, '—')) + '%</div>' +
+            '<div class="pt-info-row" style="color:#a1a1aa">趋势跟随 · 降回撤/控风险参考，非收益增强α</div>' +
           '</div>' +
         '</div>' +
         '<div class="tl-spark-wrap">' +
-          '<div class="tl-spark-h">均线趋势（近24月 · 两线交叉 = 金叉/死叉）</div>' +
+          '<div class="tl-spark-h">均线趋势（近24月 · 两线交叉 = 金叉/死叉' + (mtd ? ' · 末段虚线 = 当月未走完' : '') + '）</div>' +
           dualLine(ma6, ma12) +
           '<div class="tl-legend"><span class="l6"><i></i>MA6 快线</span><span class="l12"><i></i>MA12 慢线</span></div>' +
         '</div>';
@@ -300,16 +430,38 @@
     });
     var apiTxt = apiKeys.length
       ? '<span class="mini">数据源 ' + apiKeys.length + ' 项' +
-        (staleApis.length ? ' · <b style="color:var(--gold)">' + staleApis.length + ' 项滞后</b>' : ' · <b style="color:var(--green)">全部正常</b>') + '</span>'
+        (staleApis.length ? ' · <b class="sm-hi-warn">' + staleApis.length + ' 项滞后</b>' : ' · <b class="sm-hi-ok">全部正常</b>') + '</span>'
       : '';
     var sem = d.data_semantic || ('最新完整交易日 ' + dd);
-    // 数据日语义色：盘前/盘中=蓝（实时），已更新=绿，滞后=金
-    var semCls = sem.indexOf('已更新') >= 0 ? 'var(--green)' : (sem.indexOf('盘') >= 0 ? 'var(--navy2)' : 'var(--gold)');
+    // ★2026-10-06 可读性修复：原用 var(--navy2)=#5e6ad2 作**文字色**，与本横幅渐变起始色同色
+    //   ⇒ 用户看到的「底色与文字颜色相近」。现改为**语义胶囊 class**（白字 + 半透明底），
+    //   语义本身不变：已更新=绿胶囊 / 盘前·盘中=中性白胶囊 / 其他(滞后)=金胶囊。
+    var semCls = sem.indexOf('已更新') >= 0 ? 'sm-ok' : (sem.indexOf('盘') >= 0 ? '' : 'sm-late');
+    // ★2026-10-05 清爽化（识图诊断）：本横幅原先同时显示「择时 不适合买入 · 32.9 分」和
+    //   「市场温度 47.1/100 · 中性」，而这两项在紧随其下的「市场择时」大卡里又各出现一次
+    //   （同一屏三次说同一件事，且横幅那串 reason 被 48 字截断后语义不全）。
+    //   ⇒ 横幅退成**纯状态条**：只放市场择时卡里不重复出现的「数据日语义 + 数据源健康 + 要点计数」，
+    //   市场判断（分数/等级/温度/理由）交回「市场择时」卡独占展示。
+    var bi = (d.brief && d.brief.items) || [];
+    // ★2026-10-09 R333：「待处理」只数**需要你动作**的条目——以后端 `brief.n_todo` 为单一真源；
+    //   旧 payload 回退到 `items[].todo`，再回退到只按 level 判（兼容尚未重启的 Deck 进程）。
+    //   修前按 level=high|mid 计数，把**市场级判断**「市场择时 不适合买入」也算成"待处理"
+    //   （用户无从"处理"，且它已在下方「市场择时」大卡独占展示——2026-10-06 的清爽化决策）。
+    var needN = (d.brief && typeof d.brief.n_todo === 'number') ? d.brief.n_todo
+      : bi.filter(function (it) { return it.todo !== false && (it.level === 'high' || it.level === 'mid'); }).length;
+    var briefTip = '待处理 = 需要你动作的条目；市场判断（如择时）在「市场择时」卡单独展示';
+    var briefTxt = bi.length
+      ? '<span class="mini" title="' + briefTip + '">今日要点 ' + bi.length + ' 条' +
+        (needN ? ' · <b class="sm-hi-warn">' + needN + ' 条待处理</b>' : ' · <b class="sm-hi-ok">无待处理</b>') + '</span>'
+      : '';
     sm.innerHTML =
-      '<span class="tm">择时 ' + R._f(tm.level, '—') + ' · ' + R._f(tm.score, '—') + ' 分</span>' +
-      '<span class="mini" style="color:' + semCls + ';font-weight:600" title="数据流通状态：日线数据每日 18:30 收盘后由管道更新，盘中显示上一交易日为正常">' + sem + '</span>' +
+      '<span class="mini sm-badge ' + semCls + '" title="数据流通状态：日线数据每日收盘后由数据管道更新（具体时刻见「任务」页），盘中显示上一交易日为正常">' + sem + '</span>' +
       apiTxt +
-      '<span class="mini">' + stripEmoji(tm.temp_zone || tm.reason || '').slice(0, 40) + '</span>';
+      briefTxt +
+      /* ★2026-10-09：状态条上的「已错过任务 / 已禁用」胶囊占位（数量与点击补跑见 loadTaskChip()）。
+         用稳定 id 占位 —— 本 innerHTML 每 60s 被整体替换，事件只能委托在 #summary-box 上。 */
+      '<span id="tk-sum-slot"></span>';
+    loadTaskChip();
 
     // KPI 5 大信息块
     var p = d.pools || {};
@@ -317,7 +469,7 @@
     function kpiCard(ic, lb, vl, unit, dt, sp, idx) {
       return '<div class="pt-k anim-hover-lift" style="--stagger-index:' + (idx || 0) + '"><div class="pt-k-top"><span class="pt-k-ico">' + (IC[ic] || '') + '</span><span class="pt-k-lb">' + lb + '</span></div>' +
         '<div class="pt-k-vl"><span class="pt-k-num" data-val="' + vl + '">' + vl + '</span>' + (unit ? '<small>' + unit + '</small>' : '') + '</div>' +
-        '<div class="pt-k-dt">' + R._f(dt, '') + '</div>' +
+        '<div class="pt-k-dt">' + R.esc(R._f(dt, '')) + '</div>' +
         (sp ? '<div class="pt-k-sp">' + R.spark(sp) + '</div>' : '') + '</div>';
     }
     // ★#348 类型中文名从 enums 动态映射（不写死"价值/重估/质量"）
@@ -345,7 +497,7 @@
       var c = R.dimColor(k);
       return '<div class="dim-row"><div style="display:flex;justify-content:space-between;font-size:12px"><b>' + k + '</b><span style="color:' + c + ';font-weight:600">' + Math.round(s) + ' 分</span></div>' +
         '<div class="dim-bar"><div class="dim-fill" style="width:' + Math.max(4, Math.min(100, s)) + '%;background:' + c + '"></div></div>' +
-        (v && v.note ? '<div class="mini" style="margin-top:3px;color:#a1a1aa">' + stripEmoji(R._f(v.note)).slice(0, 48) + '</div>' : '') + '</div>';
+        (v && v.note ? '<div class="mini" style="margin-top:5px;color:#a1a1aa">' + R.esc(stripEmoji(R._f(v.note)).slice(0, 48)) + '</div>' : '') + '</div>';
     }).join('');
 
     // ★2026-08-14 拥挤度层级修复：crowding 在 timing_dash 顶层（d.timing.crowding），
@@ -353,57 +505,179 @@
     var crowd = (d.timing && d.timing.crowding) || tm.crowding || {};
     var style = tm.style_state || {};
     var rf = tm.regime_fit || {};
+    // ★2026-10-05 风格块兜底：外包 market_snapshot_ext 缺失时 style_state 恒为
+    //   {"style":"未知","note":"外包快照缺失","ind_breadth_60":null,"divergence_60":null}，
+    //   但同一响应里 d.timing.snapshot 已由本地兜底口径 breadth_local_v1 下发
+    //   ind_breadth_60 / divergence_60（实测 0.6452 / -0.0147）⇒ 用真数据顶掉"未知"那行。
+    //   （pitch.html 于 2026-10-04 已做同款回落，门户当时漏改；方向约定见 breadth_local.py：
+    //    divergence_60 > 0 = 大盘强、< 0 = 小盘强）
+    var sInd = (style.ind_breadth_60 != null) ? +style.ind_breadth_60
+             : (snap.ind_breadth_60 != null ? +snap.ind_breadth_60 : null);
+    var sDiv = (style.divergence_60 != null) ? +style.divergence_60
+             : (snap.divergence_60 != null ? +snap.divergence_60 : null);
+    var snSrc = (snap.source === 'local_fallback') ? '本地兜底' : '外包快照';
     var tb = document.getElementById('timing-box');
     tb.innerHTML =
       '<h2> 市场择时 <span class="tag">四维打分 · 拥挤度 · 风格适配</span></h2>' +
       '<div class="pt-timing" style="margin-top:6px">' +
         '<div class="pt-score-box">' +
           '<div class="pt-score">' + (tm.score != null ? (+tm.score).toFixed(1) : '—') + '</div>' +
-          '<div class="pt-level">' + R._f(tm.level, '—') + '</div>' +
-          '<div class="pt-zone">' + stripEmoji(tm.temp_zone || '') + '</div>' +
+          '<div class="pt-level">' + R.esc(R._f(tm.level, '—')) + '</div>' +
+          '<div class="pt-zone">' + R.esc(stripEmoji(tempTxt || '—')) + '</div>' +
         '</div>' +
         '<div class="pt-right">' +
           '<div><div class="pt-dim-h">四维打分</div>' + (dimHtml || '<div class="mini">—</div>') + '</div>' +
           '<div><div class="pt-dim-h">市场状态</div>' +
-            '<div class="pt-info-row">拥挤度：<b>' + stripEmoji(crowd.zone || '—') + '</b></div>' +
-            '<div class="pt-info-row">风格：<b>' + R._f(style.style, '—') + '</b></div>' +
-            (style.note ? '<div class="pt-info-row mini" style="color:#a1a1aa">' + R._f(style.note).slice(0, 60) + '</div>' : '') +
-            '<div class="pt-info-row" style="margin-top:6px">' + R._f(rf.note, '').slice(0, 70) + '</div>' +
+            '<div class="pt-info-row">拥挤度：<b>' + R.esc(stripEmoji(crowd.zone || '—')) + '</b></div>' +
+            '<div class="pt-info-row">风格：<b>' + R.esc(R._f(style.style, '—')) + '</b>' +
+              // ★2026-10-06：原来这里写死「（外包快照缺失）」——未知/滞后的**真实原因**由后端 note 下发
+              //   （"快照缺失（…均无产物）" / "本地兜底内容滞后 N 天" / 判定依据"行业宽度 64.5% 分化 -1%"），
+              //   前端不再猜原因（架构铁律：业务文案/口径标签来自后端，前端不硬编码）。
+              (style.note ? '<span class="mini" style="color:var(--muted)" title="' + R.esc(style.note) + '">（' +
+                 R.esc(stripEmoji(style.note_short || clip(style.note, 30))) + '）</span>' : '') + '</div>' +
+            '<div class="pt-info-row">行业宽度：<b>' + (sInd != null ? (sInd * 100).toFixed(1) + '%' : '—') + '</b>' +
+              (sInd != null ? '<span class="mini" style="color:var(--muted)">（60日动量&gt;0 行业占比 · ' + snSrc + '）</span>' : '') + '</div>' +
+            '<div class="pt-info-row">大小盘分化：<b>' + (sDiv != null ? (sDiv >= 0 ? '+' : '') + (sDiv * 100).toFixed(1) + '%' : '—') + '</b>' +
+              (sDiv != null ? '<span class="mini" style="color:var(--muted)">（' + (sDiv >= 0 ? '大盘偏强' : '小盘偏强') + '）</span>' : '') + '</div>' +
+            '<div class="pt-info-row" style="margin-top:6px">' + R.esc(R._f(rf.note, '').slice(0, 70)) + '</div>' +
           '</div>' +
         '</div>' +
       '</div>';
 
-    // 今日要点（动态数据日 tag + 颜色圆点）
+    // 今日要点（动态数据日 tag + 颜色圆点）；★2026-10-05 清爽化：长文案 2 行截断、全文进 title
     var items = (d.brief && d.brief.items) || [];
+    // 要点正文可能夹带内部操作命令（如"…（…等，跑 scripts/install_tasks.py --install）"）——
+    // 对"决策前必读"是噪声且会把卡片撑成字墙 ⇒ 展示时剥掉**以命令开头**的括号片段，全文仍留在 title 里。
+    // ★2026-10-06：原实现只要括号里含 `.cmd/.py` 等特征就整段删——用户报障「系统健康」只剩
+    //   "计划任务 4 项未注册"，正因为后端给的**任务名清单** `（LWQuant-CrowdingCache、… 等）`
+    //   被一并吞掉（清单里没命令，纯属误伤）。改为要求命令是该括号的**起始记号**，
+    //   且后端现在把修复动作放在句首（不经括号），故"双击 一键修复…cmd（需管理员）"能完整显示。
+    function stripCmd(s) {
+      if (!s) return '';
+      return String(s)
+        .replace(/[（(]\s*(?:跑|运行|执行|请|用|参见|详见)?\s*[:：]?\s*(?:[\w.\\\/-]+\.(?:py|cmd|ps1|bat)\b|scripts\/|--[a-z][\w-]*)[^（()）]*?[)）]/gi, '')
+        .replace(/[（(]\s*[)）]/g, '').replace(/\s{2,}/g, ' ').trim();
+    }
     var bt = document.getElementById('brief-tag');
     if (bt) bt.textContent = '决策前必读 · 数据日 ' + dd;
     document.getElementById('brief-box').innerHTML = items.length ? items.map(function (it) {
       var cls = it.level === 'high' ? 'lv-high' : it.level === 'mid' ? 'lv-mid' : 'lv-ok';
-      return '<div class="brief-item"><span class="lv-dot ' + cls + '"></span> <b>' + R._f(it.cat, '') + '</b>：' + stripEmoji(it.msg) + '</div>';
+      var full = stripEmoji(it.msg);
+      var shown = stripCmd(full) || full;
+      return '<div class="brief-item brief-clamp" title="' + R.esc(full) + '"><span class="lv-dot ' + cls + '"></span>' +
+        '<div class="brief-txt"><b>' + R.esc(R._f(it.cat, '')) + '</b>：' + R.esc(shown) + '</div></div>';
     }).join('') : '<span style="opacity:.6">暂无要点</span>';
 
     // ★2026-08-14 系统运行状态窗口：下次计划运行 + 数据源健康（数据即时性——让用户看到"管道是活的"）
     var sb = document.getElementById('sys-box');
     try {
       var ns = d.next_schedule || [];
-      var nsHtml = ns.length ? ns.slice(0, 4).map(function (s) {
-        var m = s.mins_left != null ? s.mins_left : '';
-        var txt = (m != null && m <= 0) ? '已到点' : (m != null ? m + ' 分钟后' : '');
-        return '<span style="display:inline-block;margin-right:14px"><b>' + R._f(s.name) + '</b> ' + R._f(s.desc) + ' · ' +
-          '<span style="color:' + (txt === '已到点' ? 'var(--green)' : 'var(--navy2)') + ';font-weight:600">' + txt + '</span></span>';
+      // ★2026-10-07 R1：**先算口径再渲染**（这三个量被下方 nsHtml 与标题 tag 同时使用）。
+      //   ⚠ 本文件第一次改时踩了 TDZ 坑：`offHtml` 用了下面才 var 的 `offNames` ⇒
+      //   整块 `运行状态加载失败：TypeError: Cannot read properties of undefined (reading 'length')`
+      //   （由 headless `--dump-dom` 取证抓出，见 _tmp/audit_r1/p4_dom_evidence.py）。
+      //   教训：同一渲染块内的量必须**先声明后使用**，不能靠 var 提升。
+      var runningN = ns.filter(function (x) { return !x.disabled; }).length;
+      var offNames = ns.filter(function (x) { return x.disabled; });
+      var drift = d.sched_drift || {};
+      var driftN = (drift.available && drift.missing) ? drift.missing.length : 0;
+      // R2 2026-10-07: registry DEGRADED (import failed -> only 5 fallback) must be visible,
+      // otherwise the reader reads 'fallback 5' as 'the system only has 5 tasks'.
+      var regDeg = !!(d.sched_registry && d.sched_registry.degraded);
+      // ★2026-10-05 清爽化：计划任务的 desc 是整段说明（最长 60+ 字），4 条并排把次栏撑成一堵字墙。
+      //   改为「名称 + 一行摘要（≤22 字，全文留 title）+ 倒计时」的定行结构，信息密度不变但可扫读。
+      var nsHtml = ns.length ? ns.slice(0, 5).map(function (s) {
+        // ★2026-09-14 修复：原实现对 mins_left=null 取 ''，JS 里 '' <= 0 为 true →
+        //   调度器不可用时被误标"已到点"。改为仅在数值型 mins_left 存在时计算。
+        if (s.unavailable) {
+          return '<div class="sys-row"><b style="color:var(--gold)">' + R.esc(R._f(s.name)) + '</b>' +
+            clipTitle(s.desc, 22) +
+            '<div class="mini" style="color:var(--muted)">' + R.esc(R._f(s.next)) + '</div></div>';
+        }
+        // ★2026-10-07 R1：已注册但**不会跑**的任务（Disabled / 无下次时间 / 未注册）——
+        //   后端现在会带着 disabled:true 一起下发，不能再被渲染成一张空行（旧实现整条丢弃）。
+        if (s.disabled) {
+          return '<div class="sys-row"><b style="color:var(--gold)">' + R.esc(R._f(s.name)) + '</b>' +
+            clipTitle(s.desc, 22) +
+            '<span class="sys-eta" style="color:var(--gold)">' + R.esc(R._f(s.off_reason || '不运行')) + '</span></div>';
+        }
+        var m = (typeof s.mins_left === 'number' && isFinite(s.mins_left)) ? s.mins_left : null;
+        var txt = (m === null) ? '' : (m <= 0 ? '已到点' : (m >= 60 ? Math.round(m / 60) + ' 小时后' : m + ' 分钟后'));
+        return '<div class="sys-row"><b>' + R.esc(R._f(s.name)) + '</b>' + clipTitle(s.desc, 22) +
+          (txt ? '<span class="sys-eta" style="color:' + (txt === '已到点' ? 'var(--green)' : 'var(--navy2)') + '">' + txt + '</span>' : '') +
+          '</div>';
       }).join('') : '<span style="opacity:.6">暂无计划任务</span>';
+      // ★2026-10-06 补齐：卡片标题叫「下次计划运行」却只列 5 条（切片上限），
+      //   剩余条数此前完全不可见 ⇒ 用户无法判断"只有 5 个任务"还是"还有很多没显示"。
+      var nsMore = ns.length > 5
+        ? '<div class="mini" style="color:var(--muted);margin-top:4px">另 ' + (ns.length - 5) +
+          ' 项已注册（按最近到点排序，此处只列最紧的 5 项）</div>'
+        : '';
+      // ★2026-10-07 R1：不运行项的名字**必须直接写出来**（用户报障过「只剩一句 N 项未注册」——
+      //   只有数字没有名字等于没说；这里把名字列出来，动作放到 `_tmp/audit_r1` 的收尾报告里）。
+      var offHtml = offNames.length
+        ? '<div class="mini" style="color:var(--gold);margin-top:4px">不运行：' +
+          R.esc(offNames.slice(0, 4).map(function (x) { return x.name.replace(/^LWQuant-/, '') + '(' + (x.off_reason || '?') + ')'; }).join('、')) +
+          (offNames.length > 4 ? ' 等 ' + offNames.length + ' 项' : '') + '</div>'
+        : '';
+      // R2 2026-10-07: degradation notice (red, with reason) -- 'list untrustworthy' and
+      // 'task not running' are two different things; say them separately.
+      var regHtml = regDeg
+        ? '<div class="mini" style="color:var(--red);margin-top:4px">⚠ 任务清单不可信：注册表读取失败，' +
+          + '当前仅显示内置兜底 ' + ns.length + ' 项 —— 原因 '
+          + R.esc((d.sched_registry && d.sched_registry.reason) || '未提供') + '</div>'
+        : '';
+      var sysTag = document.getElementById('sys-tag');
+      // ★2026-10-07 R1：「N 项待跑」必须只数**真的会跑**的（带数值型 mins_left），
+      //   并把不会跑的（Disabled/未注册）与注册表漂移一并披露 —— 旧实现把两者都算进 N，
+      //   用户看到「29 项待跑」而实际只有 27 项在跑、1 项被禁用、1 项根本没装。
+      if (sysTag) {
+        sysTag.textContent = regDeg
+          ? ('⚠ 任务清单退化（兜底 ' + runningN + ' 项）· 数据源健康')
+          : ((runningN || offNames.length)
+             ? ('计划任务 ' + runningN + ' 项待跑'
+                + (offNames.length ? ' · ' + offNames.length + ' 项不运行' : '')
+                + (driftN ? ' · ' + driftN + ' 项未注册' : '')
+                + ' · 数据源健康')
+             : '数据流通 · 下次计划 · 数据源健康');
+      }
       var staleN = staleApis.length;
+      // ★2026-11-18 R362：滞后项不再只给名字 —— 带「多久没更新」；下面再逐项给产出者。
+      //   实测业主看到的原样是「1 项滞后：audit」，既不知停了多久、也不知谁能恢复它。
+      function apName(k) {
+        var a = apiHealth[k] || {};
+        return R.esc(a.label || k) + (a.stale && a.age_txt ? '（' + R.esc(a.age_txt) + '未更新）' : '');
+      }
       var healthTxt = apiKeys.length
         ? '<span style="color:' + (staleN ? 'var(--gold)' : 'var(--green)') + ';font-weight:600">' +
-          (staleN ? staleN + ' 项滞后：' + staleApis.slice(0, 3).join('、') + (staleN > 3 ? ' 等' : '') : '全部 ' + apiKeys.length + ' 项正常') + '</span>'
+          (staleN ? staleN + ' 项滞后：' + staleApis.slice(0, 3).map(apName).join('、') + (staleN > 3 ? ' 等' : '') : '全部 ' + apiKeys.length + ' 项正常') + '</span>'
         : '<span style="opacity:.6">无健康数据</span>';
+      var staleDetail = '';
+      if (staleN) {
+        staleDetail = '<div class="mini" style="color:var(--muted);margin-top:2px">' +
+          staleApis.slice(0, 4).map(function (k) {
+            var a = apiHealth[k] || {};
+            return R.esc(a.label || k) + ' · ' +
+              R.esc(a.stale_txt || (a.age_txt ? a.age_txt + '未更新' : '滞后')) +
+              (a.producer ? ' · 产出：' + R.esc(a.producer) : '');
+          }).join('；') + (staleN > 4 ? '；等 ' + staleN + ' 项' : '') + '</div>';
+      }
+      // ★2026-11-18 R362：dev_auto 熔断时，audit/factor_pool 会静默停更 —— 必须说出原因与恢复命令
+      var da = d.dev_auto || {};
+      var devAutoHtml = da.breaker
+        ? '<div class="mini" style="color:var(--gold);margin-top:4px">⚠ 自动推进（dev_auto）已熔断' +
+          (typeof da.days === 'number' ? ' ' + da.days + ' 天' : '') + '：' +
+          R.esc(da.reason || '已暂停') + ' · ' +
+          R.esc(da.hint || '恢复：python dev_auto.py --reset') + '</div>'
+        : '';
       sb.innerHTML =
-        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start">' +
-          '<div><div style="font-size:12px;font-weight:700;color:#5e6ad2;letter-spacing:.5px;margin-bottom:6px">下次计划运行</div>' + nsHtml + '</div>' +
-          '<div><div style="font-size:12px;font-weight:700;color:#5e6ad2;letter-spacing:.5px;margin-bottom:6px">数据源健康</div>' +
+        '<div class="sys-stack">' +
+          '<div><div class="pt-dim-h" style="margin-bottom:6px">下次计划运行</div>' + regHtml + nsHtml + nsMore + offHtml + '</div>' +
+          '<div><div class="pt-dim-h" style="margin-bottom:6px">数据源健康</div>' +
             '<div>数据日 ' + sem + '</div>' +
-            '<div>' + healthTxt + '</div>' +
-            '<div style="opacity:.7;margin-top:4px">日线数据每日 18:30 收盘后更新 · 盘中显示上一交易日为正常</div>' +
+            '<div style="margin-top:4px">' + healthTxt + '</div>' +
+            staleDetail + devAutoHtml +
+            '<div class="mini" style="color:var(--muted);margin-top:4px">日线每日收盘后由管道更新（盘中显示上一交易日为正常）· 审计/巡检报告按各自频率更新，长期不动时看上方提示</div>' +
           '</div>' +
         '</div>';
     } catch (e) { sb.innerHTML = '运行状态加载失败：' + e; }
@@ -415,7 +689,83 @@
   });
   }
   loadPortal();
-  setInterval(loadPortal, 60000);   // ★#347 60s 轮询（数据 18:30 链更新，60s 足够感知变化，避免陈旧）
+  setInterval(loadPortal, 60000);   // ★#347 60s 轮询（数据由日链更新，60s 足够感知变化，避免陈旧）
+
+  /* ═══════════════ 状态条上的「已错过任务 / 已禁用」胶囊（2026-10-09）═══════════════
+     业主需求：「门户状态条栏增加已错过任务的数量，点击后亦可实现一键开启所有已错过的任务」。
+     ★口径唯一：与「数据 → 任务」页同一个接口 /api/live/task_console 的 summary.missed /
+       summary.missed_runnable（后者由后端 missed_targets() 算出）⇒ 条上显示"可补跑 N"
+       与点击后真能起几个，永远是同一判断，不会出现"显示有、点了说没有"。
+     ★事件委托：状态条每 60s 整体重建 innerHTML，所以点击绑在稳定的 #summary-box 上
+       （靠 data-tk-scope 属性识别胶囊），胶囊被重建也不会丢事件。
+     ★已禁用数量一并显示：被禁用的任务不会按计划执行（后端不下发进度/错过），点击说明见 title。 */
+  function loadTaskChip() {
+    var slot = document.getElementById('tk-sum-slot');
+    if (!slot) return;
+    LW.api.get('/api/live/task_console').then(function (d) {
+      var s2 = (d && d.summary) || {};
+      var miss = Number(s2.missed || 0), run = Number(s2.missed_runnable || 0);
+      var dis = Number(s2.disabled || 0);
+      var hint = (d && d.disabled_hint) || '计划任务被系统禁用（不会按计划执行）';
+      var h = '';
+      if (miss > 0) {
+        if (run > 0) {
+          h += '<span class="mini sm-badge sm-late" data-tk-scope="missed" style="cursor:pointer;margin-left:6px" ' +
+            'title="本日有 ' + miss + ' 个任务错过启动时刻，其中 ' + run + ' 个可补跑 —— 点击一键开启全部可补跑任务">' +
+            '已错过任务 ' + miss + ' 个 · 点此补跑</span>';
+        } else {
+          h += '<span class="mini sm-badge sm-late" style="margin-left:6px" ' +
+            'title="本日错过 ' + miss + ' 个时点，但当前没有可补跑的（已在跑 / 已禁用 / 不可手动）">' +
+            '已错过任务 ' + miss + ' 个</span>';
+        }
+      }
+      if (dis > 0) {
+        h += '<span class="mini sm-badge" style="margin-left:6px;opacity:.75" title="' + R.esc(hint) + '">' +
+          '已禁用 ' + dis + ' 个（不会执行）</span>';
+      }
+      slot.innerHTML = h;
+    })['catch'](function () { slot.innerHTML = ''; });
+  }
+  (function bindTaskChip() {
+    var sumBox = document.getElementById('summary-box');
+    if (!sumBox) return;
+    sumBox.addEventListener('click', function (ev) {
+      var t = ev.target;
+      while (t && t !== sumBox && !(t.getAttribute && t.getAttribute('data-tk-scope'))) t = t.parentNode;
+      if (!t || !t.getAttribute || !t.getAttribute('data-tk-scope')) return;
+      if (t.getAttribute('data-tk-busy') === '1') return;
+      var scope = t.getAttribute('data-tk-scope');
+      var slot = document.getElementById('tk-sum-slot');
+      var old = t.textContent;
+      t.setAttribute('data-tk-busy', '1');
+      t.textContent = '补跑中…';
+      LW.api.post('/api/task_trigger', { scope: scope }).then(function (r) {
+        var st = (r && r.started) || [], sk = (r && r.skipped) || [];
+        var ok = !!(r && r.ok);
+        var msg = ok
+          ? ('一键补跑：已启动 ' + st.length + ' 个' + (sk.length ? '，跳过 ' + sk.length + ' 个（' +
+             sk.map(function (x) { return x.name + '：' + x.reason; }).join('；') + '）' : '') +
+             (st.length ? '（' + st.map(function (x) { return x.name; }).join('、') + '）' : '') +
+             ' → 进度见「数据 → 任务」页')
+          : ('一键补跑失败：' + String((r && r.error) || '未知错误'));
+        if (slot) {
+          slot.innerHTML = '<span class="mini ' + (ok ? 'sm-hi-ok' : 'sm-hi-warn') + '" style="margin-left:6px">' +
+            R.esc(msg) + '</span>';
+        }
+        setTimeout(loadTaskChip, 5000);           /* 回执显示 5s，再回到实时数量 */
+        loadPortal();
+      })['catch'](function (e) {
+        t.removeAttribute('data-tk-busy');
+        t.textContent = old;
+        if (slot) {
+          slot.innerHTML = '<span class="mini sm-hi-warn" style="margin-left:6px">一键补跑失败：' +
+            R.esc(String((e && e.message) || e)) + '</span>';
+        }
+      });
+    });
+  })();
+  loadTaskChip();
+  setInterval(loadTaskChip, 60000);  /* 与门户同一节奏刷新（后端口径不变） */
 
   // ★2026-08-16 五福轮动摆件（常显：9 只全球 ETF 代理池动量面板 + 弱市防守建议）
   function loadWufu() {
@@ -423,35 +773,66 @@
       var body = document.getElementById('wufu-body');
       if (!body) return;
       if (!d || d.ok === false || !(d.assets || []).length) {
+        // ★2026-09-14：外部因子池未接入时给出可执行的说明，而不是裸 Errno 路径
+        var why = (d && (d.reason || (d.ext_pool && d.ext_pool.hint)))
+          ? String(d.reason || d.ext_pool.hint)
+          : (d && d.error ? String(d.error) : '');
         body.innerHTML = '<span style="opacity:.6">五福轮动数据暂不可用</span>' +
-          (d && d.error ? ' <span style="color:var(--muted)">' + String(d.error).slice(0, 60) + '</span>' : '');
+          (why ? ' <span style="color:var(--muted)">' + R.esc(R._f(why.slice(0, 180))) + '</span>' : '');
         return;
       }
       var weak = d.a_share_weak;
       var defHtml = '';
       if (weak) {
-        var g = d.defensive || {};
-        defHtml = '<div style="margin-bottom:8px;padding:8px 10px;border-radius:8px;background:rgba(242,201,76,.08);border:1px solid rgba(242,201,76,.3);font-size:12px;line-height:1.7">' +
-          '<b style="color:var(--gold)">⚠ A股弱市确认（投票 ' + d.weak_vote + '/4）</b> → 建议加配避险资产：' +
-          (g.name ? '<b style="color:#f2c94c">' + R._f(g.name) + '</b>（动量×R² score ' + g.score + '）' : '黄金/债券/现金') +
-          '<span style="color:var(--muted)"> · 非强制调仓</span></div>';
+        // ★2026-10-05 清爽化：原来这里整段重复「A股弱市 → 建议加配 XX（动量×R² score）· 非强制调仓」，
+        //   与左栏 ⑧跨资产轮动防守卡 是**同一份数据、同一句话**（同读 global_rotation.defensive），
+        //   一屏出现两次。改为一行紧凑指引（只留钩子，完整结论由 ⑧ 承载），避免重复占位。
+        var g1 = d.defensive || {};
+        defHtml = '<div class="mini" style="margin-bottom:6px;color:var(--gold)">⚠ A股弱市（投票 ' + d.weak_vote + '/4）' +
+          (g1.name ? ' → 防守首选 <b>' + R.esc(R._f(g1.name)) + '</b>' : '') +
+          '<span style="color:var(--muted)"> · 详见左栏「跨资产轮动防守」</span></div>';
       }
       var maxMom = Math.max.apply(null, d.assets.map(function (a) { return Math.abs(a.mom_ann || 0); })) || 1;
       var rows = d.assets.map(function (a) {
         var mom = a.mom_ann;
         var r20 = a.ret20;
-        var col = mom >= 0 ? '#4ade80' : '#eb5757';
-        var w = Math.max(3, Math.min(100, Math.abs(mom) / maxMom * 100));
+        var miss = (a.available === false) || mom == null;   // ★2026-09-14 待补齐（未接入的代理）
+        /* ★2026-11-29 业主口径：涨红跌绿（A股惯例，与 app.css/.pt-kpi/R.color 一致）。
+           原实现两处错：① 涨染绿、跌染红（与全站相反）；② 颜色取动量符号、却同时染「近20日涨幅」列
+           ⇒ 9 只动量全负时 +1.8% 也显示红色（用户截图正是这一现象，红红一片看不出谁涨）。
+           现改为「每个数字按自己的符号上色」：涨幅列跟 ret20，动量条/动量值跟 mom_ann。 */
+        var momCol = miss ? 'var(--muted)' : (mom >= 0 ? 'var(--red)' : 'var(--green)');
+        var pctCol = (miss || r20 == null) ? 'var(--muted)' : (r20 >= 0 ? 'var(--red)' : 'var(--green)');
+        var w = miss ? 0 : Math.max(3, Math.min(100, Math.abs(mom) / maxMom * 100));
         return '<div class="wf-row">' +
-          '<span class="wf-name">' + R._f(a.name) + (a.above_ma10 ? '<span class="wf-tag">▲MA10</span>' : '') + '</span>' +
-          '<div class="wf-bar"><i style="width:' + w.toFixed(0) + '%;background:' + col + '"></i></div>' +
-          '<span class="wf-pct" style="color:' + col + '">' + (r20 != null ? (r20 >= 0 ? '+' : '') + (r20 * 100).toFixed(1) + '%' : '—') + '</span>' +
-          '<span class="wf-tag" style="min-width:64px;text-align:right">' + (mom != null ? (mom >= 0 ? '+' : '') + (mom * 100).toFixed(0) + '%/y' : '—') + '</span>' +
+          '<span class="wf-name"' + (miss ? ' style="opacity:.55"' : '') + '>' + R.esc(R._f(a.name)) + (miss ? '<span class="wf-tag" style="opacity:.7">待补齐</span>' : (a.above_ma10 ? '<span class="wf-tag">▲MA10</span>' : '')) + '</span>' +
+          '<div class="wf-bar"><i style="width:' + w.toFixed(0) + '%;background:' + momCol + '"></i></div>' +
+          '<span class="wf-pct" style="color:' + pctCol + '">' + (r20 != null ? (r20 >= 0 ? '+' : '') + (r20 * 100).toFixed(1) + '%' : '—') + '</span>' +
+          '<span class="wf-tag" style="min-width:64px;text-align:right;color:' + momCol + '">' + (mom != null ? (mom >= 0 ? '+' : '') + (mom * 100).toFixed(0) + '%/y' : '—') + '</span>' +
           '</div>';
       }).join('');
+      var cov = d.coverage || {};
+      var srcTxt = (d.source === 'supplier') ? '供应商因子池' : '本地自建缓存';
+      // ★2026-09-15 滞后显性化：原只显示「数据日」，用户得自己跟最新交易日对比才发现旧数据
+      var dateHtml = '<span style="color:var(--muted)">数据日 ' + R.esc(R._f(d.date, '—')) + '</span>';
+      if (d.stale) {
+        dateHtml = '<b style="color:#eb5757">⚠ 数据日 ' + R.esc(R._f(d.date, '—')) + '，滞后' +
+          (d.lag_days != null ? ' ' + d.lag_days + ' 个交易日' : '') +
+          '（最新 ' + R.esc(R._f(d.latest_trade_day, '—')) + '）</b>' +
+          '<span style="color:var(--muted)"> · scripts/build_wufu_cache.py 刷新</span>';
+      } else if (d.latest_trade_day) {
+        dateHtml += '<span style="color:var(--muted)">（最新 ' + R.esc(R._f(d.latest_trade_day, '—')) + '，已同步）</span>';
+      }
+      var footNote = '<div style="font-size:11px;color:var(--muted);margin-top:3px">数据源：' + srcTxt +
+        (cov.total ? ' ' + cov.have + '/' + cov.total : '');
+      if (cov.missing && cov.missing.length) {
+        footNote += ' · 缺 ' + R.esc(R._f(cov.missing.join('、'))) +
+          '（scripts/build_wufu_cache.py 补齐，或放入供应商因子池）';
+      }
+      footNote += '</div>';
       body.innerHTML = defHtml +
-        '<div style="font-size:11px;color:var(--muted);margin-bottom:2px">近20日涨幅（条=25日年化动量×R²）· 数据日 ' + R._f(d.date, '—') + '</div>' +
-        rows;
+        '<div style="font-size:11px;margin-bottom:2px">近20日涨幅（条=25日年化动量×R² · 红涨绿跌）· ' + dateHtml + '</div>' +
+        rows + footNote;
     }).catch(function (e) {
       var body = document.getElementById('wufu-body');
       if (body) body.innerHTML = '<span style="opacity:.6">五福轮动加载失败</span> ' + e;
@@ -521,10 +902,11 @@
           '<span style="opacity:.7"> ' + (d && d.error ? String(d.error).slice(0, 60) : '') + '</span>';
         return;
       }
-      var okN = d.ok_count || 0, tot = d.total || 0;
-      if (tag) tag.textContent = okN + '/' + tot + ' 在线 · ' + (d.ts || '');
+      var okN = d.ok_count || 0, tot = d.total || 0, pendN = d.pending_count || 0;
+      if (tag) tag.textContent = okN + '/' + tot + ' 在线' + (pendN ? ' · 待生成 ' + pendN : '') + ' · ' + (d.ts || '');
       var eps = d.endpoints || [];
-      var fails = eps.filter(function (e) { return !e.ok; });
+      var fails = eps.filter(function (e) { return !e.ok && !e.pending; });   // 真故障
+      var pend = eps.filter(function (e) { return e.pending; });             // 路由在、数据未产出
       var okEps = eps.filter(function (e) { return e.ok; });
       // 排序：慢的在前（响应 >300ms 标黄，便于发现性能隐患）
       okEps.sort(function (a, b) { return (b.ms || 0) - (a.ms || 0); });
@@ -540,13 +922,19 @@
       }
       var failHtml = fails.length
         ? '<div style="margin-top:6px;color:var(--red);font-weight:600">离线 ' + fails.length + ' 个：' +
-          fails.map(function (e) { return e.path + (e.error ? ' (' + String(e.error).slice(0, 30) + ')' : ''); }).join('；') + '</div>'
-        : '<div style="margin-top:6px;color:var(--green);font-weight:600">全部 ' + tot + ' 个端点在线</div>';
+          fails.map(function (e) { return e.path + (e.error ? ' (' + String(e.error).slice(0, 40) + ')' : ''); }).join('；') + '</div>'
+        : (pend.length ? '' : '<div style="margin-top:6px;color:var(--green);font-weight:600">全部 ' + tot + ' 个端点在线</div>');
+      var pendHtml = pend.length
+        ? '<div style="margin-top:6px;color:var(--gold);font-weight:600">待生成 ' + pend.length + ' 个（路由正常、数据未产出，非接口故障）：' +
+          pend.map(function (e) { return e.path + (e.error ? '（' + String(e.error).slice(0, 40) + '）' : ''); }).join('；') + '</div>'
+        : '';
       box.innerHTML =
-        '<div><span style="opacity:.7">最快 ' + okEps.length + ' 个（&lt;300ms 绿色，≥300ms 金色为性能关注项）：</span></div>' +
+        // ★2026-10-05 文案修正：原写"最快 N 个"，但下面列表是 **按耗时降序**（慢的在前）——
+        //   与"最快"自相矛盾，用户会以为列出来的是最快的端点。改为如实描述排序口径。
+        '<div><span style="opacity:.7">在线 ' + okEps.length + ' 个（按耗时降序，&gt;300ms 金色为性能关注项）：</span></div>' +
         '<div style="margin-top:4px">' + okEps.slice(0, 18).map(chip).join('') +
         (okEps.length > 18 ? '<span style="opacity:.5;margin-left:4px">+ ' + (okEps.length - 18) + ' 个</span>' : '') + '</div>' +
-        failHtml +
+        failHtml + pendHtml +
         (d.stale ? '<div style="opacity:.6;margin-top:4px">(上次成功快照 ' + (d.stale_ts || '') + '，本次探测异常)</div>' : '');
     }).catch(function (e) {
       var box = document.getElementById('api-box');
@@ -556,23 +944,93 @@
   loadApiStatus();
   setInterval(loadApiStatus, 60000);
 
-  /* ★#345 决策链渲染：每环节显示「数据日」，对照最新交易日判断是否最新（结果导向，非文件新鲜度） */
+  /* ★#345 决策链渲染：每环节显示「数据日」，对照最新交易日判断是否最新（结果导向，非文件新鲜度）
+     ★2026-10-01 优化：区分三种"非断链"状态，避免用户看到一片黄红以为系统坏了：
+       state=flat（空仓，组合快照无需更新）/ state=supplier_lag（供应商数据未交付，非系统故障）/
+       state=off（可选能力未接入）。并用 summary.text 给出「N 最新 · N 空仓 · N 供应商滞后 · N 断链」。 */
   function renderChain(data) {
     var chain = (data && data.chain) || [];
     var latest = (data && data.latest_td) || '';
+    var sum = (data && data.summary) || null;
     var tag = document.getElementById('chain-tag');
-    if (tag) tag.textContent = chain.length + ' 环节' + (latest ? ' · 最新交易日 ' + latest : '');
-    document.getElementById('chain-box').innerHTML = chain.length ? chain.map(function (c) {
-      var dot = c.ok ? '<span class="anim-pulse-ring"></span>' : '<span class="anim-pulse-ring amber"></span>';
-      var dateTxt = '';
-      if (c.date) {
-        if (latest && c.date >= latest) dateTxt = '<span style="color:var(--green);font-weight:600"> ' + R._f(c.date) + ' 最新</span>';
-        else if (latest) dateTxt = '<span style="color:var(--gold)"> ' + R._f(c.date) + ' 滞后</span>';
-        else dateTxt = ' ' + R._f(c.date);
+    if (tag) {
+      tag.textContent = chain.length + ' 环节' + (latest ? ' · 最新交易日 ' + latest : '') +
+        (sum ? (sum.stale ? ' · ⚠ ' + sum.stale + ' 断链' : ' · 无断链') : '');
+    }
+    var box = document.getElementById('chain-box');
+    var head = (sum && sum.text)
+      ? '<div class="mini" style="margin:0 0 6px;font-weight:600;color:' +
+        (sum.stale ? 'var(--red)' : 'var(--green)') + '">' + R.esc(R._f(sum.text)) + '</div>'
+      : '';
+    // ★R158 管道进度行：数据全部来自接口的 pipeline 字段（前端不判断"谁在跑"）
+    var pipe = (data && data.pipeline) || {};
+    var pipeHtml = '';
+    if (pipe.running) {
+      pipeHtml = '<div class="mini" style="margin:0 0 6px;color:#60a5fa">完整管道运行中' +
+        (pipe.started_at ? ' · ' + R.esc(R._f(String(pipe.started_at).slice(11, 16))) + ' 启动' : '') +
+        (pipe.elapsed_min != null ? ' · 已 ' + pipe.elapsed_min + ' 分钟' : '') +
+        (pipe.step ? ' · ' + (pipe.step_index ? '第 ' + pipe.step_index +
+            (pipe.steps_total ? '/' + pipe.steps_total : '') + ' 步 ' : '') +
+            '「' + R.esc(R._f(pipe.step)) + '」' : '') +
+        '（按「数据日 vs 最新交易日」如实标注；待重算环节不计入断链）</div>';
+    }
+    box.innerHTML = head + pipeHtml + (chain.length ? chain.map(function (c) {
+      var dot;
+      if (c.state === 'off') {              // 未接入的可选能力：灰点，不当断链
+        dot = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#52525b;margin:0 4px 0 0;vertical-align:1px"></span>';
+      } else if (c.state === 'updating') {  // ★R158 完整管道运行中·该环节待重算：蓝点（进行中，非断链）
+        dot = '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#60a5fa;margin:0 4px 0 0;vertical-align:1px;box-shadow:0 0 6px rgba(96,165,250,.75)"></span>';
+      } else if (c.ok) {
+        dot = '<span class="anim-pulse-ring"></span>';
+      } else {
+        dot = '<span class="anim-pulse-ring amber"></span>';
       }
-      var noteTxt = c.note ? '<span style="color:var(--muted);font-size:12px"> ' + R._f(c.note) + '</span>' : '';
-      return '<div class="brief-item">' + dot + ' ' + R._f(c.name, '') + dateTxt + noteTxt + '</div>';
-    }).join('') : '<span style="opacity:.6">暂无决策链数据</span>';
+      var stateBadge = '';
+      if (c.state === 'off') {
+        stateBadge = '<span style="color:#a1a1aa;border:1px solid #3a3a44;border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px">未接入（可选）</span>';
+      } else if (c.state === 'pending') {
+        stateBadge = '<span style="color:var(--gold);border:1px solid rgba(242,201,76,.4);border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px">待生成</span>';
+      } else if (c.state === 'flat') {
+        stateBadge = '<span style="color:var(--green);border:1px solid rgba(74,222,128,.35);border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px">空仓（正常）</span>';
+      } else if (c.state === 'supplier_lag') {
+        stateBadge = '<span style="color:var(--gold);border:1px solid rgba(242,201,76,.4);border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px">供应商滞后（非系统故障）</span>';
+      } else if (c.state === 'updating') {
+        // ★R158：完整管道正在跑、该环节由本次运行后面的步骤重算 ⇒ 明确标"更新中"而不是"滞后"
+        stateBadge = '<span style="color:#60a5fa;border:1px solid rgba(96,165,250,.45);border-radius:10px;padding:0 6px;font-size:11px;margin-left:4px">更新中（完整管道）</span>';
+      }
+      var dateTxt = '';
+      //   ★R158：updating 同 flat/supplier_lag/off —— 日期只作说明，不再叠"滞后"字样
+      var _skipLag = (c.state === 'flat' || c.state === 'supplier_lag' || c.state === 'off' || c.state === 'updating');
+      // ★2026-11-21：date_kind=generated 的 date 是**生成戳**（产物无数据日期字段），不能当数据日期
+      //   写成「2026-11-21 最新」—— 它比最新交易日 11-20 大，用户会看到「标题 11-20 / 行 11-21 最新」
+      //   自相矛盾。改为「生成于 2026-11-21」+ 原始口径进 title，既不粉饰也不误导。
+      if (c.date && c.date_kind === 'generated') {
+        var _dn = String(c.date_note || '产物内无数据日期字段；该日期为生成时刻，不是数据日期')
+          .replace(/\*\*/g, '').replace(/`/g, '');
+        dateTxt = '<span class="chain-date" style="color:var(--muted)" title="' + R.esc(_dn) + '">生成于 ' +
+          R.esc(R._f(c.date)) + '</span>';
+      } else if (c.date && !_skipLag) {
+        if (latest && c.date >= latest) {
+          dateTxt = '<span class="chain-date" style="color:var(--green);font-weight:600">' + R.esc(R._f(c.date)) +
+            '</span><span class="chain-flag" style="color:var(--green)">最新</span>';
+        } else if (latest) {
+          dateTxt = '<span class="chain-date" style="color:var(--gold)">' + R.esc(R._f(c.date)) +
+            '</span><span class="chain-flag" style="color:var(--gold)">滞后</span>';
+        } else {
+          dateTxt = '<span class="chain-date">' + R.esc(R._f(c.date)) + '</span>';
+        }
+      } else if (c.date && _skipLag) {
+        dateTxt = '<span class="chain-date" style="color:var(--muted)">' + R.esc(R._f(c.date)) + '</span>';
+      }
+      // ★2026-11-21：备注全文放第 2 行（可换行），不再 34 字硬截断 —— 原截断点落在词中间
+      //   （实测「…组合快照为成…」「…为生成…」「…2026-11…」），只剩半句话；全文同时进 title。
+      var _note = String(c.note || '').replace(/\*\*/g, '').replace(/`/g, '').replace(/\s+/g, ' ').trim();
+      var noteTxt = _note
+        ? '<div class="chain-note" title="' + R.esc(_note) + '">' + R.esc(_note) + '</div>' : '';
+      return '<div class="chain-row"><div class="chain-top">' + dot +
+        '<span class="chain-name">' + R.esc(R._f(c.name, '')) + '</span>' +
+        stateBadge + dateTxt + '</div>' + noteTxt + '</div>';
+    }).join('') : '<span style="opacity:.6">暂无决策链数据</span>');
   }
 
   /* ★#341 实时更新 = 触发完整数据管道（结果导向，非假动画）：
@@ -609,19 +1067,27 @@
         return;
       }
       pct.textContent = '更新中';
+      var polls = 0;
       var poll = function () {
         LW.api.get('/api/update_status', { bypass: true }).then(function (s) {
+          polls++;
           if (s.busy) {
             var tail = (s.log_tail || []).slice(-4);
             box.innerHTML = '<div class="mini" style="font-family:monospace;white-space:pre-wrap;line-height:1.7">' + tail.join('\n') + '</div>';
             fill.style.width = '55%';
+            setTimeout(poll, 3000);
+          } else if (polls <= 3 && !(s.last && s.last.finished_at)) {
+            // ★2026-10-01：触发了但始终不 busy、也没有新结果 → 多半是运行环境不能写仓库目录
+            //   （沙箱/权限），管道起不来。直接把 env_hint 摆出来，别让用户对着"没反应"发呆。
             setTimeout(poll, 3000);
           } else {
             var last = s.last || {};
             var failed = last.failed_steps || [];
             fill.style.width = '100%';
             var summary;
-            if (failed.length) summary = '<div class="mini" style="color:var(--red);margin-top:6px">更新完成，但有 ' + failed.length + ' 步失败：' + failed.join('、') + '</div>';
+            if (s.env_hint && !last.finished_at) {
+              summary = '<div class="mini" style="color:var(--red);margin-top:6px">' + R.esc(R._f(s.env_hint)) + '</div>';
+            } else if (failed.length) summary = '<div class="mini" style="color:var(--red);margin-top:6px">更新完成，但有 ' + failed.length + ' 步失败：' + failed.join('、') + '</div>';
             else summary = '<div class="mini" style="color:var(--green);margin-top:6px">更新完成' + (last.finished_at ? ' · ' + last.finished_at.slice(11, 16) : '') + '</div>';
             finish(summary, '完成');
           }
@@ -632,6 +1098,196 @@
       finish('<div class="mini" style="color:var(--red);margin-top:6px">触发失败：' + e + '（已重扫健康度）</div>', '已重扫');
     });
   };
+
+  /* ══════════ ★2026-10-01 决策链 × 数据源软件 互补视图 + 定向补缺口 ══════════
+     数据全部来自 /api/datasource/chain_coverage（链环节 ↔ 数据域 ↔ 可补性 ↔ 行动清单），前端零硬编码。 */
+  function loadChainCoverage() {
+    var box = document.getElementById('chain-cover');
+    if (!box) return;
+    LW.api.get('/api/datasource/chain_coverage', { timeout: 60000 }).then(function (d) {
+      if (!d || d.available === false) {
+        box.innerHTML = '<span style="color:var(--muted)">数据源软件不可用：' + R.esc(R._f((d && (d.reason || d.error)) || '未安装')) + '</span>';
+        return;
+      }
+      var plan = d.plan || {};
+      var doms = plan.domains || [];
+      var parts = [];
+      parts.push('互补视图：<b>' + (d.coverage || []).length + '</b> 环节 ↔ 数据源软件数据域');
+      if (d.chain_summary) parts.push('链现状 ' + R.esc(R._f(d.chain_summary)));
+      // ★R158：完整管道正在跑 ⇒ 待重算环节由本次运行覆盖，别再劝用户去补同一批数据域
+      //   （实测报障：8 断链里有 7 环是本次运行后面的步骤要重算的，却建议补 16 个数据域）
+      var pipe2 = d.pipeline || {};
+      // ★2026-11-21：只有真的存在「更新中」环节时才说「待重算环节由本次运行覆盖」。
+      //   实测链已 13/13 到最新交易日、updating=0 时仍显示这句 ⇒ 用户以为还有环节没算完。
+      var _hasUpdating = /更新中/.test(String(d.chain_summary || ''));
+      if (pipe2.running && _hasUpdating) {
+        parts.push('<span style="color:#60a5fa">完整管道运行中' +
+          (pipe2.step_index ? '（第 ' + pipe2.step_index + (pipe2.steps_total ? '/' + pipe2.steps_total : '') + ' 步）' : '') +
+          ' → 待重算环节由本次运行覆盖</span>');
+      }
+      if (doms.length) {
+        parts.push('<span style="color:var(--gold)">待补 ' + (plan.detail || []).length + ' 环节 → 建议更新 ' +
+          R.esc(doms.join(', ')) + '</span>');
+      } else if (pipe2.running && _hasUpdating) {
+        parts.push('<span style="color:var(--green)">无需补数据域（等本次运行跑完自动重算）</span>');
+      } else {
+        parts.push('<span style="color:var(--green)">无需补数据</span>');
+      }
+      if ((plan.unfixable || []).length) {
+        parts.push('<span style="color:var(--muted)">（' + plan.unfixable.length + ' 个上游受限，补不了）</span>');
+      }
+      box.innerHTML = parts.join(' · ');
+      var btn = document.getElementById('chain-fix-btn');
+      if (btn) {
+        btn.disabled = !doms.length;
+        btn.title = doms.length
+          ? ('按决策链缺口更新：' + doms.join(', '))
+          : (((d.pipeline || {}).running && _hasUpdating)
+             ? '完整管道运行中：待重算环节由本次运行覆盖，无需另起补数据'
+             : '当前决策链没有可由数据源软件补的缺口');
+      }
+    }).catch(function (e) {
+      box.innerHTML = '<span style="color:var(--muted)">互补视图加载失败：' + R.esc(String(e)) + '</span>';
+    });
+  }
+
+  (function bindChainFix() {
+    var btn = document.getElementById('chain-fix-btn');
+    if (!btn) return;
+    btn.addEventListener('click', function () {
+      var box = document.getElementById('chain-box');
+      var prog = document.getElementById('chain-progress');
+      var fill = document.getElementById('chain-progress-fill');
+      var pct = document.getElementById('chain-progress-pct');
+      btn.disabled = true;
+      if (prog) prog.style.display = 'flex';
+      if (fill) fill.style.width = '10%';
+      if (pct) pct.textContent = '规划中';
+      LW.api.get('/api/datasource/chain_coverage', { bypass: true, timeout: 60000 }).then(function (cov) {
+        var doms = ((cov || {}).plan || {}).domains || [];
+        if (!doms.length) {
+          box.innerHTML = '<div class="mini" style="color:var(--green)">决策链没有需要补的缺口</div>';
+          btn.disabled = false; if (prog) prog.style.display = 'none';
+          return;
+        }
+        box.innerHTML = '<div class="mini">按缺口更新数据域：' + R.esc(doms.join(', ')) + ' …</div>';
+        if (pct) pct.textContent = '更新中';
+        LW.api.post('/api/datasource/update', { only: doms }).then(function (r) {
+          if (!r || r.ok === false) {
+            box.innerHTML = '<div class="mini" style="color:var(--red)">触发失败：' + R.esc(R._f((r && r.reason) || '未知')) + '</div>';
+            btn.disabled = false; if (prog) prog.style.display = 'none';
+            return;
+          }
+          var poll = function () {
+            LW.api.get('/api/datasource/status', { bypass: true, timeout: 60000 }).then(function (s) {
+              if (s && s.running) {
+                var tail = (s.log_tail || []).slice(-4);
+                box.innerHTML = '<div class="mini" style="font-family:monospace;white-space:pre-wrap;line-height:1.7">' + R.esc(tail.join('\n')) + '</div>';
+                if (fill) fill.style.width = '60%';
+                setTimeout(poll, 3000);
+              } else {
+                var last = (s && s.last_run) || {};
+                if (fill) fill.style.width = '100%';
+                if (pct) pct.textContent = '完成';
+                box.insertAdjacentHTML('beforeend',
+                  '<div class="mini" style="color:var(--green);margin-top:6px">缺口更新完成：成功 ' +
+                  (last.steps_ok || 0) + ' / 降级 ' + (last.steps_degraded || 0) + ' / 失败 ' +
+                  (last.steps_failed || 0) + '（' + (last.steps_total || 0) + ' 步）</div>');
+                btn.disabled = false;
+                setTimeout(function () { if (prog) prog.style.display = 'none'; }, 1500);
+                LW.api.get('/api/live/chain_refresh', { bypass: true, timeout: 30000 })
+                  .then(function (d2) { renderChain(d2 || {}); loadChainCoverage(); })
+                  .catch(function () { loadChainCoverage(); });
+              }
+            }).catch(function () { setTimeout(poll, 3000); });
+          };
+          poll();
+        }).catch(function (e) {
+          box.innerHTML = '<div class="mini" style="color:var(--red)">触发失败：' + R.esc(String(e)) + '</div>';
+          btn.disabled = false; if (prog) prog.style.display = 'none';
+        });
+      }).catch(function (e) {
+        box.innerHTML = '<div class="mini" style="color:var(--red)">读取互补视图失败：' + R.esc(String(e)) + '</div>';
+        btn.disabled = false; if (prog) prog.style.display = 'none';
+      });
+    });
+    loadChainCoverage();
+    setInterval(loadChainCoverage, 120000);
+  })();
+
+  /* ══════════ ★2026-09-30 A股平均股价摆件（同花顺 830000 为主口径；数据来自 /api/live/avg_price） ══════════ */
+  (function () {
+    var box = document.getElementById('avgp-box');
+    if (!box) return;
+    var R2 = LW.render;
+    LW.api.get('/api/live/avg_price').then(function (d) {
+      if (!d || d.ok === false || !(d.series || []).length) {
+        box.innerHTML = '<span style="color:var(--muted)">尚未生成</span>' +
+          '<div style="margin-top:4px;color:var(--muted)">运行 <code style="color:#c084fc">python data/build_avg_price.py</code> 后自动出现</div>';
+        return;
+      }
+      // 标题栏随数据源走：接入同花顺 830000 → 标同花顺；未接入 → 明示当前本地口径
+      // ★2026-10-05 口径文案修复：原文把本地口径写死成「本地流通市值加权」并在页脚写死
+      //   「Σ(不复权收盘价×流通股本)÷Σ(流通股本)」，而接口实际下发 local_rule='simple'
+      //   **等权算术平均**（同日 等权 26.92 vs 流通市值加权 13.15，差一倍）⇒ 页面口径与数字自相矛盾。
+      //   改为全部取接口字段（rules.label / formula），前端不再硬编码口径名与公式
+      //   ——符合 AGENTS.md「禁止把会变的东西写死在代码里」。
+      var rl = (d.rules && d.rules.label) || (d.overview && d.overview.local_rule) || '本地自算';
+      var isTdx = d.data_source === 'tdx';
+      var isThs = d.data_source === 'ths';
+      var tagEl = document.getElementById('avgp-tag');
+      if (tagEl) {
+        tagEl.innerHTML = (isTdx
+          ? '通达信 ' + R2.esc((d.tdx && d.tdx.code) || '880003') + '「' +
+            R2.esc((d.tdx && d.tdx.name) || '平均股价') + '」口径'
+          : (isThs
+            ? '同花顺 ' + R2.esc((d.ths && d.ths.code) || '830000') + '「' +
+              R2.esc((d.ths && d.ths.name) || 'A股平均股价') + '」口径'
+            : '本地自算 · ' + R2.esc(rl))) +
+          ' · 自有数据以来 · <a href="/market" style="color:var(--navy2)">看完整走势 →</a>';
+      }
+      var o = d.overview, cv = d.coverage || {}, ys = d.years || [];
+      var chg = o.chg_pct;
+      var col = chg > 0 ? 'var(--red)' : chg < 0 ? 'var(--green)' : 'var(--muted)';
+      // 近 60 个交易日均价 → sparkline（R.spark 12 点规范可容纳更多点）
+      var tail = d.series.slice(-60).map(function (x) { return x.v; });
+      var lastY = ys.length ? ys[ys.length - 1] : null;
+      var ycol = (lastY && lastY.chg_pct > 0) ? 'var(--red)'
+               : (lastY && lastY.chg_pct < 0) ? 'var(--green)' : 'var(--muted)';
+      box.innerHTML =
+        '<div style="display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap">' +
+          '<div><span style="font-size:30px;font-weight:600;font-variant-numeric:tabular-nums;color:#f4f4f5">' +
+            o.last.toFixed(2) + '</span>' +
+            '<span style="font-size:13px;color:var(--muted);margin-left:4px">元</span></div>' +
+          '<div style="color:' + col + ';font-size:14px;font-weight:600;font-variant-numeric:tabular-nums">' +
+            (chg > 0 ? '▲ ' : chg < 0 ? '▼ ' : '▬ ') +
+            (o.chg > 0 ? '+' : '') + o.chg.toFixed(2) + ' / ' + (chg > 0 ? '+' : '') + chg.toFixed(2) + '%</div>' +
+          '<div style="flex:1;min-width:120px;max-width:220px">' + R2.spark(tail) + '</div>' +
+        '</div>' +
+        '<div style="margin-top:6px;color:var(--muted)">' +
+          (isTdx ? '通达信 880003 · ' : (isThs ? '同花顺 830000 · ' : '本地口径 · ')) +
+          '数据日 ' + R2.esc(o.last_date || '—') +
+          (o.last_n != null ? ' · 纳入 ' + o.last_n + ' 只' : '') +
+          ' · 历史 ' + R2.esc(o.start || '') + ' 起 ' + (o.n_dates || '—') + ' 个交易日' +
+          ' · 历史区间 ' + o.low.toFixed(2) + ' ~ ' + o.high.toFixed(2) + ' 元' +
+        '</div>' +
+        (lastY ? '<div style="margin-top:2px;color:var(--muted)">' + R2.esc(lastY.year) +
+          ' 年至今 <span style="color:' + ycol + ';font-variant-numeric:tabular-nums">' +
+          (lastY.chg_pct > 0 ? '+' : '') + lastY.chg_pct.toFixed(2) + '%</span>' +
+          '（' + lastY.first.toFixed(2) + ' → ' + lastY.last.toFixed(2) + ' 元）</div>' : '') +
+        '<div style="margin-top:2px;color:var(--muted);opacity:.85">近60交易日均价走势 · 口径：' +
+          R2.esc(d.metric || '平均股价') +
+          (isTdx
+            ? '（通达信 880003 原始收盘；本地自算作对照列 v_local）'
+            : (isThs
+              ? '（同花顺 830000 原始收盘；本地自算作对照）'
+              : (String(d.metric || '').indexOf(rl) >= 0
+                  ? (d.formula ? '（' + clipTitle(d.formula, 40) + '）' : '')
+                  : '（' + R2.esc(rl) + (d.formula ? ' · ' + clipTitle(d.formula, 40) : '') + '）'))) + '</div>';
+    }).catch(function (e) {
+      box.innerHTML = '<span style="color:var(--muted)">读取失败：' + R2.esc(String(e)) + '</span>';
+    });
+  })();
 })();
 </script>
 </body>

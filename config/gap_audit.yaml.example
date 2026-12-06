@@ -1,0 +1,67 @@
+# 缺口清单的「补下载」通道（R707）
+#
+# 页面位置：数据 → 数据湖概览 → 「缺口清单」区块（数据来自 tools/audit_gaps.py 的产物）
+# 口径：
+#   · key = <db 文件名>::<表名>，必须与 output/report/gap_audit_latest.json 里的 db/table 完全一致；
+#   · cmd = 该表的补下载命令（argv 数组，**不经过 shell**）；只允许 data/ tools/ scripts/ 下的脚本；
+#   · {start}/{end} 由接口按**该表的缺失区间**替换（YYYY-MM-DD）；没有区间参数的表就把它们去掉；
+#   · cmd 为空 = 明确「不可回补」（快照域/上游无历史），页面按钮显示为禁用并给出 note 原因。
+#   · 不在本文件里的表 ⇒ 页面不显示补下载按钮（宁可不给，也不给错）。
+
+version: 1
+
+# 缺口清单的产物路径（相对仓库根）——接口读它；刷新按钮会重跑 tools/audit_gaps.py
+audit_json_glob: "output/report/gap_audit_*.json"
+
+refill:
+  "futures.db::futures_variety_positions":
+    cmd: ["data/fetch_hithink_futures.py", "--only", "positions", "--start", "{start}", "--end", "{end}"]
+    eta: "约 2 秒 / 31 个交易日"
+    note: "同花顺期货品种持仓（按日回补；stock/option 行情走 data/fetch_futures_official.py）"
+
+  "limit_pool.db::pool_rows_hithink":
+    cmd: ["data/fetch_hithink_pools.py", "--only", "pools", "--pool-start", "{start}", "--pool-end", "{end}"]
+    eta: "约 0.6 秒/交易日（3 个池子）"
+    note: "同花顺涨跌停/炸板池（按 date_ms 回补；dt/zb 0 行属合法零值）"
+
+  "limit_pool.db::ladder_hithink":
+    cmd: []
+    note: "同花顺连板梯队只给「当前」快照（special_data_limit_up_ladder 无日期参数）⇒ 漏一天即永久缺口"
+
+  "hot_rank.db::hot_rank_hithink_history":
+    cmd: ["data/fetch_hithink_pools.py", "--only", "history", "--history-start", "{start}", "--history-end", "{end}"]
+    eta: "约 0.3 秒/交易日（30 行/日）"
+    note: "同花顺热榜历史（按日回补）"
+
+  "cninfo_market.db::listing_lifecycle":
+    cmd: []
+    note: "AxData 是「当日快照」型 store（只保留最新一份 + 一次历史归档）⇒ 历史日不可回补；要补只能等上游提供按日快照"
+
+  # ★2026-11-28 实测：`fetch_events_akshare.py --which lhb --since 2026-10-08` 写入 2,943 行，
+  #   但库内只补到 10-20 起 —— 东财 datacenter 龙虎榜只保留近 ~30 个交易日（R707 现场），
+  #   10-09~10-19 已滑出窗口 ⇒ 不可补。等上游放宽窗口再改回 cmd。
+  "lhb_full.db::lhb_dept_daily":
+    cmd: []
+    note: "东财 datacenter 龙虎榜只保留近 ~30 个交易日；10-09~10-19 已滑出窗口（实测 --since 补不到）"
+
+  "lhb_full.db::lhb_org_daily":
+    cmd: []
+    note: "同 lhb_dept_daily（同一上游窗口）"
+
+  # ★2026-11-28 实测：`sync_astock_data.py --steps survey` 写 1,500 行但 org_survey 行数没变
+  #   —— 该步只追加「最近调研」，不按日回填 ⇒ 11-06~11-10 三天不可补。
+  "survey.db::org_survey":
+    cmd: []
+    note: "东财调研只给近端页（sync_survey 不按日回填）；11-06~11-10 实测补不到"
+
+  "turn_estimate_log.db::turn_est":
+    cmd: []
+    note: "换手率估算的**派生日志**（无独立上游）⇒ 缺口不影响下游，不需要补"
+
+  "north_flow.db::north_flow_daily":
+    cmd: []
+    note: "98 天 = 25 天真缺（不可回补）+ 72 天港股休市（制度性无数据）；已在 test_snapshot_gap_registry 登记"
+
+  "index_valuation.db::index_valuation_daily":
+    cmd: []
+    note: "169 天：danjuan 只给当日快照、官方只给近 20 个交易日 ⇒ 不可回补（10-19 已滑出官方窗口）"

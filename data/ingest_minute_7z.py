@@ -26,7 +26,8 @@ sys.path.insert(0, str(BASE))
 import pandas as pd
 import py7zr
 
-MINUTE_DB = r"data\cache\minute.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+MINUTE_DB = (CACHE_DIR / "minute.db").as_posix()
 LOG = BASE / "logs" / "ingest_minute_7z.log"
 
 

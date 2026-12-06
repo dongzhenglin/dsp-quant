@@ -60,7 +60,7 @@
   <!-- ─────── 板块模式 ─────── -->
   <div id="panel-sector">
     <div class="v2-card sq-search-card anim-fade-in-up d0" style="margin-top:14px">
-      <h2> 选择板块 <span class="tag">证监会 83 大类 · 实时搜索</span></h2>
+      <h2> 选择板块 <span class="tag" id="sector-src-tag">板块池 · 实时搜索</span></h2>
       <div style="display:flex;align-items:center;gap:10px;margin-top:8px">
         <div style="position:relative;flex:1;max-width:460px">
           <input id="sector-search" placeholder="搜索或浏览：C27 / 医药 / 电子 / 银行…" style="width:100%;box-sizing:border-box;border:1px solid #2a2a30;border-radius:8px;padding:9px 12px;font-size:14px;color:#d4d4d8;background:#131316">
@@ -136,28 +136,99 @@
   document.getElementById('mode-stock').onclick = function () { setMode('stock'); };
 
   // ── 通用下拉（浏览 + 实时过滤）──
-  function bindSearch(inputId, ddId, dataFn, renderFn, onPick) {
+  // ── 通用下拉（浏览 + 实时过滤 + 回车/精确命中选中）──
+  // ★2026-09-14 修复「确定按钮点不动」：旧实现只在“点中下拉项”时才启用确定，
+  //   用户输入完整代码/名称后回车或直接点确定 → 按钮永远是灰的（not-allowed）。
+  function bindSearch(inputId, ddId, dataFn, renderFn, onPick, emptyFn, onList) {
     var input = document.getElementById(inputId);
     var dd = document.getElementById(ddId);
+    function exact(v) {
+      var list = dataFn(v) || [];
+      var q = String(v || '').trim().toLowerCase();
+      if (!q || !list.length) return null;
+      var hit = list.filter(function (s) { return String(s.code).toLowerCase() === q; })[0];
+      if (hit) return hit;
+      hit = list.filter(function (s) { return String(s.name).toLowerCase() === q; })[0];
+      if (hit) return hit;
+      return list.length === 1 ? list[0] : null;
+    }
+    function pick(it, ev) {
+      if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+      onPick(it.code, it.name);
+    }
     function show(list) {
-      if (!list.length) { dd.style.display = 'none'; return; }
+      if (!list.length) {
+        var _msg = emptyFn ? emptyFn() : '无匹配';
+        if (!_msg) { dd.style.display = 'none'; return; }
+        dd.innerHTML = '<div class="sq-dd-item" style="opacity:.8;cursor:default">' + _msg + '</div>';
+        dd.style.display = 'block';
+        return;
+      }
       dd.innerHTML = list.slice(0, 30).map(renderFn).join('');
       dd.style.display = 'block';
       dd.querySelectorAll('[data-key]').forEach(function (it) {
-        it.onclick = function () { onPick(it.getAttribute('data-key'), it.getAttribute('data-name')); };
+        var obj = { code: it.getAttribute('data-key'), name: it.getAttribute('data-name') };
+        it.onmousedown = function (ev) { pick(obj, ev); };
+        it.onclick = function (ev) { pick(obj, ev); };
       });
     }
-    input.addEventListener('input', function () { show(dataFn(this.value)); });
-    input.addEventListener('focus', function () { show(dataFn(this.value)); });
+    function refresh() {
+      var list = dataFn(input.value) || [];
+      show(list);
+      if (onList) onList(list, input.value);
+      return list;
+    }
+    input.addEventListener('input', refresh);
+    input.addEventListener('focus', refresh);
+    input.addEventListener('keydown', function (e) {
+      if (e.key !== 'Enter') return;
+      var hit = exact(input.value) || (dataFn(input.value) || [])[0];
+      if (hit) { e.preventDefault(); pick(hit); }
+    });
+    input.addEventListener('change', function () {
+      var hit = exact(input.value);
+      if (hit) pick(hit);
+    });
     document.addEventListener('click', function (e) {
       if (!e.target.closest('#' + inputId) && !e.target.closest('#' + ddId)) dd.style.display = 'none';
     });
+    return {
+      resolve: function (v) {
+        var val = (v === undefined || v === null) ? input.value : v;
+        return exact(val);
+      },
+      list: function (v) { return dataFn((v === undefined || v === null) ? input.value : v) || []; },
+      input: input,
+      dd: dd
+    };
   }
 
-  // ── 板块 ──
+  var sectorHint = '';
   function loadSectors() {
     LW.api.get('/api/sector_research/sectors').then(function (d) {
-      if (d && d.sectors) sectorsData = d.sectors;
+      sectorsData = (d && d.sectors) || [];
+      var src = (d && d.source) || {};
+      var tag = document.getElementById('sector-src-tag');
+      if (tag) {
+        tag.textContent = (src.label ? src.label + ' · ' + (src.n || 0) + ' 类' : '板块池') +
+          ' · 实时搜索';
+        if (src.asof) tag.title = '数据日 ' + src.asof;
+      }
+      sectorHint = src.note || '';
+      var info = document.getElementById('sector-info');
+      if (info) {
+        if (!sectorsData.length) {
+          info.innerHTML = '<span style="color:#f2c94c">板块列表为空</span> · ' +
+            (sectorHint || '数据源未接入');
+        } else {
+          info.textContent = '共 ' + sectorsData.length + ' 个板块 · 输入代码/名称实时筛选';
+        }
+      }
+      var inp = document.getElementById('sector-search');
+      if (inp && !sectorsData.length && sectorHint) { inp.placeholder = sectorHint; inp.title = sectorHint; }
+    }).catch(function (e) {
+      var info = document.getElementById('sector-info');
+      if (info) info.textContent = '板块列表加载失败：' + e;
     });
   }
   function filterSectors(q) {
@@ -167,16 +238,39 @@
     });
   }
   var selectedSector = null;
-  bindSearch('sector-search', 'sector-dropdown', filterSectors,
+  var sectorSearch = bindSearch('sector-search', 'sector-dropdown', filterSectors,
     function (s) { return '<div class="sq-dd-item" data-key="' + s.code + '" data-name="' + s.name + '">' + s.code + ' · ' + s.name + '<span class="n">' + s.n + ' 只</span></div>'; },
     function (code, name) {
       selectedSector = code;
       document.getElementById('sector-search').value = code + ' · ' + name;
       document.getElementById('sector-dropdown').style.display = 'none';
       document.getElementById('sector-confirm').disabled = false;
+    },
+    function () {
+      if (!sectorsData.length) return sectorHint || '板块列表为空（数据源未接入）';
+      return '无匹配板块：换个关键词（代码或名称）试试';
+    },
+    function (list, v) {
+      // ★输入即放开「确定」：精确/唯一命中直接认定；否则有候选也放开，点确定时再解析
+      var btn = document.getElementById('sector-confirm');
+      var hit = sectorSearch ? sectorSearch.resolve(v) : null;
+      if (hit) { selectedSector = hit.code; btn.disabled = false; }
+      else if (list && list.length) { selectedSector = null; btn.disabled = false; }
+      else { selectedSector = null; btn.disabled = true; }
     });
   document.getElementById('sector-confirm').onclick = function () {
-    if (selectedSector) analyzeSector(selectedSector);
+    var code = selectedSector;
+    if (!code) {
+      var v = document.getElementById('sector-search').value;
+      var hit = sectorSearch.resolve(v) || (sectorSearch.list(v)[0] || null);
+      if (hit) code = hit.code;
+    }
+    if (!code) {
+      document.getElementById('sector-info').textContent = '请先选择板块：输入完整代码/名称后回车，或点下拉项';
+      return;
+    }
+    selectedSector = code;
+    analyzeSector(code);
   };
 
   function analyzeSector(code) {
@@ -246,10 +340,10 @@
     });
     var el = document.getElementById('pitch-list');
     el.innerHTML = list.length ? list.map(function (r) {
-      return '<div class="sq-factor"><span class="code" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:700;color:var(--navy)">' + r.code + '</span>' +
-        '<b style="font-size:13px">' + R._f(r.name) + '</b>' +
-        '<span class="mini" style="color:#a1a1aa">' + R._f(r.price, '—') + '</span>' +
-        '<span class="mini" style="color:#a1a1aa">命中 ' + (r.hits || []).join(' + ') + '</span>' +
+      return '<div class="sq-factor"><span class="code" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:700;color:var(--navy)">' + R.esc(r.code) + '</span>' +
+        '<b style="font-size:13px">' + R.esc(R._f(r.name)) + '</b>' +
+        '<span class="mini" style="color:#a1a1aa">' + R.esc(R._f(r.price, '—')) + '</span>' +
+        '<span class="mini" style="color:#a1a1aa">命中 ' + R.esc((r.hits || []).join(' + ')) + '</span>' +
         '<span style="margin-left:auto"><span class="badge b-good">' + r.score + '</span></span></div>';
     }).join('') : '<div class="sq-empty">无匹配（调整筛选条件）</div>';
   }
@@ -261,9 +355,9 @@
       if (!items || !items.length) return '<div class="sq-empty" style="padding:8px;font-size:12px">暂无</div>';
       return items.map(function (x) {
         return '<div class="sq-factor" style="padding:7px 10px;margin-bottom:4px">' +
-          '<span style="font-family:ui-monospace,Consolas,monospace;font-size:11px;font-weight:700;color:' + color + '">' + x.code + '</span>' +
-          '<b style="font-size:12px">' + R._f(x.name) + '</b>' +
-          '<span class="mini" style="margin-left:auto;color:' + color + ';font-weight:600">' + unit(x) + '</span>' +
+          '<span style="font-family:ui-monospace,Consolas,monospace;font-size:11px;font-weight:700;color:' + color + '">' + R.esc(x.code) + '</span>' +
+          '<b style="font-size:12px">' + R.esc(R._f(x.name)) + '</b>' +
+          '<span class="mini" style="margin-left:auto;color:' + color + ';font-weight:600">' + R.esc(unit(x)) + '</span>' +
           '</div>';
       }).join('');
     }
@@ -271,8 +365,8 @@
     if (crowd && crowd.ok) {
       var heatColor = crowd.heat === '热门' ? '#eb5757' : (crowd.heat === '冷门' ? '#4ade80' : '#f2c94c');
       crowdTxt = '<div class="mini" style="margin-bottom:10px;padding:8px 10px;background:rgba(242,201,76,.12);border:1px solid rgba(242,201,76,.35);border-radius:8px;line-height:1.8">' +
-        '<b style="color:#f2c94c">热度板块因子</b>：该板块占全市场成交额 <b>' + R._f(crowd.share_pct, '—') + '%</b>（60日均值 ' + R._f(crowd.avg_share_pct, '—') + '%）→ ' +
-        '<b style="color:' + heatColor + '">' + R._f(crowd.heat) + '</b>。' +
+        '<b style="color:#f2c94c">热度板块因子</b>：该板块占全市场成交额 <b>' + R.esc(R._f(crowd.share_pct, '—')) + '%</b>（60日均值 ' + R.esc(R._f(crowd.avg_share_pct, '—')) + '%）→ ' +
+        '<b style="color:' + heatColor + '">' + R.esc(R._f(crowd.heat)) + '</b>。' +
         '★因子池最新研究：<b>冷门板块=流动性陷阱</b>（市场共识抛弃，反做踩雷）；散户错误的正确因子是<b>个股低换手</b>，不是板块热度。</div>';
     }
     box.innerHTML =
@@ -292,9 +386,9 @@
     var color = t.color === 'red' ? '#eb5757' : t.color === 'yellow' ? '#f2c94c' : '#27ae60';
     box.innerHTML =
       '<div style="text-align:center;padding:8px 0 4px">' +
-        '<div class="sq-timing-state" style="color:' + color + '">' + R._f(t.label) + '</div>' +
-        '<div class="mini" style="margin-top:6px;color:#a1a1aa">60日动量 <b>' + (t.mom60 > 0 ? '+' : '') + R._f(t.mom60, '—') + '%</b> · 均线 <b>' + R._f(t.ma_state, '—') + '</b></div>' +
-        '<div class="mini" style="color:#a1a1aa;margin-top:4px">成分 ' + t.n + ' 只 · 数据日 ' + R._f(t.asof, '') + '</div>' +
+        '<div class="sq-timing-state" style="color:' + color + '">' + R.esc(R._f(t.label)) + '</div>' +
+        '<div class="mini" style="margin-top:6px;color:#a1a1aa">60日动量 <b>' + (t.mom60 > 0 ? '+' : '') + R.esc(R._f(t.mom60, '—')) + '%</b> · 均线 <b>' + R.esc(R._f(t.ma_state, '—')) + '</b></div>' +
+        '<div class="mini" style="color:#a1a1aa;margin-top:4px">成分 ' + t.n + ' 只 · 数据日 ' + R.esc(R._f(t.asof, '')) + '</div>' +
       '</div>' +
       '<div class="mini" style="margin-top:8px;padding:8px 10px;background:#16161a;border-radius:8px;line-height:1.8;color:#a1a1aa">可进 = 动量正 + 均线多头；回避 = 动量负 + 均线空头；其余观望。个股买卖仍按各自止损/止盈执行。</div>';
   }
@@ -311,8 +405,8 @@
         badge = '<span class="badge ' + cls + '">胜率 ' + f.winrate + '% · 超额 ' + (f.excess > 0 ? '+' : '') + f.excess + '%</span>' +
                 '<span class="mini" style="color:#a1a1aa">' + label + ' · n=' + f.n + '</span>';
       }
-      return '<div class="sq-factor"><span class="rank">' + (i + 1) + '</span><span class="name">' + R._f(f.name) + '</span>' +
-        '<span class="mini" style="color:#a1a1aa">' + R._f(f.otype) + '</span>' +
+      return '<div class="sq-factor"><span class="rank">' + (i + 1) + '</span><span class="name">' + R.esc(R._f(f.name)) + '</span>' +
+        '<span class="mini" style="color:#a1a1aa">' + R.esc(R._f(f.otype)) + '</span>' +
         '<span style="margin-left:auto;display:flex;align-items:center;gap:8px">' + badge + '</span></div>';
     }).join('');
   }
@@ -326,33 +420,91 @@
     });
   }
   var selectedStock = null;
+  var lastStockList = [];
   var stockInput = document.getElementById('stock-search');
   var stockDd = document.getElementById('stock-dropdown');
+  var stockBtn = document.getElementById('stock-confirm');
   var stockTimer = null;
+
+  function stockExact(list, v) {
+    var q = String(v || '').trim().toLowerCase();
+    if (!q || !list.length) return null;
+    var hit = list.filter(function (s) { return String(s.code).toLowerCase() === q; })[0];
+    if (hit) return hit;
+    hit = list.filter(function (s) { return String(s.name).toLowerCase() === q; })[0];
+    if (hit) return hit;
+    return list.length === 1 ? list[0] : null;
+  }
+  function stockPick(s) {
+    selectedStock = s.code;
+    stockInput.value = s.code + ' · ' + s.name;
+    stockDd.style.display = 'none';
+    stockBtn.disabled = false;
+  }
+  function renderStockList(list, q) {
+    lastStockList = list || [];
+    if (!lastStockList.length) {
+      stockDd.innerHTML = '<div class="sq-dd-item" style="opacity:.8;cursor:default">无匹配股票：换个代码/名称试试</div>';
+      stockDd.style.display = 'block';
+      selectedStock = null;
+      stockBtn.disabled = true;
+      return;
+    }
+    var hit = stockExact(lastStockList, q);
+    if (hit) { stockPick(hit); return; }
+    stockDd.innerHTML = lastStockList.map(function (s) {
+      return '<div class="sq-dd-item" data-key="' + R.esc(s.code) + '" data-name="' + R.esc(s.name) + '">' + R.esc(s.code) + ' · ' + R.esc(s.name) + '</div>';
+    }).join('');
+    stockDd.style.display = 'block';
+    stockDd.querySelectorAll('[data-key]').forEach(function (it) {
+      var obj = { code: it.getAttribute('data-key'), name: it.getAttribute('data-name') };
+      var fire = function (ev) { if (ev) { ev.preventDefault(); ev.stopPropagation(); } stockPick(obj); };
+      it.onmousedown = fire;
+      it.onclick = fire;
+    });
+    selectedStock = null;
+    stockBtn.disabled = false;   // 有候选即可点确定
+  }
+  function runStockSearch(q) {
+    searchStocks(q).then(function (list) { renderStockList(list, q); })
+      .catch(function () {
+        stockDd.innerHTML = '<div class="sq-dd-item" style="opacity:.8;cursor:default">搜索失败，请重试</div>';
+        stockDd.style.display = 'block';
+      });
+  }
   stockInput.addEventListener('input', function () {
     clearTimeout(stockTimer);
     var q = this.value;
-    if (!q.trim()) { stockDd.style.display = 'none'; return; }
-    stockTimer = setTimeout(function () {
-      searchStocks(q).then(function (list) {
-        if (!list.length) { stockDd.style.display = 'none'; return; }
-        stockDd.innerHTML = list.map(function (s) {
-          return '<div class="sq-dd-item" data-key="' + s.code + '" data-name="' + s.name + '">' + s.code + ' · ' + s.name + '</div>';
-        }).join('');
-        stockDd.style.display = 'block';
-        stockDd.querySelectorAll('[data-key]').forEach(function (it) {
-          it.onclick = function () {
-            selectedStock = it.getAttribute('data-key');
-            stockInput.value = it.getAttribute('data-key') + ' · ' + it.getAttribute('data-name');
-            stockDd.style.display = 'none';
-            document.getElementById('stock-confirm').disabled = false;
-          };
-        });
-      });
-    }, 250);
+    if (!q.trim()) { stockDd.style.display = 'none'; selectedStock = null; stockBtn.disabled = true; return; }
+    stockTimer = setTimeout(function () { runStockSearch(q); }, 250);
   });
-  document.getElementById('stock-confirm').onclick = function () {
-    if (selectedStock) diagnoseStock(selectedStock);
+  stockInput.addEventListener('focus', function () {
+    if (this.value.trim() && !lastStockList.length) runStockSearch(this.value);
+  });
+  stockInput.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    var q = this.value.trim();
+    if (!q) return;
+    e.preventDefault();
+    var hit = stockExact(lastStockList, q);
+    if (hit) { stockPick(hit); return; }
+    searchStocks(q).then(function (list) { renderStockList(list, q); });
+  });
+  stockBtn.onclick = function () {
+    var code = selectedStock;
+    if (!code) {
+      var q = String(stockInput.value || '').trim().split('·')[0].trim();
+      var hit = stockExact(lastStockList, q);
+      if (!hit && lastStockList.length) hit = lastStockList[0];
+      if (hit) code = hit.code;
+    }
+    if (!code) {
+      stockDd.innerHTML = '<div class="sq-dd-item" style="opacity:.8;cursor:default">请先输入代码/名称并选中一只股票</div>';
+      stockDd.style.display = 'block';
+      return;
+    }
+    selectedStock = code;
+    diagnoseStock(code);
   };
   document.addEventListener('click', function (e) {
     if (!e.target.closest('#stock-search') && !e.target.closest('#stock-dropdown')) stockDd.style.display = 'none';
@@ -371,20 +523,20 @@
         var badge = h.met
           ? '<span class="badge ' + (h.neg ? 'b-bad' : (h.winrate > 55 ? 'b-good' : 'b-wait')) + '">命中率 ' + h.winrate + '%</span>'
           : '<span class="badge b-wait">未命中</span>';
-        return '<div class="sq-factor ' + cls + '"><span class="name">' + R._f(h.name) + '</span>' +
-          '<span class="mini" style="color:#a1a1aa">' + R._f(h.note) + '</span>' +
+        return '<div class="sq-factor ' + cls + '"><span class="name">' + R.esc(R._f(h.name)) + '</span>' +
+          '<span class="mini" style="color:#a1a1aa">' + R.esc(R._f(h.note)) + '</span>' +
           '<span style="margin-left:auto;display:flex;gap:8px;align-items:center">' + badge +
           (h.met && h.excess != null ? '<span class="mini" style="color:#a1a1aa">6月超额 ' + (h.excess > 0 ? '+' : '') + h.excess + '%</span>' : '') + '</span></div>';
       }).join('');
       box.innerHTML =
         '<div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">' +
-          '<b style="font-size:16px;color:var(--navy)">' + R._f(d.name) + '</b>' +
-          '<span class="mini" style="color:#a1a1aa">' + R._f(d.code) + ' · ' + R._f(d.sector) + '</span>' +
-          '<span class="mini" style="color:#a1a1aa">现价 <b style="color:var(--navy)">' + R._f(d.price, '—') + '</b></span>' +
+          '<b style="font-size:16px;color:var(--navy)">' + R.esc(R._f(d.name)) + '</b>' +
+          '<span class="mini" style="color:#a1a1aa">' + R.esc(R._f(d.code)) + ' · ' + R.esc(R._f(d.sector)) + '</span>' +
+          '<span class="mini" style="color:#a1a1aa">现价 <b style="color:var(--navy)">' + R.esc(R._f(d.price, '—')) + '</b></span>' +
         '</div>' +
         '<div class="mini" style="color:#a1a1aa;margin-bottom:10px;line-height:1.9">' +
-          'PB <b>' + R._f(f.pb, '—') + '</b> · ROE <b>' + R._f(f.roe, '—') + '%</b> · 单季净利同比 <b>' + R._f(f.sq_nyoy, '—') + '%</b>' +
-          ' · 60日回撤 <b>' + R._f(f.dd60, '—') + '%</b> · 距52周高点 <b>' + R._f(f.nh250, '—') + '%</b> · 20日波动率 <b>' + R._f(f.vol20, '—') + '%</b>' +
+          'PB <b>' + R.esc(R._f(f.pb, '—')) + '</b> · ROE <b>' + R.esc(R._f(f.roe, '—')) + '%</b> · 单季净利同比 <b>' + R.esc(R._f(f.sq_nyoy, '—')) + '%</b>' +
+          ' · 60日回撤 <b>' + R.esc(R._f(f.dd60, '—')) + '%</b> · 距52周高点 <b>' + R.esc(R._f(f.nh250, '—')) + '%</b> · 20日波动率 <b>' + R.esc(R._f(f.vol20, '—')) + '%</b>' +
         '</div>' + rows;
     }).catch(function (e) { box.innerHTML = '<div class="sq-empty">诊断失败: ' + e + '</div>'; });
   }

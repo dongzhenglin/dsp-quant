@@ -1,0 +1,41 @@
+{
+ "_comment": "Agent 网关策略：只存 token 的 sha256（python deck/agent_gateway.py --hash <token>）。enabled=false 时网关完全关闭（零行为变化）。",
+ "enabled": false,
+ "live_trading_enabled": false,
+ "allow_routes": [
+  "/api/live/",
+  "/api/health",
+  "/api/data",
+  "/api/portfolio"
+ ],
+ "tokens": [
+  {
+   "name": "cursor-read",
+   "sha256": "<64位 sha256>",
+   "scopes": [
+    "read"
+   ],
+   "paper_only": true
+  },
+  {
+   "name": "claude-backtest",
+   "sha256": "<64位 sha256>",
+   "scopes": [
+    "read",
+    "backtest",
+    "write"
+   ],
+   "paper_only": true
+  },
+  {
+   "name": "live-ops",
+   "sha256": "<64位 sha256>",
+   "scopes": [
+    "read",
+    "write",
+    "live"
+   ],
+   "paper_only": false
+  }
+ ]
+}

@@ -12,10 +12,10 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-
 BASE = Path(__file__).resolve().parent.parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro  # noqa: E402  ★只读连接统一入口（含 -wal/文件头守卫）
 OUT_DIR = BASE / "report"
 _CACHE_HOURS = 24
 
@@ -43,7 +43,7 @@ def build(force: bool = False) -> dict:
         from factors.opportunities import scan as S
         import sqlite3
         # ★#143 immutable 只读（原普通连接在写保护下等锁 20s）
-        con = sqlite3.connect(f"file:{S.BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+        con = connect_ro(S.BARS_DB, timeout=3)
         d = con.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
         con.close()
         # ★双库合并探测（与全系统一致）

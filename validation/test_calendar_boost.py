@@ -34,6 +34,44 @@ WEAK_MONTHS = [1, 4, 12]
 WEAK_CUT = 0.25
 
 
+# ★2026-10-06「成本价专批」：`bp`/`hi` 由**信号日收盘**改为**建仓日(T+1)开盘** —— 与成交价**同源**。
+#   成交价 = 建仓日首日收益用的同一价（`close[entry]/open[entry]-1`）；open 缺失/≤0 ⇒ 回退**建仓日收盘**
+#   （= 首日收益记 0，与 `backtest/bt_runner.py::_holds_to_returns:300-310` /
+#   `bt_engine._entry_day_returns` 同一条兜底）；无次一交易日 ⇒ 回退原值（信号日收盘）。
+#   ★**只改价格来源**：止损阈值/判据/持仓期数/成本/过滤一行未动。缺口计数见 `_bp_report()`。
+_BP_STAT = {"open": 0, "close_fb": 0, "no_entry": 0}
+
+
+def _bp_t1(d, dates, pos, fallback):
+    """建仓成本价 = **建仓日（信号日次一交易日）开盘**；兜底顺序：open → 建仓日收盘（记 0）→ 原值。"""
+    if pos + 1 >= len(dates):
+        _BP_STAT["no_entry"] += 1
+        return float(fallback)
+    nd = dates[pos + 1]
+    try:
+        if nd in d.index:
+            o = d.loc[nd, "open"] if "open" in d.columns else np.nan
+            if o == o and o > 0:
+                _BP_STAT["open"] += 1
+                return float(o)
+            c = d.loc[nd, "close"]
+            if c == c and c > 0:
+                _BP_STAT["close_fb"] += 1
+                return float(c)
+    except Exception:
+        pass
+    _BP_STAT["no_entry"] += 1
+    return float(fallback)
+
+
+def _bp_report():
+    """口径收尾打印（★open 缺失必须计数可见，不静默）。"""
+    s = _BP_STAT
+    n = s["open"] + s["close_fb"] + s["no_entry"]
+    print(f"[成本价口径 bp/hi] 建仓 {n} 次 = 建仓日(T+1)**开盘**价；open 有效 {s['open']}；"
+          f"★open 缺失⇒回退建仓日收盘并记 0 {s['close_fb']}（{s['close_fb'] / max(n, 1):.2%}）；"
+          f"无建仓日⇒回退信号日收盘 {s['no_entry']}")
+
 def run(panel, closes, idx, use_calendar=False):
     eng = BtEngine()
     def_score = eng._build_score(closes, {"rps_120": -1, "lowvol_60": -1})
@@ -53,6 +91,7 @@ def run(panel, closes, idx, use_calendar=False):
     holdings = {}
     cost_total = 0.0
     daily = []
+    new_bought = set()   # ★T+1 开盘口径：上一交易日调仓**新建仓**的标的（仅次日按 open 计首日收益）
 
     for di in range(1, n):
         day, prev = dates[di], dates[di - 1]
@@ -62,9 +101,17 @@ def run(panel, closes, idx, use_calendar=False):
             for code in holdings:
                 d = panel[code]
                 if prev in d.index and day in d.index:
-                    rets.append(d.loc[day, "close"] / d.loc[prev, "close"] - 1)
+                    # ★2026-10-06 T+1 开盘口径（与 backtest/bt_runner.py::_holds_to_returns:300-310 同）：
+                    #   调仓日**次日**的首日收益 = close[day]/open[day]-1；旧写法 close[day]/close[prev]-1
+                    #   等价于"用信号日收盘价成交" ⇒ 前视。open 缺失/≤0 ⇒ 记 0（= close/close-1，不回退前视）。
+                    px0 = d.loc[prev, "close"]
+                    if code in new_bought:
+                        _o = d.loc[day, "open"] if "open" in d.columns else np.nan
+                        px0 = _o if (_o == _o and _o > 0) else d.loc[day, "close"]
+                    rets.append(d.loc[day, "close"] / px0 - 1)
             if rets:
                 day_ret = np.mean(rets)
+        new_bought = set()
         invest_w = 1.0 - cash_w
         daily.append(invest_w * day_ret)
 
@@ -125,7 +172,8 @@ def run(panel, closes, idx, use_calendar=False):
                         if day in panel[c].index:
                             px = panel[c].loc[day, "close"]
                             if not pd.isna(px):
-                                holdings[c] = (float(px), float(px))
+                                # ★成本价 = 建仓日(T+1)开盘（与首日收益同一价）
+                                holdings[c] = (_bp_t1(panel[c], closes.index, pos, px),) * 2
             if right_codes and w_right > 0:
                 sc = atk_score.iloc[pos][right_codes].dropna()
                 if len(sc) >= 1:
@@ -134,7 +182,8 @@ def run(panel, closes, idx, use_calendar=False):
                         if day in panel[c].index:
                             px = panel[c].loc[day, "close"]
                             if not pd.isna(px):
-                                holdings[c] = (float(px), float(px))
+                                # ★成本价 = 建仓日(T+1)开盘（与首日收益同一价）
+                                holdings[c] = (_bp_t1(panel[c], closes.index, pos, px),) * 2
             if neutral_codes and w_neutral > 0:
                 sc = neutral_score.iloc[pos][neutral_codes].dropna()
                 if len(sc) >= 1:
@@ -143,9 +192,11 @@ def run(panel, closes, idx, use_calendar=False):
                         if day in panel[c].index:
                             px = panel[c].loc[day, "close"]
                             if not pd.isna(px):
-                                holdings[c] = (float(px), float(px))
+                                # ★成本价 = 建仓日(T+1)开盘（与首日收益同一价）
+                                holdings[c] = (_bp_t1(panel[c], closes.index, pos, px),) * 2
             cost_total += COST * (w_left + w_right + w_neutral) * 2
             cash_w = max(0.0, 1.0 - total_w)
+            new_bought = set(holdings)   # ★本日新建仓 ⇒ 次日按 T+1 开盘计首日收益
 
     ret = pd.Series(daily, index=dates[1:])
     return ret - cost_total / max(n - 1, 1)
@@ -176,6 +227,7 @@ def main():
     a2, d2, s2 = metrics(rB)
     print("-" * 64)
     print(f"日历叠加 {'改善' if s2 > s1 else '未改善'}：夏普 {s1:.2f}→{s2:.2f}，回撤 {d1:.1%}→{d2:.1%}")
+    _bp_report()          # ★成本价口径收尾打印（open 缺失计数可见）
 
 
 if __name__ == "__main__":

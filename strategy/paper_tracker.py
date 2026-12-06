@@ -27,10 +27,12 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
 import numpy as np
 
-PAPER_DB = BASE / "data" / "cache" / "paper.db"
+PAPER_DB = _CACHE_DIR / "paper.db"
 
 
 def _latest_signal_file():
@@ -74,7 +76,7 @@ def pool_equal_return(codes: list, date: str) -> float:
     if not codes:
         return 0.0
     import sqlite3 as sq
-    con = sq.connect(r"data\cache\bars.db")
+    con = sq.connect(str(_CACHE_DIR / "bars.db"))
     ph = ",".join("?" * len(codes))
     rows = con.execute(
         f"SELECT pct_chg FROM daily_bar WHERE date=? AND adjust='qfq' AND code IN ({ph}) "

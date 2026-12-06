@@ -93,6 +93,10 @@ def backtest_score(score_df, closes, month_ends, top_n=TOP_N):
     hold = set()
     for i in range(1, n):
         day = dates[i]
+        # ★R7 前视修复：调仓日在收盘后用当日信号换仓 → 新持仓**不得**赚取 prev→day 这段收益
+        #   （旧写法换仓后紧接着算 prev→day，等于每个季度白赚一天）。调仓日不计收益，
+        #   收益自次日起累积（与 bt_runner._period_backtest 的"信号 t → t+1 起持有"一致）。
+        rebalanced = False
         if day in rdates:
             # score_df 为月末面板，直接按日期取（day 为月末）
             dkey = str(day)[:10]
@@ -105,7 +109,8 @@ def backtest_score(score_df, closes, month_ends, top_n=TOP_N):
                 cost_total += COST * 2
             else:
                 hold = set()
-        if hold:
+            rebalanced = True
+        if hold and not rebalanced:
             prev = dates[i - 1]
             rets = []
             for c in hold:

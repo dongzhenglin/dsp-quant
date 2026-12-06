@@ -22,6 +22,14 @@ from pathlib import Path
 os.environ.setdefault("NO_PROXY", "*")
 
 BASE = Path(__file__).resolve().parent.parent
+
+# ★2026-09-13：子步骤解释器必须优先仓库自带 Python（系统 Python 常无 numpy/pandas
+#   → 子步骤全崩、产物全空；见 data/py_runtime.py 记载的 2026-09-12 事故）。
+try:
+    from data.py_runtime import repo_python as _repo_python
+    PY = _repo_python()
+except Exception:
+    PY = sys.executable
 sys.path.insert(0, str(BASE))
 LOG_FILE = BASE / "logs" / "watch_main.log"
 INTERVAL = 300  # 5 分钟探测一次
@@ -38,13 +46,31 @@ def log(msg):
         pass
 
 
+_TOKEN_WARNED = False
+
+
 def probe():
-    """探测主服务器 daily 接口，通返回 True"""
+    """探测主服务器 daily 接口，通返回 True
+
+    ★2026-09-17：原实现 `cfg = ...["data"]` + `cfg["tushare_token"]` 直接下标，
+    最小配置（params.yaml 无 data / 无 token）时抛 KeyError，被 `except Exception:
+    return False` 吞掉 → 守护进程**永远**判「主服务器未恢复」，收尾任务永不执行且无提示。
+    改为 .get() 链 + 首轮一次性显式告警（flag 防刷屏）。
+    """
+    global _TOKEN_WARNED
     try:
         import tushare as ts
         import yaml
-        cfg = yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8"))["data"]
-        p = ts.pro_api(cfg["tushare_token"])
+        _raw = yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+        cfg = _raw.get("data") or {}
+        token = (cfg.get("tushare_token") or "").strip()
+        if not token:
+            if not _TOKEN_WARNED:
+                _TOKEN_WARNED = True
+                log("⚠️ 未配置 data.tushare_token（config/params.yaml）→ 主服务器探测恒为不可用，"
+                    "收尾任务不会执行；请补配置后重启本守护（本提示只打印一次）")
+            return False
+        p = ts.pro_api(token)
         p._DataApi__http_url = cfg.get("tushare_api_url", "https://api.tushare.pro")
         d = p.daily(trade_date=time.strftime("%Y%m%d"))
         return d is not None and len(d) > 0
@@ -54,7 +80,7 @@ def probe():
 
 def run_step(name, args, timeout=7200):
     log(f"执行 {name} ...")
-    py = sys.executable
+    py = PY          # ★2026-09-13：统一用仓库自带 Python（系统 Python 无 numpy/pandas）
     try:
         r = subprocess.run([py, str(BASE / args[0]), *args[1:]], timeout=timeout)
         log(f"{name} 完成 exit={r.returncode}")

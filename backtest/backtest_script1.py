@@ -25,15 +25,20 @@ sys.path.insert(0, str(BASE))
 
 import numpy as np
 import pandas as pd
-import sqlite3
 
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
+from data.price_basis import panel_basis as _panel_basis
+# ★2026-10-04 G-a（task-7 / D1 同款）：`_q()`（:35）读 hist_mv.db / bars.db 原硬写
+#   `?mode=ro&immutable=1` ⇒ 完全不读未 checkpoint 的 `-wal`（bars.db 是 WAL 库）
+#   ⇒ 选池会在写入窗口内静默用到陈旧数据。改走 data/ro_connect.connect_ro（守卫决定 immutable）。
+from data.ro_connect import connect_ro as _connect_ro    # noqa: E402
 
-CACHE = r"data\cache"
+_PANEL_BASIS = _panel_basis()
+CACHE = str(CACHE_DIR)   # 走规范解析器（env LWQUANT_CACHE_DIR > params.yaml > <repo>/data/cache）
 
 
 def _q(sql, db, params=()):
-    con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
+    con = _connect_ro(db)
     try:
         return con.execute(sql, params).fetchall()
     finally:
@@ -55,7 +60,8 @@ def load_pool(n, mv_month="2020-12"):
 
 def load_closes(codes, start, end):
     cache = DailyCache()
-    batch = cache.get_daily_batch(codes, start=start, end=end, adjust="qfq", fields=["close"])
+    batch = cache.get_daily_batch(codes, start=start, end=end, adjust="qfq",
+                                  fields=["close"], basis=_PANEL_BASIS)
     series = {c: df.set_index("date").sort_index()["close"] for c, df in batch.items() if len(df) >= 250}
     calendar = [r[0] for r in _q(
         "SELECT DISTINCT date FROM daily_bar WHERE date>=? AND date<=? ORDER BY date",

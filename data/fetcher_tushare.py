@@ -27,20 +27,50 @@ _MIN_INTERVAL = 0.05  # 主服务器宽松节流（实测单次 ~1s，此值仅�
 def _load_cfg():
     import yaml
     cfg = yaml.safe_load((Path(__file__).resolve().parent.parent / "config" / "params.yaml")
-                         .read_text(encoding="utf-8"))
-    return cfg["data"]
+                         .read_text(encoding="utf-8")) or {}
+    # ★params.yaml 为最小配置：data / data.tushare_token 均属用户私有配置，缺省不存在
+    #  → 原 cfg["data"] / cfg["tushare_token"] 直接 KeyError，改由 _pro() 给出可操作提示
+    return cfg.get("data") or {}
+
+
+def token_configured() -> bool:
+    """是否已配置可用的 Tushare token（`params.yaml data.tushare_token` 或环境变量 `TUSHARE_TOKEN`）。
+
+    ★2026-11-18 R365：本安装的 params.yaml 是**最小配置**，token 只有占位符 `<your-config>`；
+    而 dev_auto / scan / moneyflow_verify / fetcher_hist_mv 在"未配置"时各自打异常/失败，
+    形成满屏「未配置 / 无输出 / 接口失败」。改为**统一判定**：未配置 ⇒ 调用方走本地降级/静默跳过，
+    需要启用时设置环境变量即可（不必改仓内的 params.yaml）：
+        set TUSHARE_TOKEN=xxxxxxxx
+    """
+    try:
+        tok = str((_load_cfg() or {}).get("tushare_token") or "").strip()
+        if tok and not tok.startswith("<"):
+            return True
+    except Exception:
+        pass
+    return bool(str(os.environ.get("TUSHARE_TOKEN") or "").strip())
 
 
 def _pro():
     """按 params.yaml 的 token + api_url 构造 Pro 对象（带自定义 HTTP 地址）
     ★2026-08-14 超时 30s→10s：代理服务器 镜像间歇读超时（默认 30s 让单次失败等满 30s，
-      重试链累加 = 整链 100s+）；10s 快速失败 + _call 重试 5 次更稳更快。"""
+      重试链累加 = 整链 100s+）；10s 快速失败 + _call 重试 5 次更稳更快。
+    ★2026-11-18 R365：token 支持环境变量 `TUSHARE_TOKEN` 覆盖（占位符 `<your-config>` 视为未配置）。"""
     global _PRO
     if _PRO is None:
         import tushare as ts
         cfg = _load_cfg()
-        p = ts.pro_api(cfg["tushare_token"])
-        p._DataApi__http_url = cfg.get("tushare_api_url", "https://api.tushare.pro")
+        token = str(cfg.get("tushare_token") or "").strip()
+        if not token or token.startswith("<"):
+            token = str(os.environ.get("TUSHARE_TOKEN") or "").strip()
+        if not token:
+            raise RuntimeError(
+                "未配置 Tushare token（config/params.yaml → data.tushare_token，"
+                "或环境变量 TUSHARE_TOKEN）：缺省表示未接入该源")
+        p = ts.pro_api(token)
+        p._DataApi__http_url = (cfg.get("tushare_api_url")
+                                or os.environ.get("TUSHARE_API_URL")
+                                or "https://api.tushare.pro")
         try:
             p._DataApi__timeout = 10
         except Exception:
@@ -50,26 +80,40 @@ def _pro():
 
 
 def _rate_limit():
-    global _LAST_CALL
-    now = time.time()
-    wait = _MIN_INTERVAL - (now - _LAST_CALL)
-    if wait > 0:
-        time.sleep(wait)
-    _LAST_CALL = time.time()
+    """★2026-10-03：限速已统一到 `data/throttle.py`（跨进程共享账本）。
+
+    保留本函数名是因为 `fetcher_hist_mv.py:33` 与 `fetch_quality_tushare.py` 都在
+    `from data.fetcher_tushare import _pro, _rate_limit`。真正的节流现由 `_call`
+    里的 `with slot("tushare")` 完成；本函数刻意**不再**自己 sleep ——
+    两套独立计时器互相看不见对方，正是「各守一次间隔却合计超速」的成因。
+    """
+    return None
 
 
 def _call(fn, *args, max_retry=5, **kwargs):
-    """带节流+重试的 Tushare 调用；限频退避，超时指数退避（★2026-08-14 强化：治 代理服务器 间歇超时）"""
+    """带节流+重试的 Tushare 调用；限频退避，超时指数退避（★2026-08-14 强化：治 代理服务器 间歇超时）
+
+    ★2026-10-03：限速与冷却改走 `data.throttle`（跨进程账本）。限频不再只是本进程
+    `sleep(30)`，而是**共享冷却** —— 同机其它进程/脚本也会看见，不会各自继续打。
+    """
     last_err = "unknown"
     for attempt in range(max_retry):
         try:
-            _rate_limit()
-            return fn(*args, **kwargs)
+            from data.throttle import slot, note_refusal, note_success
+            with slot("tushare"):
+                out = fn(*args, **kwargs)
+            note_success("tushare")
+            return out
         except Exception as e:
             last_err = str(e)
-            if "频率" in last_err or "每分钟" in last_err:
-                print(f"  [Tushare 限频] {last_err[:80]} → 等待 30s 重试")
-                time.sleep(30.0)
+            if "频率" in last_err or "每分钟" in last_err or "限流" in last_err:
+                try:
+                    from data.throttle import note_refusal
+                    cd = note_refusal("tushare", reason=f"限频: {last_err[:120]}")
+                    print(f"  [Tushare 限频] {last_err[:80]} → 共享冷却 {cd:.0f}s")
+                except Exception:
+                    print(f"  [Tushare 限频] {last_err[:80]} → 等待 30s 重试")
+                    time.sleep(30.0)
                 continue
             if attempt == max_retry - 1:
                 raise

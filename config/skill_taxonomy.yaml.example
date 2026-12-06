@@ -1,0 +1,80 @@
+# 技能与 Agent 生态目录（taxonomy）模板 —— 复制为 config/skill_taxonomy.yaml 后按需修改
+#
+# 本模板是**最小可用**版本：只列必填结构；阈值/词表走代码内置缺省（见 data/skill_registry.py::DEFAULTS）。
+#   · 一级编号 01–07 是稳定标识（不要重排）；每项只有一个 category + subcategory
+#   · primary_stage 必须唯一且 ∈ workflow_stages；workflow_stages ⊆ stages
+#   · views 是五段主视图（交叉标签），不构成第二套分类
+version: 1
+schema_version: "1.0.0"
+organization: dshquant
+
+domains:
+  "01":
+    name: 数据与数据资产
+    subcategories:
+      "01.data-connectors": 数据源与连接器
+      "01.pit-quality": PIT 与数据质量
+  "02":
+    name: 因子研究
+    subcategories:
+      "02.factor-generation": 因子生成
+      "02.factor-evaluation": 因子评价
+      "02.factor-workflow": 因子挖掘工作流
+  "03":
+    name: 回测验证
+    subcategories:
+      "03.backtest-engine": 回测引擎
+      "03.backtest-acceptance": 回测验收
+      "03.bias-audit": 偏差与前视审计
+  "04":
+    name: 风险监控
+    subcategories:
+      "04.market-regime": 市场状态
+      "04.alerts": 自动预警
+  "05":
+    name: 交易自动化
+    subcategories:
+      "05.orders-execution": 仓位与订单
+      "05.paper-live": 模拟与实盘
+  "06":
+    name: 研究与情报
+    subcategories:
+      "06.investor-distillation": 牛散与投资者蒸馏
+  "07":
+    name: 生态与工程
+    subcategories:
+      "07.skill-catalog": 技能目录与治理
+      "07.agent-presets": Agent 预设
+
+stages:
+  - data-ingestion
+  - data-quality
+  - factor-generation
+  - factor-evaluation
+  - backtesting
+  - evaluation
+  - risk
+  - monitoring
+  - execution
+  - reporting
+  - research
+  - knowledge
+  - orchestration
+
+views:
+  数据基础: [data-ingestion, data-quality]
+  因子研究: [factor-generation, factor-evaluation]
+  回测验证: [backtesting, evaluation]
+  风险监控: [risk, monitoring]
+  交易自动化: [execution, reporting]
+  研究与治理: [research, knowledge, orchestration]
+
+interface_modes: [structured, hybrid, natural-language, not-applicable]
+not_applicable_reasons: [natural-language-only, report-only, orchestration-only]
+
+governance:
+  forbidden_claims: [保证收益, 稳赚, 必赚, 躺赚, 无风险套利, 包赚]
+  risk_categories: ["04", "05"]
+  require_license: true
+  summary_max_chars: 200
+  require_entrypoints_exist: true

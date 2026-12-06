@@ -21,6 +21,7 @@
 """
 import glob
 import os
+import re
 import sqlite3
 import sys
 from datetime import datetime
@@ -30,10 +31,49 @@ import numpy as np
 import pandas as pd
 
 BASE = Path(__file__).resolve().parent.parent
-DAILY_DIR = Path("data/factorpool/output/daily_scores")
-BARS_DB = r"data\cache\bars.db"
-OUT_DB = r"data\cache\unified.db"
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro  # noqa: E402  ★只读连接统一入口（含 -wal/文件头守卫）
+
+DAILY_DIR = BASE / "data" / "factorpool" / "output" / "daily_scores"
+BARS_DB = CACHE_DIR / "bars.db"
+OUT_DB = CACHE_DIR / "unified.db"
 TOP_FRAC = 0.20   # 因子多头 = rank 前 20%（★#384 好因子 rank 大，前 20% = rank ≥ 1-TOP_FRAC=0.80）
+
+
+def _norm_date(v) -> str:
+    """任意日期写法 → 'YYYY-MM-DD'；解析不出 ⇒ ""（绝不猜）。"""
+    m = re.match(r"^(\d{4})[-/]?(\d{1,2})[-/]?(\d{1,2})",
+                 str(v if v is not None else "").strip())
+    if not m:
+        return ""
+    y, mo, dd = m.groups()
+    return "%s-%02d-%02d" % (y, int(mo), int(dd))
+
+
+def _date_from_name(f) -> str:
+    """从发布器文件名 `daily_<数据日8位>_<生成时间戳>.csv` 取数据日。
+
+    ★2026-11-18 R363：实测 `data/factorpool/output/daily_scores/daily_20261117_*.csv`
+    **表头只有 code + *_rank、没有 date 列**（数据日在文件名里）。旧实现硬性要求 `date` 列
+    ⇒ 72 个文件全被跳过 ⇒ `daily.empty=True` ⇒ 打印"无 daily_scores 数据"、表永远不建。
+    """
+    m = re.search(r"daily_(\d{4})(\d{2})(\d{2})_", Path(f).name)
+    return "%s-%s-%s" % m.groups() if m else ""
+
+
+def _date_of(head, f) -> str:
+    """文件的数据日：优先行内 date 列，缺失则回落文件名（两者都无 ⇒ ""）。"""
+    try:
+        if "date" in head.columns and len(head):
+            d = _norm_date(head["date"].iloc[0])
+            if d:
+                return d
+    except Exception:
+        pass
+    return _date_from_name(f)
 
 
 def _read_daily() -> pd.DataFrame:
@@ -42,6 +82,9 @@ def _read_daily() -> pd.DataFrame:
     ★#404 取最全文件铁律（#250）：外包 --only 增量会覆盖主文件，同一天可能多版本且因子数不同
     （实测 08-10 有 67 因子 .csv 与 63 因子 _fix 两版）——按文件名排序取 last 会取到残缺版。
     故按 date 分组，每组取 rank 因子数最多的文件。
+
+    ★2026-11-18 R363：数据日可能只在文件名里（实测 2026-11 的产物没有 date 列）；
+    行内 date 优先、文件名兜底，统一归一成 `YYYY-MM-DD` 后再与 bars.db 对齐。
     """
     files = sorted(glob.glob(str(DAILY_DIR / "daily_*.csv")))
     if not files:
@@ -55,9 +98,11 @@ def _read_daily() -> pd.DataFrame:
         except Exception:
             continue
         head.columns = [c.lstrip("\ufeff") for c in head.columns]
-        if "date" not in head.columns or "code" not in head.columns:
+        if "code" not in head.columns:
             continue
-        d0 = str(head["date"].iloc[0])
+        d0 = _date_of(head, f)
+        if not d0:
+            continue
         n_rank = sum(1 for c in head.columns if c.endswith("_rank"))
         if n_rank > best_by_date[d0][1]:
             best_by_date[d0] = (f, n_rank)
@@ -68,7 +113,14 @@ def _read_daily() -> pd.DataFrame:
         except Exception:
             continue
         df.columns = [c.lstrip("\ufeff") for c in df.columns]
-        if "date" not in df.columns or "code" not in df.columns:
+        if "code" not in df.columns:
+            continue
+        if "date" in df.columns:
+            df["date"] = df["date"].map(_norm_date)
+        else:
+            df["date"] = _date_from_name(f)
+        df = df[df["date"].astype(str).str.len() > 0]
+        if df.empty:
             continue
         frames.append(df)
     if not frames:
@@ -86,7 +138,7 @@ def _t1_returns(dates: set) -> dict:
     用 bars.db 批量取每日 close，按 code+date 排序后 shift 算 T+1。"""
     if not dates:
         return {}
-    con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+    con = connect_ro(BARS_DB, timeout=3)
     dlist = ",".join(f"'{d}'" for d in sorted(dates))
     df = pd.read_sql_query(
         f"SELECT code, date, close FROM daily_bar WHERE adjust='qfq' AND date IN ({dlist}) "

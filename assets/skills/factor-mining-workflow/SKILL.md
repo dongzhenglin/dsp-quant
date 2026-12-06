@@ -4,9 +4,35 @@ description: 完整因子挖掘工作流（融合版）。AlphaGPT 公式生成�
 whenToUse: 用户要求完整因子挖掘流程、挖新因子、把候选因子推进到入池决策、或需要 AlphaGPT 生成+团队验收的组合流程。
 metadata:
   merged_from:
-    - alpha-gpt-factor-mining（生成/海选段）
-    - factor-pool-methodology（验证/裁决段，桌面/技能/）
+  - alpha-gpt-factor-mining（生成/海选段）
+  - factor-pool-methodology（验证/裁决段，桌面/技能/）
   trial_basis: 2026-08-15 半导体赛道实测（_trial_alphagpt/）
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '02'
+    subcategory: 02.factor-workflow
+    workflow:
+      primary_stage: factor-generation
+      workflow_stages:
+      - factor-generation
+      - factor-screening
+      - backtesting
+      - evaluation
+    interface:
+      mode: hybrid
+      entrypoints:
+      - kind: script
+        path: factors/factory/cli.py
+        args: run
+      - kind: script
+        path: factors/factory/cli.py
+        args: llm-loop --help
+      - kind: doc
+        path: docs/借鉴_AlphaGPT_20261128.md
+    summary_zh: 端到端因子挖掘流水线：定域→生成→校验→ICIR 初筛→去重→组合层→分年 holdout→归档入池。
+    status: active
+    license: Apache-2.0（本仓）
 ---
 
 # 完整因子挖掘工作流（融合版 v1.0）
@@ -19,7 +45,7 @@ metadata:
 
 1. 加载本 skill（融合版）＋ 团队权威手册 `因子池/docs/回测引擎与方法论核心资产手册_v1_20260815.md`（冲突以手册为准）
 2. 查证伪知识库 `因子池/output/combo_reports/反人性因子证伪知识库_20260815.md`——**避免重复已证伪赛道**（17 项）
-3. 确认数据边界：**turn 只用 2019+**；hist_mv 2020 起；bars.db 无 high_limit（用 pct_chg 近似）
+3. 确认数据边界：**turn 全历史可用**（旧说法「只用 2019+」**已于 2026-10-02 证伪**：逐年 ≥97.7%、全库 99.57%）；**hist_mv 月度 2000-01 起**（828,501 行 / 5,823 只 / 321 个月零缺口、`code` 带后缀、单位亿元）；bars.db **无 high_limit**（实测仅 14 列，用 pct_chg 近似）。★**边界明细**：`D:\华为家庭存储\DEEPSEEK\DSHQuant\docs\数据边界全量明细.md`（21 条目录）/ `AGENTS.md`「数据边界」段（最硬 13 条）
 4. 确认解释器：`DSHQuant（历史目录名）\.venv\Scripts\python.exe`（pandas 3.0.5）
 5. 定域三问（问用户或自答）：目标域（全市场/中小盘 Q1-Q3/行业）｜持有期（20/60/120）｜方向约束与禁区
 
@@ -43,6 +69,8 @@ P5 (衔接) 候选表提交验证链               P10 决策归档 + 人机迭�
 - 特征：工作区已有因子工程映射 6-16 个。**符号化 token**（直接用特征名，禁止数字索引——特征数一变全错位，实测 5/19 误判）。
 - 特征获取：`core.panel_v1._factor_single(panel, None, None, name)`（**不是** FACTOR_REGISTRY.compute——126 因子 compute_fn 全为 None）。
 - 面板：`research_engine.load_universe()`（parquet 缓存 0.4s；列 open/high/low/close/volume/amount/turn/pct_chg/is_st；无 preclose，收益用 pct_chg/100）。
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 - 行业域：stock_basic 只有证监会一级（84 类，如 C39 含消费电子），无申万二级——**行业域是代理域，报告必须标注口径**。
 - 算子：ADD SUB MUL DIV NEG ABS SIGN GATE JUMP DECAY DELAY1 MAX3 DELTA5 MA20 STD20 TS_RANK20（16 个，符号化）。
 - 特征通道：原始值 + rank 双通道；时序算子（MA/STD/DECAY）用原始值通道（rank 后窗口方差退化）。
@@ -122,8 +150,10 @@ P5 (衔接) 候选表提交验证链               P10 决策归档 + 人机迭�
 
 | 项 | 值/做法 |
 |---|---|
-| 解释器 | canslim-quant\.venv\Scripts\python.exe |
+| 解释器 | DSHQuant\.venv\Scripts\python.exe |
 | 面板 | research_engine.load_universe()（0.4s 缓存） |
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 | 特征 | _factor_single(panel, None, None, name) |
 | 公式 | 符号化逆波兰；execute 三态 |
 | 验证链 | combo_backtest（验收 v1）；import quality_gate_check 有 230s 副作用勿用 |

@@ -8,7 +8,7 @@
   3) 相关性检验：策略 vs 每只 ETF（pearson 全期/年度、滚动 60 日相关、beta）+ ETF 间相关矩阵。
   4) ETF pitch 卡：匹配分(相关) + 稳定分(滚动相关) + 流动分(近20日成交额) → 综合分/档位。
   5) 配置建议：高分且互不冗余的 ETF 子集 → 等权/相关加权/相关×流动加权三方案，回测复制组合 vs 策略。
-输出：deepseek-harness-quant/output/etf_map.json
+输出：DSHQuant/output/etf_map.json
 """
 import os
 import sys
@@ -21,10 +21,22 @@ import glob
 import numpy as np
 import pandas as pd
 
-BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # deepseek-harness-quant
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))  # DSHQuant
 OUT_PATH = os.path.join(BASE, 'output', 'etf_map.json')
-BARS = r'data\cache\bars.db'
-ETF_CACHE = r'data\cache\etf'
+# ★2026-10-06 P-F-14：单实例锁。日链兜底步 / deck「立即更新」/ 人工跑三种触发可能撞车，
+#   并发写 data/cache/etf/*.csv 会互相截断（fetch_etf 是读-追加-写回），故加轻量文件锁。
+LOCK_PATH = os.path.join(BASE, 'output', 'etf_map.lock')
+LOCK_STALE_SEC = 3600
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r'data\cache\...'：工作目录非仓库根时会连错库/**静默新建空库**
+#   （turn_low 净值恒空表）并把 ETF 缓存 csv 写到 CWD 下。改走 data/cache.py 规范解析器
+#   （优先 LWQUANT_CACHE_DIR，其次 params.yaml data.cache_dir）——写法同 risk/stock_risk.py:40-44。
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+from data.cache import CACHE_DIR as _CACHE_DIR, DEFAULT_DB as _DEFAULT_BARS_DB   # noqa: E402
+
+BARS = str(_DEFAULT_BARS_DB)
+ETF_CACHE = os.path.join(str(_CACHE_DIR), 'etf')
 START = '20190101'   # turn_low 可验证区间 2019+
 END = datetime.date.today().strftime('%Y%m%d')
 
@@ -60,7 +72,9 @@ def _load_pool():
         import yaml as _yaml
         cfg_path = os.path.join(BASE, "config", "etf_pool.yaml")
         if os.path.exists(cfg_path):
-            cfg = _yaml.safe_load(open(cfg_path, encoding="utf-8")) or {}
+            # ★2026-09-25：原 open(...) 无 with（句柄靠 GC 兜底）→ 改为上下文管理器
+            with open(cfg_path, encoding="utf-8") as _fp:
+                cfg = _yaml.safe_load(_fp) or {}
             items = cfg.get("pool") or []
             if items:
                 return [(str(x.get("code")), str(x.get("name") or x.get("code")),
@@ -72,7 +86,10 @@ def _load_pool():
 
 def load_turn_low_nav():
     """从 bars.db 重算 turn_low defensive 日收益/净值（与因子池 daily_scores 同口径）。"""
-    con = sqlite3.connect(BARS)
+    # ★2026-11-27：默认 5s 锁等待会在数据管道/重锚写 bars.db 时直接 database is locked
+    #   （实测 20:35 计划任务因此 rc=1）；给足 60s 并设 busy_timeout。
+    con = sqlite3.connect(BARS, timeout=60)
+    con.execute("PRAGMA busy_timeout=60000")
     tdays = pd.read_sql(
         "SELECT DISTINCT date FROM daily_bar WHERE adjust='qfq' AND date>=%s ORDER BY date" % "'2019-01-01'", con
     )['date'].tolist()
@@ -119,17 +136,31 @@ def fetch_etf(code):
     path = os.path.join(ETF_CACHE, code + '.csv')
     os.makedirs(ETF_CACHE, exist_ok=True)
     import akshare as ak
-    prefix = 'sh' if code[0] == '5' else 'sz'
-    symbol = prefix + code
+    from data.code_norm import to_sina   # ★单一事实来源（Q1）
+    symbol = to_sina(code)
     for attempt in range(4):
         try:
             if os.path.exists(path):
                 df = pd.read_csv(path)
-                last = str(df['date'].max())
+                # ★2026-10-06 P-F-14c（本次修复的**根因 bug**）：缓存 CSV 读回的 df['date'] 是 **str**
+                #   （read_csv 不解析日期），而 akshare 新数据的 new['date'] 是 **datetime.date 对象**，
+                #   原代码直接 new['date'] > str(df['date'].max()) ⇒ TypeError: '>' not supported
+                #   between instances of 'datetime.date' and 'str'。实测 45/45 只 ETF 全部失败 →
+                #   相关性表为空 → sort_values('corr') KeyError → 产物自 2026-09-13 起再未更新。
+                #   修法：两侧统一 pd.to_datetime 后再比较（缺失/不可解析的缓存日期按「无缓存」处理）。
+                df['date'] = pd.to_datetime(df['date'], errors='coerce')
+                last = df['date'].max()
                 new = ak.fund_etf_hist_sina(symbol=symbol)
-                new = new[new['date'] > last]
                 if new is not None and len(new):
-                    df = pd.concat([df, new]).drop_duplicates(subset=['date'], keep='last').sort_values('date')
+                    new = new.copy()
+                    new['date'] = pd.to_datetime(new['date'], errors='coerce')
+                    new = new.dropna(subset=['date'])
+                    if pd.isna(last):            # 缓存日期整列不可解析 ⇒ 丢弃缓存，用新拉的全量
+                        df = new
+                    else:
+                        new = new[new['date'] > last]
+                        if len(new):
+                            df = pd.concat([df, new]).drop_duplicates(subset=['date'], keep='last').sort_values('date')
                     df.to_csv(path, index=False)
                 return df
             df = ak.fund_etf_hist_sina(symbol=symbol)
@@ -186,8 +217,69 @@ def corr_stats(strat_ret, etf_ret):
     }
 
 
-def main():
+def _latest_bar_date():
+    """bars.db 最新交易日（qfq）——`--skip-if-fresh` 的新鲜度基准。★2026-10-06 P-F-14"""
+    try:
+        from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+        con = connect_ro(BARS)
+        try:
+            row = con.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()
+        finally:
+            con.close()
+        return str(row[0])[:10] if row and row[0] else None
+    except Exception:
+        return None
+
+
+def _cached_data_asof():
+    """已落盘产物的数据日（**只认 data_asof 字段**）。★2026-10-06 P-F-14
+
+    刻意**不**回退 generated_at：旧产物（2026-09-13 之前格式）只有生成时间，而生成时间
+    是「运行时刻」⇒ 拿它当数据日会把一份其实很旧的产物判成"最新"（--skip-if-fresh 永远跳过）。
+    返回 None 时 = 无法判定 ⇒ 本次照常重算一次（顺带把产物升级到带 data_asof 的新格式）。
+    """
+    try:
+        with open(OUT_PATH, encoding='utf-8') as f:
+            d = json.load(f)
+        return str(d.get('data_asof') or '')[:10] or None
+    except Exception:
+        return None
+
+
+def _acquire_lock():
+    """★2026-10-06 P-F-14：拿单实例锁。True=拿到（调用方必须 finally 释放）；False=已有实例在跑。"""
+    try:
+        if os.path.exists(LOCK_PATH):
+            age = time.time() - os.path.getmtime(LOCK_PATH)
+            if age < LOCK_STALE_SEC:
+                return False
+            print('[warn] 发现超时锁（已 %.0f 分钟），视为残留并接管' % (age / 60))
+        with open(LOCK_PATH, 'w', encoding='utf-8') as f:
+            f.write('%d %s\n' % (os.getpid(), datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')))
+        return True
+    except Exception as e:
+        print('[warn] 建锁失败(%s)，按无锁继续' % e)
+        return True
+
+
+def _release_lock():
+    try:
+        os.remove(LOCK_PATH)
+    except Exception:
+        pass
+
+
+def _main():
     t0 = time.time()
+    # ★2026-10-06 P-F-14：--skip-if-fresh —— 产物数据日已覆盖 bars.db 最新交易日则直接跳过（**不连网**）。
+    #   用途：日链 + 独立兜底任务可每天幂等重跑，避免重复 3-5 分钟 akshare 拉取。
+    #   （本文件此前**不在任何管道里**，只能手动跑 ⇒ 页面数据自 2026-09-13 起再没更新过。）
+    if '--skip-if-fresh' in sys.argv[1:]:
+        _latest, _cached = _latest_bar_date(), _cached_data_asof()
+        if _latest and _cached and _cached >= _latest:
+            print('[skip] 产物已最新：data_asof=%s >= bars.db 最新交易日=%s（--skip-if-fresh）' % (_cached, _latest))
+            return
+        print('[run] 需要更新：data_asof=%s / bars.db 最新交易日=%s' % (_cached or '—', _latest or '—'))
     print('[1/5] 构建 turn_low defensive 策略净值（bars.db, 2019+, 40日 top20 T+1）...')
     strat = load_turn_low_nav()
     strat.to_csv(os.path.join(BASE, 'output', 'turn_low_nav.csv'))
@@ -227,6 +319,11 @@ def main():
         amt = float(etf_rets[code]['amount'].tail(20).mean()) / 1e8   # 近20日日均成交额(亿)
         st.update({'code': code, 'name': name, 'category': cat, 'avg_amount_yi': round(amt, 2)})
         rows.append(st)
+    if not rows:
+        # ★2026-10-06 P-F-14d：全部 ETF 拉取失败时 pd.DataFrame([]) 没有 'corr' 列 ⇒ 原先抛
+        #   KeyError: 'corr' 的裸栈（掩盖了上面的真实失败原因）。改为显式中止并保留既有产物。
+        print('[abort] 无可用 ETF 相关性数据（%d 只 ETF 全部失败或数据不足）⇒ 保留既有产物 %s，本次退出' % (len(pool), OUT_PATH))
+        sys.exit(2)
     corr_df = pd.DataFrame(rows).sort_values('corr', ascending=False)
 
     # ETF 间相关矩阵（去冗余用）
@@ -300,8 +397,19 @@ def main():
     else:
         rec = None
 
+    # ★2026-10-06 P-F-14：暴露**真实数据日**。旧产物只有 generated_at（=运行时刻），页面把它当
+    #   「数据日期」显示 ⇒ 节假日重跑也会显示今天，掩盖行情本身滞后（本次用户实测就是这个误导：
+    #   页面写 2026-09-13，而行情其实已到 2026-09-30）。
+    _strat_asof = str(strat.index.max().date()) if len(strat.index) else ''
+    _etf_asofs = [str(s.index.max().date()) for s in etf_rets.values() if s is not None and len(s.index)]
+    data_asof = max([_strat_asof] + _etf_asofs) if (_strat_asof or _etf_asofs) else ''
+
     out = {
         'generated_at': datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+        # ★2026-10-06 P-F-14：data_asof = 本次实际用到的行情最后交易日（页面「数据日期」真值）
+        'data_asof': data_asof,
+        'strategy_asof': _strat_asof,
+        'etf_asof': max(_etf_asofs) if _etf_asofs else '',
         'strategy': {
             'name': 'turn_low_defensive', 'rebalance_days': REBAL_DAYS, 'top_n': TOP_N, 't1': True,
             'days': int(len(strat_ret)),
@@ -324,7 +432,18 @@ def main():
     os.makedirs(os.path.dirname(OUT_PATH), exist_ok=True)
     with open(OUT_PATH, 'w', encoding='utf-8') as f:
         json.dump(out, f, ensure_ascii=False, indent=1)
-    print('完成 -> %s （%.0fs）' % (OUT_PATH, time.time() - t0))
+    print('完成 -> %s （%.0fs）数据日 %s' % (OUT_PATH, time.time() - t0, data_asof))
+
+
+def main():
+    """★2026-10-06 P-F-14 入口：单实例锁 + 运行；锁在异常路径也释放（finally）。"""
+    if not _acquire_lock():
+        print('[skip] 另一实例正在运行（锁 %s，超时 %d 秒后可接管），本次退出' % (LOCK_PATH, LOCK_STALE_SEC))
+        return
+    try:
+        _main()
+    finally:
+        _release_lock()
 
 
 if __name__ == '__main__':

@@ -3,9 +3,8 @@
 
 口径：与因子池 accept14 统一（中小盘域 Top10% 市值中性 × 季度调仓 × 0.4%/期成本）。
 因子：技术面强因子 14 个（价量可算，向量化）。
-输出：主系统 output/backtest_archive/{name}_{ts}.json/.html，category=因子，verdict 自动判有效/无效。
+输出：主系统 output/backtest_archive/{name}_{ts}.json/.html，category=因子，verdict 自动分级（有效/观察/无效，见 bt_report.grade_verdict）。
 """
-import sqlite3
 import sys
 import time
 from pathlib import Path
@@ -15,26 +14,36 @@ import pandas as pd
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
-from backtest.bt_report import archive, compute_metrics
+from backtest.bt_report import archive, compute_metrics, grade_verdict
+from data.cache import CACHE_DIR
+# ★2026-10-04 G-a（task-7 / D1 同款）：`load()` 读 bars.db（WAL 库）与 hist_mv.db 原硬写
+#   `?mode=ro&immutable=1` ⇒ 完全不读未 checkpoint 的 `-wal`：因子全量回测会在写入窗口内
+#   静默用到"少一批已提交行"的面板（不报错，结果不可复现）。改走 data/ro_connect.connect_ro。
+from data.ro_connect import connect_ro as _connect_ro    # noqa: E402
 
-BARS = "data/cache/bars.db"
-MV = "data/cache/hist_mv.db"
+BARS = str(CACHE_DIR / "bars.db")          # 走规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
+MV = str(CACHE_DIR / "hist_mv.db")
 COST = 0.004
 TOP = 0.10
 t0 = time.time()
 
 
 def load():
-    uri = f"file:{BARS}?mode=ro&immutable=1"
-    with sqlite3.connect(uri, uri=True) as conn:
+    conn = _connect_ro(BARS)
+    try:
         bars = pd.read_sql(
             "SELECT date, code, open, high, low, close, volume, amount, turn, is_st "
             "FROM daily_bar WHERE adjust='qfq' AND date>='2019-01-01' AND is_st=0", conn)
+    finally:
+        conn.close()
     bars["date"] = pd.to_datetime(bars["date"])
     bars["code6"] = bars["code"].str.split(".").str[0].str.zfill(6)
     bars = bars.sort_values(["code", "date"]).reset_index(drop=True)
-    with sqlite3.connect(f"file:{MV}?mode=ro&immutable=1", uri=True) as conn:
+    conn = _connect_ro(MV)
+    try:
         mv = pd.read_sql("SELECT month, code, circ_mv FROM hist_mv", conn)
+    finally:
+        conn.close()
     mv["code6"] = mv["code"].str.split(".").str[0]
     mv["month"] = pd.to_datetime(mv["month"] + "-01")
     bars["month"] = pd.to_datetime(bars["date"].dt.to_period("M").astype(str) + "-01")
@@ -160,7 +169,7 @@ def main():
             print(f"  {name:<20} 样本不足，跳过")
             continue
         m = compute_metrics(dr)
-        verdict = "有效" if m["annual_return"] >= 0 else "无效"
+        verdict = grade_verdict(m)   # ★口径统一：有效 = 年化>0 且 夏普>0.5（观察 = 年化>0 但夏普≤0.5）
         res = archive(dr, params={"name": cn, "factor": name, "topn": "Top10%", "rebalance": "季度"},
                       benchmark=mkt.reindex(dr.index), name=f"factor_{name}",
                       category="因子", factors=[cn], verdict=verdict, save_html=False)  # 因子批量 JSON-only，控体积
@@ -170,7 +179,7 @@ def main():
             bad += 1
         print(f"  {name:<20} 年化 {m['annual_return']*100:+6.2f}% 回撤 {m['max_drawdown']*100:+6.1f}% "
               f"夏普 {m['sharpe']:+.2f} | {verdict}")
-    print(f"\n=== 完成：有效 {ok} / 无效 {bad} / 共 {ok+bad} | 耗时 {time.time()-t0:.0f}s ===")
+    print(f"\n=== 完成：有效 {ok} / 非有效（观察+无效） {bad} / 共 {ok+bad} | 耗时 {time.time()-t0:.0f}s ===")
 
 
 if __name__ == "__main__":

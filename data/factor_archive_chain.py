@@ -34,7 +34,20 @@ from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
-PY = sys.executable
+# ★2026-09-13：子步骤解释器必须优先仓库自带 Python（系统 Python 常无 numpy/pandas
+#   → 子步骤全崩、产物全空；见 data/py_runtime.py 记载的 2026-09-12 事故）。
+try:
+    from data.py_runtime import repo_python as _repo_python
+    PY = _repo_python()
+except Exception:
+    PY = sys.executable
+try:                                     # 仓库自带 Python 优先（系统 Python 无 numpy/pandas 时子步骤会全崩产出全空）
+    sys.path.insert(0, str(BASE))
+    from data.py_runtime import repo_python
+    PY = repo_python()
+except Exception:
+    pass
+
 LOG = BASE / "logs" / "factor_archive_chain.log"
 
 STEPS = [
@@ -62,10 +75,22 @@ def run():
     args = ap.parse_args()
 
     log(f"===== F3 因子档案链启动（python={PY}）=====")
-    ok, fail = 0, 0
+    ok, fail, skipped = 0, 0, 0
     for name, cmd in STEPS:
         if args.skip_gen and "gen_factor_archive" in cmd[0]:
             log(f"  ⏭ 跳过 {name}")
+            skipped += 1
+            continue
+        # ★★R52 修复：目标脚本**不存在** ⇒ 记「跳过」，不记「失败」。
+        #   本任务的设计意图（config/tasks.yaml 的 desc：「外部因子池未接入时自动跳过」）
+        #   此前**只在第 1 步实现**（--skip-gen 只跳过生成器），后 4 步仍无条件执行
+        #   ⇒ 每天 0/4、退出码 1（2026-10-06 与 10-07 的日志逐字相同，说明从未成功过一次）。
+        #   缺脚本是**已登记的占位状态**，不是运行期故障 —— 恒红只会训练所有人忽略该信号（R39 纪律）。
+        #   ★缺失事实**逐条打进日志**（不静默），并在末尾汇总里给出 skipped 计数。
+        _target = Path(cmd[0])
+        if not _target.exists():
+            log(f"  ⏭ 跳过 {name}（目标脚本不存在：{_target}）")
+            skipped += 1
             continue
         log(f"  ▶ {name}：{cmd[0]}")
         t0 = datetime.now()
@@ -101,7 +126,10 @@ def run():
     except Exception:
         log("  ⚠ 因子档案读取失败")
 
-    log(f"===== 完成：成功 {ok} / 失败 {fail} =====")
+    if skipped and not (ok or fail):
+        log(f"  ℹ 本任务当前**无事可做**：{skipped} 个步骤的目标脚本尚未创建"
+            f"（占位状态；补齐脚本后自动生效）")
+    log(f"===== 完成：成功 {ok} / 跳过 {skipped} / 失败 {fail} =====")
     return 0 if fail == 0 else 1
 
 

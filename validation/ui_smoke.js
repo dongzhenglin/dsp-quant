@@ -72,6 +72,7 @@ global.LW = {
   },
   render: {
     loadEnums() {},
+    esc(v) { return String(v == null ? '' : v); },
     _f(v, d) { return v == null || v === '' ? (d != null ? d : '—') : String(v); },
     otypeCN(t) { return t || ''; },
     otypeClass() { return ''; },

@@ -62,7 +62,7 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;background:var(--bg)
 </div>
 
 <div class="search">
-  <input id="code" placeholder="输入 6 位代码，如 000650（仁和药业）/ 300869（康泰医学）/ 601398（工商银行）" maxlength="6" onkeydown="if(event.key==='Enter')go()">
+  <input id="code" placeholder="输入代码或名称：000650 / 贵州茅台 / 海康威视"  onkeydown="if(event.key==='Enter')go()">
   <button id="btn" onclick="go()">开始检测</button>
 </div>
 <div class="examples">试试：<a onclick="demo('000650')">000650 仁和药业</a><a onclick="demo('300869')">300869 康泰医学</a><a onclick="demo('002415')">002415 海康威视</a><a onclick="demo('601398')">601398 工商银行</a></div>
@@ -73,20 +73,36 @@ body{font-family:-apple-system,"Microsoft YaHei",sans-serif;background:var(--bg)
 
 <script>
 async function go(){
-  const code = document.getElementById('code').value.trim();
-  if(!/^\d{6}$/.test(code)){ alert('请输入 6 位数字股票代码'); return; }
+  const q = document.getElementById('code').value.trim();
   const btn = document.getElementById('btn');
+  const box = document.getElementById('result');
+  if(!q){ alert('请输入股票代码或名称'); return; }
   btn.disabled = true; btn.textContent = '检测中…';
-  document.getElementById('result').innerHTML = '<div class="loading">🔍 系统正在交叉验证（机会引擎 / 风控 / 技术 / 估值）…</div>';
+  box.innerHTML = '<div class="loading">🔍 系统正在交叉验证（机会引擎 / 风控 / 技术 / 估值）…</div>';
   try{
-    const r = await fetch('/api/stock_check?code=' + code);
+    const r = await fetch('/api/stock_check?code=' + encodeURIComponent(q));
     const d = await r.json();
-    if(!d.ok){ document.getElementById('result').innerHTML = '<div class="err">❌ ' + (d.error||'检测失败') + '</div>'; return; }
-    document.getElementById('result').innerHTML = render(d);
+    if(!d.ok){
+      // ★2026-09-14：名称命中多条 → 列出候选（后端 409 + candidates），点击直接检测
+      if(d.ambiguous && (d.candidates||[]).length){
+        box.innerHTML = '<div class="loading">匹配到 ' + d.candidates.length + ' 只，请选择：</div>' +
+          d.candidates.map(function(c){
+            return '<div style="cursor:pointer;padding:8px 10px;border:1px solid #2a2a30;border-radius:8px;margin:6px 0" ' +
+              'onclick="demo(\'' + c.code6 + '\')"><b>' + c.code6 + '</b> ' + c.name + '</div>';
+          }).join('');
+      }else{
+        box.innerHTML = '<div class="err">❌ ' + (d.error||'检测失败') + '</div>';
+      }
+      return;
+    }
+    box.innerHTML = render(d);
   }catch(e){
-    document.getElementById('result').innerHTML = '<div class="err">❌ 请求失败：' + e.message + '</div>';
+    box.innerHTML = '<div class="err">❌ 请求失败：' + e.message + '</div>';
+  }finally{
+    // ★2026-09-14 修复：旧实现失败分支 return 前不恢复按钮
+    //   → 按钮永久卡在「检测中…」不可再点
+    btn.disabled = false; btn.textContent = '开始检测';
   }
-  btn.disabled = false; btn.textContent = '开始检测';
 }
 function demo(c){ document.getElementById('code').value = c; go(); }
 

@@ -24,6 +24,8 @@
   .bt-legend .sw { display:inline-block; width:14px; height:3px; border-radius:2px; margin-right:5px; vertical-align:2px; }
   .vtag { font-size:11px; padding:2px 8px; border-radius:6px; font-weight:600; margin-left:6px; white-space:nowrap; }
   .vtag-yx { background:rgba(39,174,96,.12); color:#4ade80; }
+  /* ★2026-09-25 三档结论：观察=中性/黄（原实现非"有效"一律 vtag-wx 红=无效，与后端语义相反） */
+  .vtag-gc { background:rgba(212,168,67,.14); color:#D4A843; }
   .vtag-wx { background:rgba(235,87,87,.12); color:#eb5757; }
   .bt-filter { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; align-items:center; }
 </style>
@@ -31,19 +33,20 @@
 <body style="background:var(--bg);margin:0">
 <div id="sidebar"></div>
 <div class="v2-wrap">
-  <div class="v2-h"><span class="bar"></span><h1>回测</h1><span class="sub">策略回测 · 参数化运行 · 历史归档</span></div>
+  <div class="v2-h"><span class="bar"></span><h1>回测</h1><span class="sub">策略回测 · 参数化运行 · 历史归档</span>
+    <!-- ★2026-10-06：三页互链（原回测页与「因子/工厂」两页零互链，用户拿到成绩单后无法跳回因子池/工厂） -->
+    <a class="v2-btn" href="/factors" style="margin-left:auto" title="因子页：因子池体检/排名 + 因子链成绩单 + 准入裁决">因子页 →</a>
+    <a class="v2-btn" href="/factory" style="margin-left:8px" title="工厂页：AlphaGPT 蒸馏挖掘 + 池登记（候选来源）">工厂 →</a>
+  </div>
 
   <!-- 策略回测（参数 + 运行 + 结果） -->
   <div class="v2-card anim-fade-in-up d0" style="margin-top:14px">
     <h2> 策略回测 <span class="tag">按参数即时跑 · 复用缓存秒级重跑</span></h2>
     <div class="bt-ctl">
       <label>筛选
-        <select id="bt-cat-filter" style="width:86px">
-          <option value="">全部</option>
-          <option value="策略">策略</option>
-          <option value="复刻">复刻</option>
-          <option value="因子">因子</option>
-        </select>
+        <!-- ★2026-10-06：分类选项由策略目录（/api/live/backtest_strategies）动态生成，
+             不再写死「策略/复刻/因子」——后端加一类策略，这里自动出现。 -->
+        <select id="bt-cat-filter" style="width:86px"><option value="">全部</option></select>
       </label>
       <input id="bt-search" placeholder="搜索策略…" style="width:110px;padding:6px 8px;border:1px solid #2a2a30;border-radius:8px;background:#131316;color:#d4d4d8;font-size:12px;outline:none">
       <label>策略
@@ -51,8 +54,10 @@
       </label>
       <label>TopN <input id="bt-topn" type="number" value="5" min="1" max="20" style="width:56px"></label>
       <label>股票数 <input id="bt-stocks" type="number" value="300" min="50" max="3000" step="50" style="width:76px"></label>
-      <label>起 <input id="bt-start" value="2021-01-01" style="width:92px"></label>
-      <label>止 <input id="bt-end" value="2025-12-31" style="width:92px"></label>
+      <!-- ★2026-10-04 修（C5 硬编码业务值）：起止日期不再写死 2021-01-01/2025-12-31（实测数据日
+           已是 2026-09-30 ⇒ 原默认漏 2026 全年）；由 JS 从 /api/live/calendar 按数据日预填 -->
+      <label>起 <input id="bt-start" value="" placeholder="数据日动态" style="width:92px"></label>
+      <label>止 <input id="bt-end" value="" placeholder="数据日动态" style="width:92px"></label>
       <button class="v2-btn" id="bt-run" style="margin-left:4px">运行回测</button>
     </div>
     <div class="mini" id="bt-strategy-desc" style="color:#a1a1aa;margin-top:8px;line-height:1.8">加载策略目录…</div>
@@ -125,7 +130,7 @@
     var kpi =
       '<div class="bt-kpi">' +
       kpiVl({ lb: '年化收益', v: pct(ann) }, annC) +
-      kpiVl({ lb: '超额年化', v: d.excess_annual != null ? pct(d.excess_annual) : '—' }, (d.excess_annual >= 0 ? '#eb5757' : '#27ae60')) +
+      kpiVl({ lb: '超额年化', v: d.excess_annual != null ? pct(d.excess_annual) : '—' }, (d.excess_annual == null ? '#a1a1aa' : (d.excess_annual >= 0 ? '#eb5757' : '#27ae60'))) +
       kpiVl({ lb: '最大回撤', v: pct(m.max_drawdown) }, '#27ae60') +
       kpiVl({ lb: '夏普', v: m.sharpe != null ? m.sharpe.toFixed(2) : '—' }, '#f4f4f5') +
       kpiVl({ lb: '索提诺', v: m.sortino != null ? m.sortino.toFixed(2) : '—' }, '#f4f4f5') +
@@ -146,15 +151,18 @@
     var ddChart = svgSeries([{ data: ddVals, color: '#27ae60', width: 1.2, fill: true }], {
       x0: d.dates[0], x1: d.dates[d.dates.length - 1], hiLabel: '回撤 ' + Math.min.apply(null, ddVals).toFixed(1) + '%'
     });
+    // ★2026-10-06：夏普/索提诺/卡玛/期末净值这些字段后端可能整块缺失（样本不足/引擎未回该指标），
+    //   原实现直接 m.sharpe.toFixed(2) ⇒ TypeError ⇒ 整个结果区只剩一条「失败」，数字全丢。统一保护。
+    function n2(x) { return (x == null || isNaN(x)) ? '—' : (+x).toFixed(2); }
     var stat = '<table class="bt-stat"><tbody>' +
       '<tr><td>累计收益</td><td style="color:' + annC + '">' + pct(m.total_return) + '</td></tr>' +
       '<tr><td>年化收益</td><td style="color:' + annC + '">' + pct(ann) + '</td></tr>' +
       '<tr><td>最大回撤</td><td style="color:#27ae60">' + pct(m.max_drawdown) + '</td></tr>' +
       '<tr><td>年化波动率</td><td>' + pct(m.volatility) + '</td></tr>' +
-      '<tr><td>夏普 / 索提诺 / 卡玛</td><td>' + m.sharpe.toFixed(2) + ' / ' + m.sortino.toFixed(2) + ' / ' + m.calmar.toFixed(2) + '</td></tr>' +
+      '<tr><td>夏普 / 索提诺 / 卡玛</td><td>' + n2(m.sharpe) + ' / ' + n2(m.sortino) + ' / ' + n2(m.calmar) + '</td></tr>' +
       '<tr><td>日胜率 / 月胜率</td><td>' + pct(m.win_rate) + ' / ' + pct(m.monthly_win_rate) + '</td></tr>' +
       '<tr><td>最佳日 / 最差日</td><td>' + pct(m.best_day) + ' / ' + pct(m.worst_day) + '</td></tr>' +
-      '<tr><td>期末净值 / 样本</td><td>' + m.final_nav.toFixed(2) + ' / ' + m.n_days + ' 日</td></tr>' +
+      '<tr><td>期末净值 / 样本</td><td>' + n2(m.final_nav) + ' / ' + (m.n_days != null ? m.n_days : '—') + ' 日</td></tr>' +
       '</tbody></table>';
     document.getElementById('bt-result').innerHTML =
       kpi + legend +
@@ -178,14 +186,25 @@
     var desc = document.getElementById('bt-strategy-desc');
     if (desc) {
       desc.innerHTML =
-        '<b style="color:var(--navy2)">' + R._f(s.name || id) + '</b> · <span style="color:' + catColor(s.category) + '">' + R._f(s.category || '') + '</span>' +
+        '<b style="color:var(--navy2)">' + R.esc(R._f(s.name || id)) + '</b> · <span style="color:' + catColor(s.category) + '">' + R.esc(R._f(s.category || '')) + '</span>' +
         (s.instant === false ? ' · <b style="color:var(--gold)">批处理（约 1-3 分钟，结果入归档）</b>' : '') +
-        ' <span style="color:var(--muted)">· ' + R._f(s.desc || '') + '</span>';
+        ' <span style="color:var(--muted)">· ' + R.esc(R._f(s.desc || '')) + '</span>';
     }
-    if (runBtn) runBtn.disabled = s.instant === false;
+    if (runBtn) runBtn.disabled = !s.name || s.instant === false;   // ★2026-10-06：目录空/未选中时禁用运行（原来只在批处理策略上禁用）
   }
   function renderStrategyOptions() {
-    var cat = document.getElementById('bt-cat-filter').value;
+    /* ★2026-10-06：分类下拉按目录**实际存在的 category** 填充（原来写死在 HTML 里，
+       后端新增分类不会出现在筛选器里）。保留当前选择；该分类消失则回落「全部」。 */
+    var catSel = document.getElementById('bt-cat-filter');
+    var _cats = Array.from(new Set(Object.keys(STRATS).map(function (id) { return STRATS[id] && STRATS[id].category; }).filter(function (c) { return c; })));
+    var _cur = catSel.value;
+    var _want = [''].concat(_cats);
+    var _have = Array.from(catSel.options).map(function (o) { return o.value; });
+    if (_want.join('|') !== _have.join('|')) {
+      catSel.innerHTML = _want.map(function (c) { return '<option value="' + R.esc(R._f(c)) + '">' + (c || '全部') + '</option>'; }).join('');
+      catSel.value = (_cats.indexOf(_cur) >= 0 || _cur === '') ? _cur : '';
+    }
+    var cat = catSel.value;
     var kw = (document.getElementById('bt-search').value || '').trim();
     var saved = null;
     try { saved = localStorage.getItem('bt.strategy'); } catch (e) {}
@@ -198,7 +217,7 @@
     var sel = document.getElementById('bt-strategy');
     sel.innerHTML = ids.map(function (id) {
       var s = STRATS[id];
-      return '<option value="' + id + '">' + R._f(s.name) + '（' + R._f(s.category) + '）</option>';
+      return '<option value="' + id + '">' + R.esc(R._f(s.name)) + '（' + R.esc(R._f(s.category)) + '）</option>';
     }).join('') || '<option value="">无匹配策略</option>';
     var target = ids.indexOf(saved) >= 0 ? saved : ids[0];
     if (target) sel.value = target;
@@ -208,12 +227,16 @@
     return LW.api.get('/api/live/backtest_strategies').then(function (d) {
       STRATS = (d && d.strategies) || {};
       renderStrategyOptions();
-    }).catch(function () {
-      // 兜底：目录接口不可用时不阻塞（仅内置两个）
-      STRATS = {
-        tech3: { name: '技术三因子', category: '策略', instant: true, desc: 'rps_120 反转 + lowvol_60 反转 + near_high_250 正向（月频）', factors: ['rps_120', 'lowvol_60', 'near_high_250'], defaults: { topn: 5, stocks: 300 } },
-        script1: { name: '大市值三因子', category: '复刻', instant: true, desc: '营收增长率 + 市值 + Beta（月频）', factors: ['营收增长率', '市值', 'Beta'], defaults: { topn: 5, stocks: 300 } }
-      };
+    }).catch(function (e) {
+      /* ★2026-10-06：原实现在目录接口失败时**写死 tech3/script1 两个策略对象**兜底 ——
+         违反架构铁律「前端不写死业务数据」，且会让用户在接口坏掉时以为"只有这两个策略可用"
+         （还会拿着写死的因子表去跑回测，跑出来的归档无法追溯目录版本）。
+         现改为：明确报错 + 清空目录 + 禁用运行；策略口径唯一来源 = /api/live/backtest_strategies。 */
+      STRATS = {};
+      var sd = document.getElementById('bt-strategy-desc');
+      if (sd) sd.innerHTML = '<b style="color:#f87171">策略目录加载失败</b>：' +
+        R.esc(String((e && e.message) ? e.message : e)) +
+        ' —— 请确认 deck 服务与 /api/live/backtest_strategies 可用后点「刷新」重试。';
       renderStrategyOptions();
     });
   }
@@ -224,6 +247,21 @@
     applyStrategyMeta();
   });
   loadStrategies();
+
+  /* ★2026-10-04 修（C5 硬编码业务值）：默认回测区间按**数据日**动态预填——
+     原实现把 2021-01-01~2025-12-31 写死在 HTML（:56-57），而实测数据日已是 2026-09-30
+     ⇒ 默认回测漏掉 2026 全年。区间真源在后端：/api/live/calendar → backtest_default
+     （bars 双库合并交易日序列的 [数据日-5年, 数据日]，见 deck/live_api.py::backtest_default_range）。
+     拉取失败则保持留空 → 请求不带 start/end → 后端同样按数据日兜底（deck_server.py::/api/live/backtest_run）。 */
+  LW.api.get('/api/live/calendar').then(function (d) {
+    var bd = d.backtest_default || {};
+    var s = document.getElementById('bt-start'), e = document.getElementById('bt-end');
+    if (s && bd.start) s.value = bd.start;
+    if (e && bd.end) {
+      e.value = bd.end;
+      e.title = '默认区间按数据日动态（数据日 ' + (d.last_trade_day || bd.end) + '，窗口 ' + (bd.window_years || '') + ' 年）';
+    }
+  }).catch(function () {});
 
   document.getElementById('bt-run').onclick = function () {
     var q = 'strategy=' + encodeURIComponent(document.getElementById('bt-strategy').value) +
@@ -239,15 +277,38 @@
     }).catch(function (e) { document.getElementById('bt-result').innerHTML = '<div class="mini" style="color:var(--red)">失败：' + e + '</div>'; });
   };
 
-  /* ---------- 历史记录（只看最新 + 类型 + 有效/无效 + 关键词） ---------- */
+  /* ---------- 历史记录（只看最新 + 类型 + 三档结论 + 关键词） ---------- */
   var latest = [], history = [], afLatest = false, afCat = '全部', afVerd = '全部', afKw = '';
-  function catColor(c) { return c === '复刻' ? '#8b5cf6' : c === '因子' ? '#2d9cdb' : c === '策略' ? '#27ae60' : '#a1a1aa'; }
+  /* ★2026-09-25 结论分级对齐后端三档（backtest/bt_report.py:grade_verdict 逐字一致）：
+       ✅ 有效 = 年化>0 且 夏普>0.5 ｜ 🟡 观察 = 年化>0 但 夏普≤0.5（或指标缺失/样本不足）｜ ❌ 无效 = 年化≤0
+     未知档一律按中性（观察）渲染——不再默认判无效 */
+  var VERDICTS = ['有效', '观察', '无效'];
+  var VTAG_CLS = { '有效': 'vtag-yx', '观察': 'vtag-gc', '无效': 'vtag-wx' };
+  var VTAG_TIP = {
+    '有效': '年化>0 且 夏普>0.5（backtest-acceptance 定稿口径）',
+    '观察': '年化>0 但 夏普≤0.5（或指标缺失/样本不足）——中性观察档，非无效',
+    '无效': '年化≤0（存在前视/口径违规时由调用方显式判定）'
+  };
+  function verdictCls(v) { return VTAG_CLS[String(v == null ? '' : v)] || 'vtag-gc'; }
+  /* ★2026-10-06：类型→配色。原实现只认写死的「复刻/因子/策略」三档，后端一新增分类
+     （如「模板」「自定义」）就全部退化成同一个灰色，卡片之间的类型区分度消失。
+     现改为「已知分类定色 + 未知分类按名字哈希稳定取色」——纯样式常量，不引入业务数据。 */
+  var CAT_COLORS = ['#8b5cf6', '#2d9cdb', '#27ae60', '#eb5757', '#f2c94c', '#00b8a9', '#bb6bd9', '#f2994a'];
+  var CAT_FIXED = { '复刻': '#8b5cf6', '因子': '#2d9cdb', '策略': '#27ae60' };
+  function catColor(c) {
+    var k = String(c == null ? '' : c);
+    if (CAT_FIXED[k]) return CAT_FIXED[k];
+    if (!k) return '#a1a1aa';
+    var h = 0;
+    for (var i = 0; i < k.length; i++) h = (h * 31 + k.charCodeAt(i)) % 9973;
+    return CAT_COLORS[h % CAT_COLORS.length];
+  }
   function cardHtml(a) {
     var ann = a.annual_return != null ? pct(a.annual_return) : '—';
     var dd = a.max_drawdown != null ? pct(a.max_drawdown) : '—';
     var shp = a.sharpe != null ? a.sharpe.toFixed(2) : '—';
-    var annC = a.annual_return >= 0 ? '#eb5757' : '#27ae60';
-    var facs = (a.factors || []).slice(0, 5).map(function (f) { return '<span class="tag-st tag-dim" style="margin-left:4px">' + R._f(f) + '</span>'; }).join('');
+    var annC = a.annual_return == null ? '#a1a1aa' : (a.annual_return >= 0 ? '#eb5757' : '#27ae60');  // ★2026-10-06：缺失单独用灰，不再因 null>=0 为 false 而误标绿色
+    var facs = (a.factors || []).slice(0, 5).map(function (f) { return '<span class="tag-st tag-dim" style="margin-left:4px">' + R.esc(R._f(f)) + '</span>'; }).join('');
     function fname(p) { return String(p || '').split(/[\\/]/).pop(); }
     var btn = a.has_html
       ? '<a class="v2-btn" href="/dl/backtest_archive/' + encodeURIComponent(fname(a.html)) + '" target="_blank">打开报告</a>'
@@ -255,11 +316,11 @@
     var latestBadge = a.is_latest ? '<span class="vtag" style="background:rgba(94,106,210,.14);color:#8b5cf6">最新</span>' : '';
     return '<div class="v2-card" style="margin-top:0;padding:14px 16px">' +
       '<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">' +
-        '<span><b>' + R._f(a.title || a.name || '回测') + '</b>' + latestBadge +
+        '<span><b>' + R.esc(R._f(a.title || a.name || '回测')) + '</b>' + latestBadge +
           '<span class="vtag" style="background:' + catColor(a.category) + '1a;color:' + catColor(a.category) + '">' + a.category + '</span>' +
-          '<span class="vtag ' + (a.verdict === '有效' ? 'vtag-yx' : 'vtag-wx') + '">' + a.verdict + '</span>' +
+          '<span class="vtag ' + verdictCls(a.verdict) + '" title="' + R.esc(R._f(VTAG_TIP[a.verdict] || a.verdict)) + '">' + R.esc(R._f(a.verdict)) + '</span>' +
         '</span>' +
-        '<span class="mini" style="opacity:.6">' + R._f(a.generated_at || '') + '</span></div>' +
+        '<span class="mini" style="opacity:.6">' + R.esc(R._f(a.generated_at || '')) + '</span></div>' +
       '<div class="mini" style="margin:6px 0 4px;color:#a1a1aa">' + facs + '</div>' +
       '<div class="mini" style="margin:6px 0;color:#a1a1aa">年化 <b style="color:' + annC + '">' + ann + '</b> · 回撤 <b style="color:#27ae60">' + dd + '</b> · 夏普 <b>' + shp + '</b></div>' + btn + '</div>';
   }
@@ -284,16 +345,38 @@
       history = (d && d.history) || [];
       var all = latest.concat(history);
       var cats = ['全部'].concat(Array.from(new Set(all.map(function (a) { return a.category; }))));
-      var verds = ['全部', '有效', '无效'];
-      document.getElementById('bt-count').textContent = '最新 ' + latest.length + ' · 历史 ' + history.length;
+      // ★2026-09-25 三档下拉：顺序与 grade_verdict 一致；后端若新增分级值会自动出现在列表末尾
+      var seenV = Array.from(new Set(all.map(function (a) { return a.verdict; })));
+      var verds = ['全部'].concat(VERDICTS).concat(seenV.filter(function (v) {
+        return v && VERDICTS.indexOf(v) < 0;
+      }));
+      var vc = {};
+      all.forEach(function (a) { var v = a.verdict || '—'; vc[v] = (vc[v] || 0) + 1; });
+      var vOrder = VERDICTS.concat(Object.keys(vc).filter(function (v) { return VERDICTS.indexOf(v) < 0; }));
+      var vTxt = vOrder.filter(function (v) { return vc[v]; })
+        .map(function (v) { return v + ' ' + vc[v]; }).join(' · ');
+      document.getElementById('bt-count').textContent =
+        '最新 ' + latest.length + ' · 历史 ' + history.length + (vTxt ? ' ｜ ' + vTxt : '');
       document.getElementById('bt-filter').innerHTML =
         '<label class="mini" style="display:flex;align-items:center;gap:4px;cursor:pointer">' +
           '<input type="checkbox" id="bt-latest"> 只看最新</label>' +
         '<span class="mini">类型</span>' +
         '<select id="bt-cat" class="lf-btn" style="cursor:pointer">' + cats.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select>' +
-        '<span class="mini">有效</span>' +
+        '<span class="mini">结论</span>' +
         '<select id="bt-verd" class="lf-btn" style="cursor:pointer">' + verds.map(function (c) { return '<option>' + c + '</option>'; }).join('') + '</select>' +
         '<input id="bt-kw" placeholder="搜索名称/标题/因子" style="flex:1;min-width:160px;padding:6px 10px;border:1px solid #2a2a30;border-radius:8px;font-size:12px;outline:none">';
+      /* ★2026-10-06：控件重建后**回填当前筛选状态**。原实现每次重建 innerHTML 都把控件恢复默认，
+         而闭包里的 afLatest/afCat/afVerd/afKw 仍是旧值 ⇒ 界面显示「全部」但列表还按上次条件过滤，
+         用户得手动动一下下拉才能对上；每次刷新/重跑都再犯一次。 */
+      document.getElementById('bt-latest').checked = !!afLatest;
+      var _cSel = document.getElementById('bt-cat');
+      var _vSel = document.getElementById('bt-verd');
+      var _kIn = document.getElementById('bt-kw');
+      if (cats.indexOf(afCat) < 0) afCat = '全部';
+      if (verds.indexOf(afVerd) < 0) afVerd = '全部';
+      _cSel.value = afCat;
+      _vSel.value = afVerd;
+      _kIn.value = afKw;
       document.getElementById('bt-latest').onchange = function () { afLatest = this.checked; renderArchive(); };
       document.getElementById('bt-cat').onchange = function () { afCat = this.value; renderArchive(); };
       document.getElementById('bt-verd').onchange = function () { afVerd = this.value; renderArchive(); };

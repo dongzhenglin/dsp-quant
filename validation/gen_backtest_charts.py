@@ -11,8 +11,30 @@ import sys
 import time
 from pathlib import Path
 
-sys.path.insert(0, r"data/factorpool")
+BASE = Path(__file__).resolve().parent.parent          # 项目根（不再依赖 CWD，见 BRIEF2 §4）
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# ★外部因子池 core/ 是**供应商交付件**（不在本仓库；config/params.yaml 未设 factor_pool.dir
+#   → 默认即仓库根 data/factorpool/，与 data/refresh_after_data.py 口径一致）。
+#   缺件时显式声明缺口并以退出码 3 退出（= 环境缺口），不留裸 ModuleNotFoundError——
+#   使用者一眼分清"环境缺件"还是"代码坏了"。（同型提示见 deck/live_api.py::ext_pool_status）
+FP = BASE / "data" / "factorpool"
+_FP_NEED = ("core/run_pool.py", "core/factors.py")     # 本脚本实际导入的交付模块
+_FP_LACK = [r for r in _FP_NEED if not (FP / r).is_file()]
+if _FP_LACK:
+    print("=" * 78, file=sys.stderr)
+    print("[GAP] 环境缺口（非代码缺陷）：外部因子池 core 包未交付/不完整", file=sys.stderr)
+    print("  缺什么：%s（期望目录 %s）" % ("、".join(_FP_LACK), FP / "core"), file=sys.stderr)
+    print("  现状　：%s 下只有 %s" % (FP, sorted(p.name for p in FP.iterdir()) if FP.is_dir()
+                                     else "（无该目录）"), file=sys.stderr)
+    print("  从哪来：core/ 由因子池供应商交付（外部交付件，不在本仓库；开源包只含代码 + 取数脚本）",
+          file=sys.stderr)
+    print("  怎么修：把供应商交付的 core/ 放到 %s 后重跑本脚本" % (FP / "core"), file=sys.stderr)
+    print("  影响　：本脚本不产出任何图/结论（缺口如实声明，不得用假数据替代）", file=sys.stderr)
+    print("  退出码：3 = 环境缺口（区别于 1 = 断言/运行失败）", file=sys.stderr)
+    print("=" * 78, file=sys.stderr)
+    sys.exit(3)
+sys.path.insert(0, str(FP))                            # 外部因子池以仓库根为锚
 
 import matplotlib
 matplotlib.use("Agg")
@@ -20,10 +42,14 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 
-from core import run_pool as rp
-import core.factors as _f
+try:
+    from core import run_pool as rp
+    import core.factors as _f
+except ImportError as e:   # core/ 在但导入失败（交付不完整/损坏）→ 同样按环境缺口显式退出，不裸崩
+    print(f"[GAP] 环境缺口：{FP / 'core'} 存在但导入失败（{e}）→ 该交付件不可用/不完整，"
+          f"请联系因子池供应商补齐后重跑本脚本。退出码 3（环境缺口）。", file=sys.stderr, flush=True)
+    sys.exit(3)
 
-BASE = Path(r".")
 OUT = BASE / "validation" / "backtest_charts" / "turn_low" / "20260815"
 OUT.mkdir(parents=True, exist_ok=True)
 
@@ -105,7 +131,7 @@ def save(fig, name, title, meta_extra):
                      "lookahead": "none"},
         "repro": {"script": "validation/gen_backtest_charts.py",
                   "params_hash": "sha256:" + hashlib.sha256(json.dumps(meta_extra, sort_keys=True).encode()).hexdigest()[:12],
-                  "seed": None, "env": "deepseek-harness-quant .venv"},
+                  "seed": None, "env": "DSHQuant .venv"},
         "author": "主系统审计员", "date": "2026-08-15", "status": "定稿",
         "note": meta_extra.get("note", ""),
     }
@@ -150,26 +176,45 @@ save(fig, "turn_low_timing_vs_not_20260815", "择时 vs 无择时净值对比（
 
 # ---- 图 3：敏感性网格夏普热力图 ----
 print("[charts] 图3 敏感性热力图...", flush=True)
-sens = json.load(open(BASE / "output" / "cta_sensitivity.json", encoding="utf-8"))
-rows = [r for r in sens["rows"] if not r.get("note")]
-topns = sorted({r["top_n"] for r in rows})
-bands = sorted({r["band"] for r in rows})
-Z = np.full((len(topns), len(bands)), np.nan)
-for r in rows:
-    i = topns.index(r["top_n"]); j = bands.index(r["band"])
-    Z[i, j] = r["sharpe"]
-fig, ax = plt.subplots(figsize=(8, 4))
-im = ax.imshow(Z, cmap="RdYlGn", vmin=0.35, vmax=0.7)
-ax.set_xticks(range(len(bands))); ax.set_xticklabels([f"±{b*100:.1f}%" for b in bands])
-ax.set_yticks(range(len(topns))); ax.set_yticklabels([f"top{tn}" for tn in topns])
-ax.set_xlabel("MA6/12 死区阈值"); ax.set_ylabel("TopN")
-for i in range(len(topns)):
-    for j in range(len(bands)):
-        if not np.isnan(Z[i, j]):
-            ax.text(j, i, f"{Z[i, j]:.2f}", ha="center", va="center", fontsize=9, color="black")
-ax.set_title("CTA 择时敏感性：夏普（12 组合全部 < 无择时 0.79）")
-fig.colorbar(im, ax=ax, shrink=0.8)
-save(fig, "cta_sensitivity_sharpe_20260815", "CTA 择时敏感性网格（夏普）",
-     {"top_n": "-", "note": "12 个参数组合夏普 0.40~0.63，全部低于同口径无择时 0.79——择时纯损害结论参数稳健"})
+sens_path = BASE / "output" / "cta_sensitivity.json"
+if not sens_path.exists():
+    print(f"!! 数据缺口：{sens_path} 不存在 → 图 3（CTA 敏感性热力图）跳过，不产出空图。"
+          f"请先运行 `python validation/cta_sensitivity.py` 生成该文件。", flush=True)
+else:
+    sens = json.loads(sens_path.read_text(encoding="utf-8"))
+    all_rows = sens.get("rows", [])
+    # ★过滤条件修正：旧写法 `not r.get("note")` 恒真（note 是 JSON 顶层键、rows 里没有），
+    #   于是 cta_sensitivity.py 追加的 3 条"无择时"对照行（band 同为 0.01）覆盖了同格择时夏普。
+    #   正解 = 用行内显式 timing 字段过滤；缺该字段（旧版产物）时无法区分 → 显式声明缺口并跳过。
+    if any("timing" not in r for r in all_rows):
+        print("!! 数据缺口：cta_sensitivity.json 有行缺少 `timing` 字段（旧版脚本产物），"
+              "无法区分择时/无择时行 → 图 3 跳过（避免把无择时夏普画进择时格）；"
+              "请重跑 `python validation/cta_sensitivity.py`。", flush=True)
+    else:
+        rows = [r for r in all_rows if r.get("timing")]
+        topns = sorted({r["top_n"] for r in rows})
+        bands = sorted({r["band"] for r in rows})
+        Z = np.full((len(topns), len(bands)), np.nan)
+        for r in rows:
+            i = topns.index(r["top_n"]); j = bands.index(r["band"])
+            Z[i, j] = r["sharpe"]
+        fig, ax = plt.subplots(figsize=(8, 4))
+        # 色标范围由数据推导（原 vmin=0.35/vmax=0.7 会把 >0.7 的格子截断成同色 → 静默错图）
+        im = ax.imshow(Z, cmap="RdYlGn", vmin=float(np.nanmin(Z)), vmax=float(np.nanmax(Z)))
+        ax.set_xticks(range(len(bands))); ax.set_xticklabels([f"±{b*100:.1f}%" for b in bands])
+        ax.set_yticks(range(len(topns))); ax.set_yticklabels([f"top{tn}" for tn in topns])
+        ax.set_xlabel("MA6/12 死区阈值"); ax.set_ylabel("TopN")
+        for i in range(len(topns)):
+            for j in range(len(bands)):
+                if not np.isnan(Z[i, j]):
+                    ax.text(j, i, f"{Z[i, j]:.2f}", ha="center", va="center", fontsize=9, color="black")
+        ax.set_title(f"CTA 择时敏感性：夏普（{len(rows)} 个择时组合）")
+        fig.colorbar(im, ax=ax, shrink=0.8)
+        _notiming = [r for r in all_rows if not r.get("timing")]
+        _nt_note = ("；同口径无择时对照 " + "、".join(
+            f"top{r['top_n']} {r['sharpe']:.2f}" for r in _notiming)) if _notiming else ""
+        save(fig, "cta_sensitivity_sharpe_20260815", "CTA 择时敏感性网格（夏普）",
+             {"top_n": "-", "note": f"择时组合夏普 {float(np.nanmin(Z)):.2f}~{float(np.nanmax(Z)):.2f}{_nt_note}"})
+
 
 print(f"[charts] 完成 {time.time()-t0:.0f}s → {OUT}", flush=True)

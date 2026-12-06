@@ -1,0 +1,788 @@
+[
+ {
+  "name": "ai_report_detail",
+  "path": "v3/ai-report/detail/{post_id}",
+  "params": [
+   "post_id"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取 AI 报告的具体详情内容"
+ },
+ {
+  "name": "ai_report_list",
+  "path": "v3/ai-report/list",
+  "params": [
+   "type",
+   "page",
+   "page_size"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取 AI 每日收盘/盘前报告列表"
+ },
+ {
+  "name": "daily",
+  "path": "v3/market/kline/day/{ts_code}",
+  "params": [
+   "ts_code",
+   "trade_date",
+   "start_date",
+   "end_date",
+   "offset",
+   "limit",
+   "fields",
+   "adj"
+  ],
+  "defaults": null,
+  "post": "kline_day",
+  "desc": "日线行情（18 字段原生；默认投影 11 字段兼容 tushare；adj=qfq/hfq）"
+ },
+ {
+  "name": "finance_balance",
+  "path": "v3/fundamentals/balance/{date_value}",
+  "params": [
+   "date_value"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取指定季度（如 2024q4 或 2024-12-31）的资产负债表数据"
+ },
+ {
+  "name": "finance_cash_flow",
+  "path": "v3/fundamentals/cash_flow/{date_value}",
+  "params": [
+   "date_value"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取指定季度（如 2024q4 或 2024-12-31）的现金流量表数据"
+ },
+ {
+  "name": "finance_income",
+  "path": "v3/fundamentals/income/{date_value}",
+  "params": [
+   "date_value"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取指定季度（如 2024q4 或 2024-12-31）的利润表数据"
+ },
+ {
+  "name": "finance_indicator",
+  "path": "v3/fundamentals/indicator/{date_value}",
+  "params": [
+   "date_value"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取指定季度（如 2024q4 或 2024-12-31）的财务指标数据"
+ },
+ {
+  "name": "finance_latest",
+  "path": "v3/fundamentals/{table}/latest",
+  "params": [
+   "table"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取最新的财务数据快照"
+ },
+ {
+  "name": "finance_pit",
+  "path": "v3/fundamentals/{table}/pit/{trade_date}",
+  "params": [
+   "table",
+   "trade_date"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "Point-in-time 查询：给定交易日，返回每只股票在该日之前最新已发布的财务数据（回测核心）"
+ },
+ {
+  "name": "finance_range",
+  "path": "v3/fundamentals/{table}/range",
+  "params": [
+   "table"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "日期区间查询：返回指定范围内的财务数据（降序）"
+ },
+ {
+  "name": "finance_stock",
+  "path": "v3/fundamentals/{table}/stock/{code}",
+  "params": [
+   "table",
+   "code"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "单只股票的历史财务数据（降序）"
+ },
+ {
+  "name": "finance_valuation",
+  "path": "v3/fundamentals/valuation/{date_value}",
+  "params": [
+   "date_value"
+  ],
+  "defaults": null,
+  "post": "finance",
+  "desc": "获取指定交易日（如 2024-12-31）的股票估值日频数据"
+ },
+ {
+  "name": "lhb_detail",
+  "path": "v3/market/lhb/detail",
+  "params": [
+   "date1",
+   "stock_code"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询特定股票的龙虎榜席位买卖详情"
+ },
+ {
+  "name": "lhb_list",
+  "path": "v3/market/lhb/list",
+  "params": [
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "龙虎榜每日上榜股票概览列表"
+ },
+ {
+  "name": "lhb_stock_history",
+  "path": "v3/market/lhb/stock/history",
+  "params": [
+   "stock_code",
+   "trader_name"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询个股或特定营业部的历史龙虎榜表现"
+ },
+ {
+  "name": "lhb_trader_history",
+  "path": "v3/market/lhb/trader/history",
+  "params": [
+   "trader_name",
+   "trader_id",
+   "stock_code",
+   "page",
+   "per_page"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "龙虎榜知名游资/席位的历史交易轨迹"
+ },
+ {
+  "name": "market_hot_sentiment",
+  "path": "v3/market/sentiment/20/kline",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "市场热度数据量化出来的 K 线数据"
+ },
+ {
+  "name": "market_plate_popular_reason",
+  "path": "v3/market/plate/popular/reason",
+  "params": [
+   "plate_code",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取板块题材的爆点/原因列表"
+ },
+ {
+  "name": "market_plate_stocks",
+  "path": "v3/market/plates/{plate_type}/{plate_code}/stocks/rank",
+  "params": [
+   "plate_type",
+   "plate_code",
+   "date1",
+   "is_real",
+   "limit"
+  ],
+  "defaults": {
+   "plate_type": 17,
+   "plate_code": null,
+   "date1": null,
+   "is_real": 1,
+   "limit": 50
+  },
+  "post": null,
+  "desc": "获取特定板块内的成分股,按照人气排名"
+ },
+ {
+  "name": "market_sentiment",
+  "path": "v3/market/sentiment/0/kline",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "综合市场情绪数据量化出来的 K 线数据"
+ },
+ {
+  "name": "market_style",
+  "path": "v3/api/timing/market/style",
+  "params": [
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "市场风格评估数据,适合什么风格的市场,量化出来的K线数据"
+ },
+ {
+  "name": "movement_alerts",
+  "path": "v3/market/movement/alerts",
+  "params": [
+   "date1",
+   "type",
+   "limit",
+   "is_real"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "沪深涨幅触发监管以及距离触发的空间"
+ },
+ {
+  "name": "open_sentiment_data",
+  "path": "v3/sentiment/data",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "多维情绪聚合数据接口"
+ },
+ {
+  "name": "pct_tier",
+  "path": "v3/market/pct-tier",
+  "params": [
+   "date1",
+   "days"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "区间梯队（单日）：date1 为 YYYY-MM-DD（可省略），days 支持 10/20/30（默认 10）"
+ },
+ {
+  "name": "pct_tier_ladder",
+  "path": "v3/market/pct-tier/ladder",
+  "params": [
+   "end_date",
+   "window_days",
+   "display_days",
+   "tier_type"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "涨幅天梯（多日）：end_date 为 YYYY-MM-DD（可省略），window_days 为 10/20/30（默认 10），display_days 为 1–60 个交易日（默认 12），tier_type 为 up/down/all（默认 up）"
+ },
+ {
+  "name": "plate_kline",
+  "path": "v3/market/kline/plate/{b_code}",
+  "params": [
+   "b_code",
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": "plate_kline",
+  "desc": "获取指定板块的日线行情数据（例如同花顺全A 883957，主要用来查看全市场成交量）"
+ },
+ {
+  "name": "plates_list",
+  "path": "v3/market/plates/{plate_type}",
+  "params": [
+   "plate_type"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取板块列表：17题材/15概念/14行业（开盘啦），24行业/25概念（同花顺）"
+ },
+ {
+  "name": "plates_rank",
+  "path": "v3/market/plates/{plate_type}/rank",
+  "params": [
+   "plate_type",
+   "date1",
+   "limit"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "板块热度排名"
+ },
+ {
+  "name": "plates_rank_days",
+  "path": "v3/market/plates/{plate_type}/rank/days",
+  "params": [
+   "plate_type",
+   "date2",
+   "n_days",
+   "n_type",
+   "limit"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "板块区间累计排名"
+ },
+ {
+  "name": "plates_rank_days_new",
+  "path": "v3/market/plates/{plate_type}/rank/days/new",
+  "params": [
+   "plate_type",
+   "date2",
+   "n_days",
+   "n_type",
+   "limit",
+   "prev_days"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "板块区间排名 + 新进标记"
+ },
+ {
+  "name": "plates_stocks",
+  "path": "v3/market/plates/{plate_type}/{plate_code}/stocks",
+  "params": [
+   "plate_type",
+   "plate_code",
+   "date"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询特定板块包含的所有个股详情"
+ },
+ {
+  "name": "plates_trend",
+  "path": "v3/market/plates/{plate_type}/trend",
+  "params": [
+   "plate_type",
+   "plate_code",
+   "day_start",
+   "day_end"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取指定板块的历史日级别走势与指标数据（如区间每日热度、涨跌幅、主力资金等）"
+ },
+ {
+  "name": "review_uplimit_hot_open",
+  "path": "v3/open/review/uplimit/hot",
+  "params": [
+   "date1",
+   "board",
+   "limit"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "指定板块下的涨停梯队"
+ },
+ {
+  "name": "review_uplimit_hot_step",
+  "path": "v3/open/review/uplimit/hot",
+  "params": [
+   "date1",
+   "board",
+   "limit"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "指定板块下的涨停梯队"
+ },
+ {
+  "name": "review_uplimit_reason",
+  "path": "v3/api/review/uplimit/reason",
+  "params": [
+   "date1",
+   "group",
+   "page",
+   "page_size"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "全市场涨停复盘：包含个股具体的涨停原因与逻辑分析"
+ },
+ {
+  "name": "review_uplimit_reason_open",
+  "path": "v3/open/review/uplimit/reason",
+  "params": [
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "指定日期全部涨停个股的涨停数据和原因汇总"
+ },
+ {
+  "name": "rt_k",
+  "path": "v3/market/kline/realtime",
+  "params": [
+   "ts_code",
+   "fields"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "实时日线快照（支持逗号多码与 60*.SH 通配符；fields=all 返回增强全字段）"
+ },
+ {
+  "name": "sentiment_bull_data",
+  "path": "v3/open/sentiment/bull/data",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "多空情绪对比及牛市指标参考"
+ },
+ {
+  "name": "sentiment_hot_day",
+  "path": "v3/open/sentiment/hot/day",
+  "params": [
+   "index",
+   "st"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "市场每日核心人气热点排名"
+ },
+ {
+  "name": "sentiment_market_hot_day",
+  "path": "v3/api/sentiment/market/hot/day",
+  "params": [
+   "date"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "每日市场核心热点数据统计"
+ },
+ {
+  "name": "sentiment_timing",
+  "path": "v3/sentiment/timing",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取 VIP 择时信号数据（需 sentiment_vip 权限）"
+ },
+ {
+  "name": "sentiment_trend",
+  "path": "v3/api/sentiment/trend/{model}",
+  "params": [
+   "model",
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "基于特定模型计算的市场情绪分时数据(单日)"
+ },
+ {
+  "name": "sentiment_trend_range",
+  "path": "v3/api/sentiment/trend/{model}/range",
+  "params": [
+   "model",
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "基于特定模型计算的市场情绪分时数据(多日区间)"
+ },
+ {
+  "name": "stk_mins",
+  "path": "v3/market/kline/minute/{ts_code}",
+  "params": [
+   "ts_code",
+   "freq",
+   "trade_time",
+   "start_time",
+   "end_time",
+   "count"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "分钟K线 1min/5min/15min/30min/60min"
+ },
+ {
+  "name": "stock_basic",
+  "path": "v3/open/stocks/list",
+  "params": [
+   "exchange",
+   "list_status",
+   "format"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "股票基础信息（tushare 兼容；exchange=SSE/SZSE/BSE/GEM/KSH/ALL）"
+ },
+ {
+  "name": "stock_info",
+  "path": "v3/open/stock/info",
+  "params": [
+   "stock_id",
+   "info_type"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取股票的基础信息扩展字段"
+ },
+ {
+  "name": "stock_ths_hot",
+  "path": "v3/api/sentiment/media/ths/symbol/{code}",
+  "params": [
+   "code",
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询特定股票在同花顺平台的热度趋势"
+ },
+ {
+  "name": "stock_uplimit_reason",
+  "path": "v3/open/stock/uplimit/reason/{stock_code}",
+  "params": [
+   "stock_code",
+   "date"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询单只股票指定日期的涨停原因"
+ },
+ {
+  "name": "stock_uplimit_reason_history",
+  "path": "v3/open/stock/uplimit/reason/history/{stock_code}",
+  "params": [
+   "stock_code",
+   "page",
+   "pageSize"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询个股历史所有涨停记录及原因"
+ },
+ {
+  "name": "ths_board_members",
+  "path": "v3/market/ths/boards/{kind}/{code}/members",
+  "params": [
+   "kind",
+   "code",
+   "date",
+   "history"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "同花顺板块成分股；history=true返回截至查询日的多段调入调出记录，初始批次time_in按约定为2005-01-01，实际源覆盖另行披露"
+ },
+ {
+  "name": "ths_boards",
+  "path": "v3/market/ths/boards",
+  "params": [
+   "kind",
+   "level",
+   "date"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "同花顺行业(1/2/3级)和常规概念列表；date为YYYY-MM-DD，省略取最近完整快照"
+ },
+ {
+  "name": "ths_boards_coverage",
+  "path": "v3/market/ths/coverage",
+  "params": [],
+  "defaults": null,
+  "post": null,
+  "desc": "同花顺板块完整快照覆盖范围与区间语义"
+ },
+ {
+  "name": "ths_hot_top",
+  "path": "v3/open/sentiment/media/ths2/top",
+  "params": [
+   "date1",
+   "top_n"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取同花顺热搜榜前 N 名龙头的实时排名"
+ },
+ {
+  "name": "ths_stock_boards",
+  "path": "v3/market/ths/stocks/{stock_code}/boards",
+  "params": [
+   "stock_code",
+   "kind",
+   "date",
+   "history"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "个股同花顺行业或概念归属；stock_code须带.SH/.SZ/.BJ后缀"
+ },
+ {
+  "name": "topic_anchor_ranking",
+  "path": "v3/topic/tables/anchor-ranking",
+  "params": [
+   "before",
+   "days"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取主线轮动排名及完整锚点股；before 为 YYYY-MM-DD，days 为 1–10（默认 5）；需有效题材 VIP 或管理员权限"
+ },
+ {
+  "name": "topic_kline",
+  "path": "v3/topic/table/{tid}/kline",
+  "params": [
+   "tid",
+   "start_date"
+  ],
+  "defaults": null,
+  "post": "plate_kline",
+  "desc": "获取题材合成指数的 K 线数据"
+ },
+ {
+  "name": "topic_table_detail",
+  "path": "v3/topic/table/{tid}",
+  "params": [
+   "tid"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取题材库表格的详细行数据内容"
+ },
+ {
+  "name": "topic_table_list",
+  "path": "v3/topic/tables",
+  "params": [
+   "page",
+   "limit",
+   "brief"
+  ],
+  "defaults": {
+   "page": 1,
+   "limit": 20,
+   "brief": 1
+  },
+  "post": null,
+  "desc": "获取题材库表格列表"
+ },
+ {
+  "name": "topic_table_stocks",
+  "path": "v3/topic/table/{tid}/stocks",
+  "params": [
+   "tid"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取题材库下关联的个股列表"
+ },
+ {
+  "name": "trade_days",
+  "path": "v3/market/trade/days",
+  "params": [
+   "day_start",
+   "day_end",
+   "days"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "查询 A 股交易日历（识别交易日与假期）"
+ },
+ {
+  "name": "trend_minute",
+  "path": "v3/market/trend/{code}",
+  "params": [
+   "code",
+   "date"
+  ],
+  "defaults": null,
+  "post": "trend",
+  "desc": "个股/板块分时（1 分钟），date 可选"
+ },
+ {
+  "name": "trend_minute_date",
+  "path": "v3/market/trend/{code}/date/{date}",
+  "params": [
+   "code",
+   "date"
+  ],
+  "defaults": null,
+  "post": "trend",
+  "desc": "获取个股或板块指定日期的分时数据（1分钟级别分时K线/走势）"
+ },
+ {
+  "name": "updown_distribution",
+  "path": "v3/open/sentiment/updown/disctribution",
+  "params": [
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "全市场每日上涨、下跌家数分布及涨停/跌停总数统计"
+ },
+ {
+  "name": "uplimit_hot",
+  "path": "v3/open/review/uplimit/hot",
+  "params": [
+   "date1",
+   "board"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取当日涨停热点板块及其连板梯队数据"
+ },
+ {
+  "name": "uplimit_market_value",
+  "path": "v3/api/uplimit/market/value",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "基于市值的涨停板个股分布统计"
+ },
+ {
+  "name": "uplimit_stocks",
+  "path": "v3/open/review/uplimit/stocks/{date1}",
+  "params": [
+   "date1",
+   "up_limit_desc",
+   "up_limit_type"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "获取指定日期全部涨停股票记录列表；支持 up_limit_desc 和 up_limit_type 可选筛选"
+ },
+ {
+  "name": "uplimit_trend",
+  "path": "v3/open/sentiment/uplimit/trend",
+  "params": [
+   "date1"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "全市场涨停家数趋势及赚钱效应分析"
+ },
+ {
+  "name": "zdjk_get",
+  "path": "v3/open/zdjk/get",
+  "params": [
+   "date1",
+   "date2"
+  ],
+  "defaults": null,
+  "post": null,
+  "desc": "已经触发监管的股票列表"
+ }
+]

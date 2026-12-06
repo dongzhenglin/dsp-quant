@@ -1,0 +1,79 @@
+{
+ "ts": "2026-09-15 21:16:33",
+ "method": "grade A/B + 两两|corr|<0.6 + 方向按近12月ICIR符号校正",
+ "note": "仅供研究；进复合前仍需 P6 组合层 T+1/成本/滑点验收",
+ "factors": [
+  {
+   "name": "alpha191_083",
+   "family": "量价",
+   "grade": "A",
+   "icir_12m": 1.4842,
+   "installed_direction": 1,
+   "recommended_direction": 1,
+   "need_flip": false
+  },
+  {
+   "name": "mom_120",
+   "family": "量价",
+   "grade": "A",
+   "icir_12m": -1.4062,
+   "installed_direction": -1,
+   "recommended_direction": -1,
+   "need_flip": false
+  },
+  {
+   "name": "alpha191_140",
+   "family": "量价",
+   "grade": "A",
+   "icir_12m": 1.3201,
+   "installed_direction": 1,
+   "recommended_direction": 1,
+   "need_flip": false
+  },
+  {
+   "name": "max_ret20",
+   "family": "量价",
+   "grade": "A",
+   "icir_12m": -1.0426,
+   "installed_direction": -1,
+   "recommended_direction": -1,
+   "need_flip": false
+  },
+  {
+   "name": "gdhs_chg_pct_q",
+   "family": "资金",
+   "grade": "A",
+   "icir_12m": 0.6224,
+   "installed_direction": 1,
+   "recommended_direction": 1,
+   "need_flip": false
+  },
+  {
+   "name": "open_prem_20",
+   "family": "量价",
+   "grade": "A",
+   "icir_12m": 0.5845,
+   "installed_direction": 1,
+   "recommended_direction": 1,
+   "need_flip": false
+  },
+  {
+   "name": "gdhs_concentration_2q",
+   "family": "资金",
+   "grade": "A",
+   "icir_12m": 0.5515,
+   "installed_direction": 1,
+   "recommended_direction": 1,
+   "need_flip": false
+  },
+  {
+   "name": "epu_chg_1m",
+   "family": "政策",
+   "grade": "B",
+   "icir_12m": -0.3059,
+   "installed_direction": 1,
+   "recommended_direction": -1,
+   "need_flip": true
+  }
+ ]
+}

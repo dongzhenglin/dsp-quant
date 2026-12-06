@@ -40,7 +40,9 @@ sys.path.insert(0, str(BASE))
 
 import concurrent.futures
 
-BARS_DB = r"data\cache\bars.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro as _connect_ro   # noqa: E402  ★R31：只读连接统一入口（WAL 安全）
+BARS_DB = CACHE_DIR / "bars.db"
 LOG_FILE = BASE / "logs" / "backfill_hist.log"
 START = "20100101"
 END = "20181231"
@@ -59,7 +61,7 @@ def log(msg):
 
 
 def _conn():
-    return sqlite3.connect(BARS_DB)
+    return _connect_ro(BARS_DB)
 
 
 def load_trade_days(pro):
@@ -74,12 +76,33 @@ def _load_data_cfg():
     return yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8"))["data"]
 
 
+# ★params.yaml 为最小配置：data.tushare_backup 属**用户私有配置**，缺省不存在（只在 .example 里）。
+#   原实现直接 cfg["tushare_backup"]["url"]/["api_key"] → 裸 KeyError 中断。
+_BACKUP_MSG = ("未配置备用数据源 data.tushare_backup(url/api_key) → 跳过备用源"
+               "（如需使用请按 config/params.yaml.example 补齐）")
+
+
+def _backup_cfg():
+    """备用服务器 (base, key)；未配置返回 (None, None)（不抛异常，由调用方优雅跳过）"""
+    try:
+        b = (_load_data_cfg() or {}).get("tushare_backup") or {}
+    except Exception:
+        return None, None
+    base = str(b.get("url") or "").strip().rstrip("/")
+    key = str(b.get("api_key") or "").strip()
+    if not base or not key:
+        return None, None
+    return base, key
+
+
 def _backup_trade_days():
     """备用服务器：从主交易日历源拉 2010-2018 交易日（备用无 trade_cal 权限时用主源缓存）"""
     import requests
-    cfg = _load_data_cfg()
-    base = cfg["tushare_backup"]["url"].rstrip("/")
-    key = cfg["tushare_backup"]["api_key"]
+    base, key = _backup_cfg()
+    if not base:
+        log(f"[备用] {_BACKUP_MSG} → 改用内置交易日历")
+        from data.fetcher_tushare import _pro
+        return load_trade_days(_pro())
     try:
         r = requests.get(f"{base}/trade-cal", headers={"X-API-Key": key},
                          params={"exchange": "SSE", "start_date": START, "end_date": END}, timeout=30)
@@ -115,9 +138,10 @@ def load_anchor_k(pro, use_backup=False):
     # 2) 锚点日批量 daily + adj_factor（主或备用源）
     if use_backup:
         import requests
-        cfg = _load_data_cfg()
-        base = cfg["tushare_backup"]["url"].rstrip("/")
-        key = cfg["tushare_backup"]["api_key"]
+        base, key = _backup_cfg()
+        if not base:
+            log(f"[锚点] {_BACKUP_MSG} → 全部 k=1.0")
+            return {}
         try:
             r1 = requests.get(f"{base}/daily", headers={"X-API-Key": key},
                               params={"trade_date": ANCHOR_DATE}, timeout=30)
@@ -165,9 +189,9 @@ def _backup_fetch_day(trade_date, k_map, raw_only=False):
     返回格式与主服务器一致（实测 daily 0.7s 全市场；adj-factor 限频 1 次/分钟 → raw_only 模式跳过）
     """
     import requests
-    cfg = _load_data_cfg()
-    base = cfg["tushare_backup"]["url"].rstrip("/")
-    key = cfg["tushare_backup"]["api_key"]
+    base, key = _backup_cfg()
+    if not base:
+        return trade_date, None, _BACKUP_MSG
     try:
         r1 = requests.get(f"{base}/daily", headers={"X-API-Key": key},
                           params={"trade_date": trade_date}, timeout=30)
@@ -249,6 +273,9 @@ def run(workers=2, limit=None, dry_run=False, use_backup=False):
 
     if use_backup:
         # 备用模式：直接用 HTTP API，不初始化 pro
+        if not _backup_cfg()[0]:
+            log(f"{_BACKUP_MSG} → 备用源回填整体跳过（主源模式请去掉 --backup）")
+            return
         days = _backup_trade_days()
         k_map = load_anchor_k(None, use_backup=True)
     else:

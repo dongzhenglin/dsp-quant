@@ -7,6 +7,31 @@
   function pv(v, d) { return (v != null && !isNaN(v)) ? (v * 100).toFixed(d || 0) + '%' : '—'; }
   function f(v, d) { return (v == null || v === '' || (typeof v === 'number' && isNaN(v))) ? (d || '—') : v; }
 
+  function picker(q, cands) {
+    close();
+    var ov = document.createElement('div');
+    ov.id = 'lw-search-ov';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:1000;display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow:auto';
+    ov.innerHTML = '<div style="background:#131316;border-radius:14px;max-width:420px;width:100%;padding:18px 20px">' +
+      '<div style="display:flex;align-items:baseline;gap:8px"><b style="font-size:15px;color:#f4f4f5">匹配到多只股票</b>' +
+      '<span class="mini">「' + esc(q) + '」</span>' +
+      '<button onclick="document.getElementById(\'lw-search-ov\').remove()" style="margin-left:auto;border:none;background:none;font-size:20px;cursor:pointer;color:#a1a1aa">×</button></div>' +
+      '<div style="margin-top:10px" id="lw-srch-cands">' + cands.map(function (c) {
+        return '<div class="srch-cand" data-code="' + esc(c.code6) + '" style="padding:8px 10px;border:1px solid #2a2a30;border-radius:8px;margin-bottom:6px;cursor:pointer">' +
+          '<b style="color:#e4e4e7">' + esc(c.code6) + '</b> <span class="mini">' + esc(c.name) + '</span></div>';
+      }).join('') + '</div></div>';
+    ov.onclick = function (e) { if (e.target === ov) ov.remove(); };
+    ov.querySelector('#lw-srch-cands').addEventListener('click', function (e) {
+      var el = e.target.closest ? e.target.closest('.srch-cand') : null;
+      if (!el) return;
+      close();
+      var inp = document.getElementById('srch-in');
+      if (inp) inp.value = el.getAttribute('data-code');
+      search(el.getAttribute('data-code'));
+    });
+    document.body.appendChild(ov);
+  }
+
   function close() {
     var o = document.getElementById('lw-search-ov');
     if (o) o.remove();
@@ -42,12 +67,13 @@
       '<div style="background:#131316;border-radius:14px;max-width:720px;width:100%;padding:22px 24px;box-shadow:0 20px 60px -12px rgba(0,0,0,.4)">' +
         '<div style="display:flex;align-items:baseline;gap:10px">' +
           '<b style="font-size:18px;color:#f4f4f5">' + esc(d.code) + ' ' + esc(d.name) + '</b>' +
-          '<span style="font-size:12px;color:#a1a1aa">' + esc(d.industry || '') + ' · ' + esc(d.date || '') + '</span>' +
+          '<span style="font-size:12px;color:#a1a1aa">' + esc(d.industry || '行业未标注') + ' · ' + esc(d.date || '') + '</span>' +
           '<button onclick="document.getElementById(\'lw-search-ov\').remove()" style="margin-left:auto;border:none;background:none;font-size:20px;cursor:pointer;color:#a1a1aa">×</button></div>' +
         '<div style="margin-top:10px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">' +
           '<span class="pv-badge" style="font-weight:700;color:#ffffff;background:' + gradeCls + '">评级 ' + esc(r.grade) + ' · ' + f(r.label) + ' ' + f(r.score) + ' 分</span>' +
           poolBadges + '</div>' +
         (d.conclusion ? '<div class="pv-origin" style="margin-top:10px"><div class="pv-origin-t">综合结论</div>' + esc(d.conclusion) + '</div>' : '') +
+        ((d.data_gaps && d.data_gaps.length) ? '<div class="mini" style="margin-top:8px;color:#f2c94c">⚠ 数据缺口：' + esc(d.data_gaps.join('；')) + '</div>' : '') +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-top:12px">' +
           '<div class="v2-card" style="margin-top:0;padding:14px"><h2 style="font-size:13px">信号</h2>' +
             '<div class="mini">家族 <b>' + esc(sg.signal_family || '—') + '</b> · 信号分 <b>' + f(sg.signal_score != null ? (+sg.signal_score).toFixed(0) : null) + '</b></div>' +
@@ -77,6 +103,7 @@
     fetch('/api/stock_check?code=' + encodeURIComponent(q)).then(function (r) { return r.json(); }).then(function (d) {
       if (btn) { btn.disabled = false; btn.textContent = '搜索'; }
       if (d && d.ok) { modal(d); }
+      else if (d && d.ambiguous && (d.candidates || []).length) { picker(q, d.candidates); }
       else { alert((d && d.error) || '未找到该股票'); }
     }).catch(function (e) {
       if (btn) { btn.disabled = false; btn.textContent = '搜索'; }

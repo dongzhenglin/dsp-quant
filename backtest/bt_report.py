@@ -22,6 +22,23 @@ import pandas as pd
 BASE = Path(__file__).resolve().parent.parent
 ARCHIVE_DIR = BASE / "output" / "backtest_archive"
 
+#: 回测口径披露清单（backtest-acceptance SKILL §1/§5）——随每次归档写入 payload["caveats"]，
+#: 与 backtest/bt_runner.py 的实现一一对应（改实现必须同步改这里，防"披露与代码不一致"）。
+#: 惯例同 strategy/sim_tracks.py:282（caveats 随结果一起透出，前端/JSON 都能看到）。
+CAVEATS = [
+    "T+1：信号日 t 收盘选股 → t+1 开盘价买入（禁止当日收盘成交）",
+    "不可成交过滤（买入侧）：一字板涨停 open≈high 剔除（判据 open < high - 1e-9）",
+    "不可成交过滤（卖出侧）：跌停封死 open≈low 卖不出（判据 open > low + 1e-9 才可卖），"
+    "出场顺延到首个可卖日；与买入侧同一常量，与 execution/paper_broker.py 同判据",
+    "停牌收益按 NaN（不 ffill 硬凑）；成本＝佣金万2.6双边+印花税0.05%卖出+滑点0.1%，按换手摊入",
+    "数据边界：bars.db qfq（2019 起完整，2019 前换手类结论一律作废）；"
+    "市值 hist_mv.db（2020-06 起）；财报 finance_ts.db（PIT：ann_date 对齐）",
+    "价格口径（2026-11-21 R391）：qfq 已按除权事件重锚（2018+，249 只/249 事件），"
+    "面板走 `basis=\"preclose\"`（收益链重建，锚定区间末行）；"
+    "**重锚前后回测数字不可直接比较**——旧归档是含除权假跳空的数",
+    "成本口径（2026-11-21 R397）：按成交日分段（印花税 2023-08-28 前 0.1%/后 0.05%，过户费按沪/深/北时段；data/fee_schedule.py），`backtest.cost_model=by_date`；幸存者偏差残留约 7%",
+]
+
 
 def _annual_factor(index):
     """按 index 频率推断年化因子：日线 252，周 52，月 12，否则 252"""
@@ -37,7 +54,7 @@ def _annual_factor(index):
     return max(per_year, 1.0)
 
 
-def compute_metrics(returns: pd.Series) -> dict:
+def compute_metrics(returns: pd.Series, benchmark: pd.Series = None) -> dict:
     """标准回测指标（日/月收益序列通用）"""
     r = pd.Series(returns).astype(float).dropna()
     if len(r) == 0:
@@ -54,6 +71,33 @@ def compute_metrics(returns: pd.Series) -> dict:
     sortino = float(r.mean() / downside * np.sqrt(af)) if downside and downside > 0 else 0.0
     calmar = float(annual / abs(max_dd)) if max_dd < 0 else 0.0
     win_rate = float((r > 0).mean())
+    # ★2026-11-27 P1-3（awesome-quant 评审）：补 empyrical/fincore 风格的尾部与路径指标。
+    #   口径：VaR/CVaR 以「正数=损失」报告（取分位数的相反数）；Omega/Gain-to-Pain 阈值=0。
+    q05, q95 = float(r.quantile(0.05)), float(r.quantile(0.95))
+    var_95 = float(-q05)
+    tail = r[r <= q05]
+    cvar_95 = float(-tail.mean()) if len(tail) else 0.0
+    dd_series = (eq / eq.cummax() - 1.0)
+    ulcer = float(np.sqrt(np.mean(dd_series ** 2)))
+    pos_sum = float(r[r > 0].sum())
+    neg_sum = float(r[r < 0].sum())
+    omega = float(pos_sum / abs(neg_sum)) if neg_sum < 0 else (float("inf") if pos_sum > 0 else 1.0)
+    gain_to_pain = omega
+    tail_ratio = float(abs(q95) / abs(q05)) if abs(q05) > 0 else 0.0
+    skew = float(r.skew())
+    kurt = float(r.kurtosis())
+    bench_stats = {}
+    if benchmark is not None:
+        b = pd.Series(benchmark).astype(float).dropna()
+        b = b.reindex(r.index).dropna()
+        rr = r.reindex(b.index)
+        if len(b) >= 20 and b.std() > 0:
+            beta = float(np.cov(rr, b)[0, 1] / np.var(b, ddof=1))
+            alpha_d = float(rr.mean() - beta * b.mean())
+            te = float((rr - b).std() * np.sqrt(af))
+            ir = float((rr - b).mean() / (rr - b).std() * np.sqrt(af)) if (rr - b).std() > 0 else 0.0
+            bench_stats = {"beta": beta, "alpha_annual": float(alpha_d * af),
+                           "tracking_error": te, "information_ratio": ir}
     # 月收益聚合（用于月胜率/月度热图）
     try:
         mr = r.resample("ME").apply(lambda x: (1 + x).prod() - 1) if af > 100 else r
@@ -66,7 +110,68 @@ def compute_metrics(returns: pd.Series) -> dict:
         "best_day": float(r.max()), "worst_day": float(r.min()),
         "final_nav": float(eq.iloc[-1]),
         "monthly_win_rate": float((mr > 0).mean()) if len(mr) else 0.0,
+        # 尾部/路径/分布（新增，不覆盖既有键）
+        "var_95": var_95, "cvar_95": cvar_95, "ulcer_index": ulcer,
+        "omega": omega, "gain_to_pain": gain_to_pain, "tail_ratio": tail_ratio,
+        "skew": skew, "kurtosis": kurt, **bench_stats,
     }
+
+
+def tearsheet(returns: pd.Series, benchmark: pd.Series = None, out_path=None,
+              title: str = "回测报告") -> Path:
+    """用 quantstats 生成独立自包含 HTML tearsheet（月度热图 / 滚动 Sharpe / 回撤表）。
+
+    ★2026-11-27 P1-1（awesome-quant 评审）：`quantstats 0.0.81` 早已在 requirements 里，
+    但全仓 `import quantstats` 命中 0 —— 本函数把它接上；与 `render_html()`（自带 plotly）并存。
+
+    ★**必须走子进程**（不是洁癖）：本机实测 quantstats 0.0.81 + pandas 2.x 有一个**进程内状态**
+    缺陷 —— 先跑一次「不带 benchmark」的 html，再跑「带 benchmark」的会抛
+    `ValueError: The truth value of a Series is ambiguous`（`reports.metrics()` 的 `replace` 在
+    含 Series 单元格的空白行上炸）。子进程每次都是干净解释器 ⇒ 顺序无关、结果稳定。
+    """
+    import subprocess
+    import sys
+    import uuid
+
+    r = pd.Series(returns).astype(float).dropna()
+    if len(r) < 30:
+        raise ValueError("tearsheet 至少需要 30 个收益点（当前 %d）" % len(r))
+    if not isinstance(r.index, pd.DatetimeIndex):
+        r.index = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=len(r))
+    out = Path(out_path) if out_path else (
+        ARCHIVE_DIR / "tearsheets" / ("tearsheet_%s.html" % pd.Timestamp.now().strftime("%Y%m%d_%H%M%S")))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tag = uuid.uuid4().hex[:8]
+    tmp_r = out.parent / ("._ts_r_%s.csv" % tag)
+    tmp_b = out.parent / ("._ts_b_%s.csv" % tag)
+    try:
+        r.rename("ret").to_csv(tmp_r, index_label="date")
+        bench = None
+        if benchmark is not None:
+            b = pd.Series(benchmark).astype(float).dropna()
+            if len(b) >= 30:
+                if not isinstance(b.index, pd.DatetimeIndex):
+                    b.index = pd.bdate_range(end=pd.Timestamp.today().normalize(), periods=len(b))
+                b = b.reindex(r.index).fillna(0.0)
+                b.rename("bench").to_csv(tmp_b, index_label="date")
+                bench = tmp_b
+        cmd = [sys.executable, "-m", "backtest._tearsheet_cli",
+               "--returns", str(tmp_r), "--out", str(out), "--title", str(title)]
+        if bench is not None:
+            cmd += ["--benchmark", str(bench)]
+        p = subprocess.run(cmd, cwd=str(BASE), capture_output=True, text=True, timeout=180)
+        if p.returncode != 0:
+            tail = (p.stderr or p.stdout or "").strip()[-400:]
+            raise RuntimeError("quantstats 子进程失败 rc=%s：%s" % (p.returncode, tail))
+    finally:
+        for f in (tmp_r, tmp_b):
+            try:
+                f.unlink()
+            except Exception:                                    # noqa: BLE001
+                pass
+    if not out.exists() or out.stat().st_size < 1024:
+        raise RuntimeError("quantstats 未产出有效 HTML：%s" % out)
+    return out
 
 
 def _series_to_records(returns: pd.Series) -> list:
@@ -128,8 +233,27 @@ margin:0;padding:20px}}.wrap{{max-width:1100px;margin:0 auto}}</style></head><bo
 <div style="display:flex;flex-wrap:wrap;margin:12px 0">{cards}</div>
 {fig.to_html(full_html=False, include_plotlyjs='inline')}
 <div style="color:#6b7280;font-size:12px;margin-top:10px">回测含成本、非实盘；仅供研究，不构成投资建议。
+不可成交过滤：买入侧一字板涨停（open≈high）已剔除 ｜ 卖出侧跌停封死（open≈low）不可卖、出场顺延到首个可卖日。
 样本 {metrics.get('n_days', 0)} 日 · 生成 {time.strftime('%Y-%m-%d %H:%M:%S')}</div></div></body></html>"""
     return html
+
+
+def grade_verdict(metrics: dict) -> str:
+    """结论分级（backtest-acceptance 定稿口径 §4，全项目统一入口）：
+      ✅ 有效 = 年化 > 0 **且** 夏普 > 0.5
+      🟡 观察 = 年化 > 0 但夏普 ≤ 0.5（或指标缺失/样本不足）
+      ❌ 无效 = 年化 ≤ 0（存在前视/口径违规时由调用方显式传入"无效"）
+    旧口径 `年化 >= 0 → 有效` 会让年化=0 的样本被判有效，已废弃。"""
+    m = metrics or {}
+    ann = m.get("annual_return")
+    sh = m.get("sharpe")
+    if ann is None:
+        return "观察"
+    if ann > 0 and (sh is not None and sh > 0.5):
+        return "有效"
+    if ann > 0:
+        return "观察"
+    return "无效"
 
 
 def archive(returns: pd.Series, params: dict = None, metrics: dict = None,
@@ -142,7 +266,7 @@ def archive(returns: pd.Series, params: dict = None, metrics: dict = None,
       {name}_{YYYYMMDD_HHMM}.{json,html}
       name = 主题 slug（如 growth_cap_beta / tech3_3factor / amihud）
       category = 类型（复刻/策略/因子/探索/验收），factors = 因子列表（筛选用）
-      verdict = 有效/无效（默认按年化收益正负自动判：≥0 有效，<0 无效）
+      verdict = 有效/观察/无效（默认按 grade_verdict 自动判：年化>0 且夏普>0.5 才是有效）
     """
     out_dir = Path(out_dir) if out_dir else ARCHIVE_DIR
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -151,13 +275,14 @@ def archive(returns: pd.Series, params: dict = None, metrics: dict = None,
     ts = time.strftime("%Y%m%d_%H%M%S")
     stem = f"{name}_{ts}"
     title = params.get("name", name) if params else name
-    verdict = verdict or ("有效" if (metrics.get("annual_return") or 0) >= 0 else "无效")
+    verdict = verdict or grade_verdict(metrics)
 
     payload = {
         "name": name, "title": title, "category": category, "verdict": verdict,
         "factors": factors or [], "strategy": (params or {}).get("strategy", ""),
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "params": params or {}, "metrics": metrics,
+        "caveats": list(CAVEATS),          # ★口径披露清单（含买入侧一字板 + 卖出侧跌停封死）
         "returns": _series_to_records(r),
         "benchmark": _series_to_records(pd.Series(benchmark)) if benchmark is not None else [],
     }
@@ -182,12 +307,13 @@ def save_latest(key: str, returns: pd.Series, params: dict = None, metrics: dict
     r = pd.Series(returns).astype(float).dropna()
     metrics = metrics or compute_metrics(r)
     title = params.get("name", key) if params else key
-    verdict = verdict or ("有效" if (metrics.get("annual_return") or 0) >= 0 else "无效")
+    verdict = verdict or grade_verdict(metrics)
     payload = {
         "name": key, "title": title, "category": category, "verdict": verdict,
         "factors": factors or [], "strategy": (params or {}).get("strategy", ""),
         "generated_at": time.strftime("%Y-%m-%d %H:%M:%S"),
         "params": params or {}, "metrics": metrics,
+        "caveats": list(CAVEATS),          # ★口径披露清单（含买入侧一字板 + 卖出侧跌停封死）
         "returns": _series_to_records(r),
         "benchmark": _series_to_records(pd.Series(benchmark)) if benchmark is not None else [],
         "is_latest": True, "key": key,
@@ -217,7 +343,7 @@ def list_archives(out_dir: Path = None) -> dict:
                 "因子" if name.startswith("strong_") else
                 "复刻" if name.startswith("script1") else "策略")
             ann = d.get("metrics", {}).get("annual_return")
-            verdict = d.get("verdict") or ("有效" if (ann or 0) >= 0 else "无效")
+            verdict = d.get("verdict") or grade_verdict(d.get("metrics") or {})
             item = {
                 "name": name, "title": d.get("title"), "category": category,
                 "verdict": verdict, "factors": d.get("factors") or [],

@@ -88,18 +88,6 @@ TYPE_STOP_CONFIG = {
         ],
         "desc": "共识瓦解（五强命中<4）触发即卖 · 量价背离预警 · 跌破 MA20 关注",
     },
-    "event": {
-        "stop_loss_pct": 0.06,           # 事件短促，止损收紧
-        "time_stop_weeks": 4,            # 事件 1 月不兑现 → 走人
-        "time_stop_min_gain": 0.0,
-        "max_drawdown_pct": 0.10,
-        "trailing_ma": None,
-        "logic_fail_rules": [
-            {"name": "资金流逆转", "rule": "行业资金流连续 3 日净流出", "action": "卖出"},
-            {"name": "事件兑现", "rule": "政策/事件落地后冲高回落", "action": "止盈卖出"},
-        ],
-        "desc": "6% 硬止损（事件短促）+ 资金流逆转止损 + 4 周时间止损",
-    },
     "breakout": {
         "stop_loss_pct": 0.10,           # ★用户指定：突破股强制止损可放宽（波动大）
         "time_stop_weeks": 4,            # 突破 4 周不涨 → 假突破嫌疑
@@ -197,7 +185,11 @@ if __name__ == "__main__":
     for ot in ["value", "revalue", "quality_gap", "pv_consensus", "event", "breakout", "reversal"]:
         p = type_stop_plan(ot, score=75)
         print(f"\n[{ot}] {p['desc']}")
-        print(f"  硬止损 {p['stop_loss_pct']:.0%} | 时间 {p['time_stop_weeks']}周 | "
-              f"最大回撤 {p['max_drawdown_pct']:.0%} | 移动均线 {p['trailing_ma']}")
+        # ★无硬止损/无回撤线的类型 stop_loss_pct / max_drawdown_pct 为 None，
+        #   直接 :.0% 会 TypeError（父块 __main__ 冒烟自测必崩）→ 显式渲染为「无」
+        _sl = f"{p['stop_loss_pct']:.0%}" if p["stop_loss_pct"] is not None else "无"
+        _mdd = f"{p['max_drawdown_pct']:.0%}" if p["max_drawdown_pct"] is not None else "无"
+        print(f"  硬止损 {_sl} | 时间 {p['time_stop_weeks']}周 | "
+              f"最大回撤 {_mdd} | 移动均线 {p['trailing_ma']}")
         for r in p["logic_fail_rules"]:
             print(f"  失效止损: {r['name']} → {r['rule']}（{r['action']}）")

@@ -1,0 +1,568 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 执行</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  .ex-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:24px; margin-top:14px; }
+  .ex-kv { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:12px; }
+  .ex-kv dt { color:var(--muted); white-space:nowrap; }
+  .ex-kv dd { margin:0; font-variant-numeric:tabular-nums; }
+  .ex-flag { display:inline-block; padding:2px 8px; border-radius:10px; font-size:11px; margin:2px 6px 2px 0; border:1px solid #3a3a44; }
+  .ex-flag.on { color:var(--red); border-color:rgba(192,57,43,.55); }
+  .ex-flag.off { color:var(--green); border-color:rgba(15,110,86,.55); }
+  .ex-flag.warn { color:var(--gold); border-color:rgba(212,168,67,.55); }
+  .ex-tag { display:inline-block; padding:1px 7px; border-radius:9px; font-size:11px; border:1px solid #3a3a44; color:#a1a1aa; }
+  .ex-tag.ok { color:var(--red); border-color:rgba(192,57,43,.5); }
+  .ex-tag.bad { color:var(--green); border-color:rgba(15,110,86,.5); }
+  .ex-tag.warn { color:var(--gold); border-color:rgba(212,168,67,.5); }
+  .ex-details summary { cursor:pointer; color:#d4d4d8; font-size:12px; padding:4px 0; }
+  .ex-details[open] summary { margin-bottom:6px; }
+  .ex-rule { font-size:11px; color:#a1a1aa; line-height:1.7; }
+</style>
+</head>
+<body>
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h"><span class="bar"></span><h1>执行</h1>
+    <span class="sub" id="ex-sub">委托 · 持仓止损 · 告警 · 券商适配</span>
+    <button id="ex-refresh" class="v2-btn v2-btn-ghost" style="margin-left:auto">刷新</button>
+  </div>
+
+  <div id="ex-banner"></div>
+
+  <!-- 总览 KPI -->
+  <div class="ex-grid v2-kpi anim-fade-in-up anim-stagger" id="ex-kpi">
+    <div class="v2-card anim-shimmer" style="height:96px"></div>
+    <div class="v2-card anim-shimmer" style="height:96px"></div>
+    <div class="v2-card anim-shimmer" style="height:96px"></div>
+    <div class="v2-card anim-shimmer" style="height:96px"></div>
+  </div>
+
+  <!-- Tab -->
+  <div class="v2-card anim-fade-in-up d1" style="margin-top:14px">
+    <div id="ex-tabs" style="display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px"></div>
+    <div id="ex-body"><div class="mini" style="opacity:.6">加载中…</div></div>
+  </div>
+
+  <!-- 安全开关 + 派单约定（折叠） -->
+  <div class="v2-card anim-fade-in-up d2" style="margin-top:14px">
+    <details class="ex-details">
+      <summary>安全开关 · 派单约定 · 生命周期（点开）</summary>
+      <div id="ex-safe"></div>
+    </details>
+  </div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/search.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  LW.sidebar.render('sidebar', {active: 'execution'});
+  var R = LW.render;
+
+  var TABS = [
+    {id: 'positions', label: '持仓止损', url: '/api/live/execution_positions'},
+    {id: 'orders',    label: '委托流水', url: '/api/live/execution_orders'},
+    {id: 'alerts',    label: '告警',     url: '/api/live/execution_alerts'},
+    {id: 'policies',  label: '止损方案', url: '/api/live/execution_enums'},
+    {id: 'manual',    label: '手工操作', url: null}   /* 写操作：不走缓存 GET，单独渲染 */
+  ];
+  var active = 'positions';
+  var ENUMS = {stop_states: {}, price_types: {}};
+  var WRITE_OPS = {enabled: false};   /* 来自 /api/live/execution 的 write_ops */
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+  function stopStateCN(k) { return (ENUMS.stop_states || {})[k] || R.esc(R._f(k)); }
+  function badge(text, cls) { return '<span class="ex-tag ' + (cls || '') + '">' + esc(text) + '</span>'; }
+
+  // ---- 横幅：schema 校验 / 错误 / 关键安全提示 ----
+  function banner(html) {
+    var box = document.getElementById('ex-banner');
+    if (!html) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="v2-card anim-fade-in-up" style="margin-top:12px;border-color:rgba(212,168,67,.4)">' + html + '</div>';
+  }
+  function checkSchema(d) {
+    if (d && d.schema_version && d.schema_version !== '1.0') {
+      banner('<div class="mini">数据接口版本变更（<b>' + esc(d.schema_version) + '</b>），页面显示可能不完整，请刷新或升级页面。</div>');
+      return false;
+    }
+    return true;
+  }
+
+  // ---- KPI ----
+  function renderKpi(ov) {
+    var s = (ov && ov.safety) || {};
+    var stats = (ov && ov.stats) || {};
+    var stops = (ov && ov.stops) || {};
+    var kpis = [
+      {t: '执行层开关', v: s.enabled ? '已开启' : '未开启',
+       c: s.enabled ? 'var(--red)' : 'var(--muted)',
+       sub: '券商：' + R.esc(R._f(s.broker))},
+      {t: '止损监控', v: R.esc(R._f(stops.n, 0)) + ' 只',
+       c: 'var(--navy2)',
+       sub: '监控中 ' + R.esc(R._f((stops.by_state || {}).watching, 0)) + ' · 待重试 ' + R.esc(R._f((stops.by_state || {}).retry_pending, 0))},
+      {t: '未决告警', v: R.esc(R._f((ov || {}).alerts_open, 0)),
+       c: ((ov || {}).alerts_critical || 0) > 0 ? 'var(--red)' : 'var(--muted)',
+       sub: 'critical ' + R.esc(R._f((ov || {}).alerts_critical, 0))},
+      {t: '委托累计', v: R.esc(R._f(stats.orders, 0)),
+       c: 'var(--navy2)',
+       sub: '在途 ' + R.esc(R._f(stats.orders_open, 0)) + ' · 计划 ' + R.esc(R._f(stats.plans, 0))}
+    ];
+    R.mount('ex-kpi', kpis.map(function (k, i) {
+      return '<div class="v2-card anim-hover-lift" style="--stagger-index:' + i + '">' +
+        '<div class="mini" style="color:var(--muted)">' + esc(k.t) + '</div>' +
+        '<div style="font-size:28px;font-weight:600;font-variant-numeric:tabular-nums;color:' + k.c + ';line-height:1.25">' + esc(k.v) + '</div>' +
+        '<div class="mini" style="color:var(--muted)">' + esc(k.sub) + '</div>' +
+        '</div>';
+    }).join(''));
+  }
+
+  function renderSafe(ov) {
+    var s = (ov && ov.safety) || {};
+    var d = (ov && ov.dispatch) || {};
+    var lc = (ov && ov.lifecycle) || {};
+    function flag(name, on, warn) {
+      var cls = warn ? 'warn' : (on ? 'on' : 'off');
+      return '<span class="ex-flag ' + cls + '">' + esc(name) + '：' + (on ? '是' : '否') + '</span>';
+    }
+    var html = '<div style="margin-bottom:10px">' +
+      flag('执行层已开启', !!s.enabled) +
+      flag('实盘二次确认口令', !!s.live_confirm_token_set) +
+      flag('模拟盘 T+1 校验', !!s.paper_enforce_t1) +
+      flag('行情特征层', !!s.features_enabled) +
+      flag('止损要求成本价', !!s.stop_require_entry) +
+      '<span class="ex-flag warn">止损失败策略：' + esc(R._f(s.stop_on_exit_failure, 'retry')) + '</span>' +
+      '</div>';
+
+    // 行情新鲜度：所用口径落后会让市价单被拒，必须提前可见
+    var fr = (ov && ov.data_freshness) || {};
+    var adjs = fr.adjusts || {};
+    var adjRows = Object.keys(adjs).sort().map(function (k) {
+      var isUsed = (k === fr.used_adjust);
+      return '<dt>' + esc(k) + (isUsed ? '（当前使用）' : '') + '</dt><dd>' +
+        esc(R._f(adjs[k])) + '</dd>';
+    }).join('');
+    if (fr.used_adjust) {
+      html += '<div style="margin-bottom:10px">' +
+        (fr.stale
+          ? '<span class="ex-flag warn">行情口径 ' + esc(fr.used_adjust) + ' 最新 ' + esc(R._f(fr.used_date)) +
+            '，已超过 ' + R.esc(R._f(fr.max_staleness_days)) + ' 天 → 市价单会被拒绝</span>'
+          : '<span class="ex-flag off">行情口径 ' + esc(fr.used_adjust) + ' 最新 ' + esc(R._f(fr.used_date)) + '（新鲜）</span>') +
+        '</div>';
+      html += '<details class="ex-details" style="margin-bottom:10px"><summary>各复权口径最新交易日</summary>' +
+        '<dl class="ex-kv">' + (adjRows || '<dt>—</dt><dd>—</dd>') + '</dl></details>';
+    }
+    html += '<div class="ex-grid">' +
+      '<div><div class="mini" style="color:var(--muted);margin-bottom:6px">派单（双通道）</div><dl class="ex-kv">' +
+      '<dt>下单队列上限</dt><dd>' + R.esc(R._f(d.order_lane_maxsize)) + '</dd>' +
+      '<dt>撤单队列上限</dt><dd>' + R.esc(R._f(d.cancel_lane_maxsize)) + '</dd>' +
+      '<dt>下单节流</dt><dd>' + R.esc(R._f(d.submit_interval_ms)) + ' ms（单线程串行）</dd>' +
+      '<dt>撤单节流</dt><dd>' + R.esc(R._f(d.cancel_interval_ms)) + ' ms（独立通道）</dd>' +
+      '</dl></div>' +
+      '<div><div class="mini" style="color:var(--muted);margin-bottom:6px">订单生命周期</div><dl class="ex-kv">' +
+      '<dt>超时自动撤单</dt><dd>' + R.esc(R._f(lc.pending_cancel_after_seconds)) + ' 秒</dd>' +
+      '<dt>对账周期</dt><dd>' + R.esc(R._f(lc.reconcile_interval_seconds)) + ' 秒</dd>' +
+      '<dt>最大撤单次数</dt><dd>' + R.esc(R._f(lc.max_cancel_attempts)) + '</dd>' +
+      '</dl></div>' +
+      '<div><div class="mini" style="color:var(--muted);margin-bottom:6px">数据来源</div><dl class="ex-kv">' +
+      '<dt>配置文件</dt><dd style="word-break:break-all">' + esc(R._f((ov || {}).config_path)) + '</dd>' +
+      '<dt>状态库</dt><dd>' + esc(R._f(((ov || {}).stats || {}).db_path)) + '</dd>' +
+      '</dl></div></div>';
+    R.mount('ex-safe', html);
+  }
+
+  // ---- 持仓止损 ----
+  function renderPositions(d) {
+    if (!d || !d.ok) { R.mount('ex-body', emptyBox('持仓数据不可用', d && d.error)); return; }
+    var parts = [];
+    if (d.note) parts.push('<div class="mini" style="color:var(--gold);margin-bottom:8px">' + esc(d.note) + '</div>');
+    var cash = d.cash || {};
+    parts.push('<div class="mini" style="color:var(--muted);margin-bottom:10px">账户 <b>' + esc(R._f(d.account)) +
+      '</b> · 现金 <b>' + R.esc(R._f(cash.cash)) + '</b> · 初始 <b>' + R.esc(R._f(cash.initial)) + '</b>' +
+      ' · 共 <b>' + R.esc(R._f(d.n, 0)) + '</b> 个持仓' +
+      ' · 账本 <b>' + esc(R._f(d.paper_db)) + '</b></div>');
+
+    var rows = (d.items || []).map(function (it) {
+      var st = it.stop || {};
+      var reg = !!st.registered;
+      var pol = it.policy || {};
+      var skip = st.last_skip_reason || '';
+      var badgeHtml = reg
+        ? badge(stopStateCN(st.state), st.state === 'watching' ? 'ok'
+                : (st.state === 'needs_manual' ? 'bad' : 'warn'))
+        : badge('未挂止损', 'bad');
+      var attempts = parseInt(st.exit_attempts || 0, 10);
+      var attemptHtml = attempts > 0
+        ? '<span class="ex-tag warn">卖出尝试 ' + attempts + '</span>' : '';
+      var skipHtml = skip ? '<div class="ex-rule" style="color:var(--gold)">未生效规则：' + esc(skip) + '</div>' : '';
+      var errHtml = st.last_error ? '<div class="ex-rule" style="color:var(--green)">最近错误：' + esc(st.last_error) + '</div>' : '';
+      return '<tr>' +
+        '<td><b>' + esc(it.code) + '</b><div class="mini" style="color:var(--muted)">' + esc(R._f(it.entry_date)) + '</div></td>' +
+        '<td class="td-num-r">' + R.esc(R._f(it.qty)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(it.avg_cost)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(st.entry_price)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(st.peak_price)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(st.pivot_price)) + '</td>' +
+        '<td>' + (st.otype ? '<span class="' + R.otypeClass(st.otype) + '">' + esc(R.otypeCN(st.otype)) + '</span>' : '—') + '</td>' +
+        '<td>' + badgeHtml + attemptHtml + '</td>' +
+        '<td>' + esc(R._f(pol.summary, '—')) + skipHtml + errHtml + '</td>' +
+        '</tr>';
+    }).join('');
+
+    parts.push(R.table(
+      ['标的', '数量', '成本', '止损成本价', '最高价', '突破点', '机会类型', '止损状态', '生效规则'],
+      rows, '暂无持仓（模拟盘尚未产生成交）'));
+
+    if (d.orphan_n > 0) {
+      var orows = (d.orphans || []).map(function (o) {
+        return '<tr><td><b>' + esc(o.code) + '</b></td><td>' + esc(R._f(o.state)) + '</td><td>' +
+          esc(R._f(o.otype)) + '</td><td class="td-num-r">' + R.esc(R._f(o.entry_price)) + '</td>' +
+          '<td class="td-num-r">' + R.esc(R._f(o.qty)) + '</td></tr>';
+      }).join('');
+      parts.push('<div style="margin-top:14px"><div class="mini" style="color:var(--gold);margin-bottom:6px">' +
+        '⚠️ 无对应持仓的止损监控 ' + d.orphan_n + ' 条（可能已清仓但监控残留，建议核对）</div>' +
+        R.table(['标的', '状态', '机会类型', '止损成本价', '数量'], orows, '无') + '</div>');
+    }
+    R.mount('ex-body', parts.join(''));
+  }
+
+  // ---- 委托流水 ----
+  function renderOrders(d) {
+    if (!d || !d.ok) { R.mount('ex-body', emptyBox('委托数据不可用', d && d.error)); return; }
+    var byStatus = d.by_status || {};
+    var chips = Object.keys(byStatus).sort().map(function (k) {
+      var cls = (k === 'filled') ? 'ok' : (k === 'rejected' ? 'bad' : 'warn');
+      return badge(k + ' ' + byStatus[k], cls);
+    }).join(' ');
+    var rows = (d.items || []).map(function (o) {
+      var cls = (o.status === 'filled') ? 'ok' : (o.status === 'rejected' ? 'bad' : 'warn');
+      return '<tr>' +
+        '<td>' + esc(R._f(o.updated_at)) + '</td>' +
+        '<td><b>' + esc(o.code) + '</b></td>' +
+        '<td>' + esc(o.side === 'buy' ? '买' : (o.side === 'sell' ? '卖' : R.esc(R._f(o.side)))) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(o.qty)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(o.filled_qty)) + '</td>' +
+        '<td class="td-num-r">' + R.esc(R._f(o.filled_price)) + '</td>' +
+        '<td>' + badge(o.status, cls) + '</td>' +
+        '<td>' + R.esc(R._f(o.cancel_attempts, 0)) + '</td>' +
+        '<td class="mini" style="color:var(--muted)">' + esc(R._f(o.last_error, '')) + '</td>' +
+        '</tr>';
+    }).join('');
+    R.mount('ex-body',
+      '<div style="margin-bottom:10px">' + (chips || '<span class="mini" style="color:var(--muted)">暂无委托</span>') + '</div>' +
+      R.table(['更新时间', '标的', '方向', '委托量', '成交量', '成交价', '状态', '撤单次数', '备注'],
+              rows, '暂无委托记录'));
+  }
+
+  // ---- 告警 ----
+  function renderAlerts(d) {
+    if (!d || !d.ok) { R.mount('ex-body', emptyBox('告警数据不可用', d && d.error)); return; }
+    var parts = [];
+    parts.push('<div class="mini" style="color:var(--muted);margin-bottom:10px">未决 <b>' +
+      R.esc(R._f(d.open_n, 0)) + '</b> 条 · 其中 critical <b>' + R.esc(R._f(d.critical_n, 0)) + '</b> 条</div>');
+    var rows = (d.open_items || []).map(function (a) {
+      var lv = String(a.level || '');
+      var cls = lv === 'critical' ? 'bad' : (lv === 'error' ? 'warn' : '');
+      return '<tr>' +
+        '<td>' + esc(R._f(a.ts)) + '</td>' +
+        '<td>' + badge(lv, cls) + '</td>' +
+        '<td>' + esc(R._f(a.kind)) + '</td>' +
+        '<td>' + esc(R._f(a.code, '')) + '</td>' +
+        '<td class="mini">' + esc(R._f(a.message, '')) + '</td>' +
+        '</tr>';
+    }).join('');
+    parts.push(R.table(['时间', '级别', '类型', '标的', '说明'], rows,
+      '暂无未决告警（正常）'));
+    if ((d.recent_n || 0) > (d.open_n || 0)) {
+      var hrows = (d.recent_items || []).map(function (a) {
+        return '<tr><td>' + esc(R._f(a.ts)) + '</td><td>' + esc(R._f(a.level)) + '</td><td>' +
+          esc(R._f(a.kind)) + '</td><td>' + esc(R._f(a.code, '')) + '</td><td class="mini">' +
+          esc(R._f(a.message, '')) + '</td></tr>';
+      }).join('');
+      parts.push('<div style="margin-top:14px"><details class="ex-details"><summary>历史告警（含已解决）</summary>' +
+        R.table(['时间', '级别', '类型', '标的', '说明'], hrows, '无') + '</details></div>');
+    }
+    R.mount('ex-body', parts.join(''));
+  }
+
+  // ---- 止损方案表（枚举动态下发） ----
+  function renderPolicies(d) {
+    if (!d || !d.ok) { R.mount('ex-body', emptyBox('枚举数据不可用', d && d.error)); return; }
+    var rows = (d.policies || []).map(function (p) {
+      var man = (p.manual_review || []).length;
+      var ina = (p.inactive || []).length;
+      var detail = [];
+      if (man) detail.push('<details class="ex-details"><summary>待人工/离线复核 ' + man + ' 条</summary><div class="ex-rule">' +
+        (p.manual_review || []).map(function (s) { return '· ' + esc(s); }).join('<br>') + '</div></details>');
+      if (ina) detail.push('<details class="ex-details"><summary>不参与自动判定 ' + ina + ' 条</summary><div class="ex-rule">' +
+        (p.inactive || []).map(function (s) { return '· ' + esc(s); }).join('<br>') + '</div></details>');
+      return '<tr>' +
+        '<td><span class="' + R.otypeClass(p.otype) + '">' + esc(R.otypeCN(p.otype)) + '</span></td>' +
+        '<td>' + esc(R._f(p.summary)) + '</td>' +
+        '<td class="mini" style="color:var(--muted)">' + esc(R._f(p.desc)) + '</td>' +
+        '<td>' + (detail.join('') || '<span class="mini" style="color:var(--muted)">—</span>') + '</td>' +
+        '</tr>';
+    }).join('');
+    R.mount('ex-body',
+      '<div class="mini" style="color:var(--muted);margin-bottom:10px">未指定机会类型时的兜底方案：<b>' +
+      esc(R._f(d.default_stop_policy)) + '</b>（枚举由 <code>/api/live/execution_enums</code> 动态下发，新增类型页面自动出现）</div>' +
+      R.table(['机会类型', '实际生效规则', '方案说明', '不可自动判定项'], rows, '暂无方案'));
+  }
+
+  function emptyBox(title, err) {
+    return '<div class="lw-empty"><b>' + esc(title) + '</b>' +
+      (err ? '<div class="mini" style="color:var(--muted);margin-top:6px">' + esc(err) + '</div>' : '') + '</div>';
+  }
+
+  // ---- 手工操作（写操作） ----
+  /* 全部写操作都是 fail-closed：
+     - 「预览」= dry_run，任何情况下都可用，只校验与回显，不碰券商
+     - 「执行」需要二次确认值；下单/撤单还要求后端 enabled=true */
+  function confirmVal() {
+    var el = document.getElementById('mf-confirm');
+    return el ? el.value : '';
+  }
+  function showResult(d) {
+    var el = document.getElementById('mf-result');
+    if (!el) return;
+    var ok = d && d.ok;
+    var col = ok ? 'var(--red)' : 'var(--green)';
+    el.innerHTML = '<div class="mini" style="color:' + col + ';font-weight:600;margin-bottom:6px">' +
+      (ok ? '成功' : '被拒绝 / 失败') + (d && d.dry_run ? '（预览，未执行）' : '') + '</div>' +
+      '<pre style="white-space:pre-wrap;font-size:11px;color:#d4d4d8;margin:0">' +
+      esc(JSON.stringify(d, null, 2)) + '</pre>';
+  }
+  function post(path, body, btn) {
+    var orig = btn ? btn.textContent : '';
+    if (btn) { btn.disabled = true; btn.textContent = '提交中…'; }
+    body.confirm = confirmVal();
+    return LW.api.post(path, body).then(function (d) {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+      showResult(d);
+      return d;
+    }).catch(function (e) {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+      showResult({ok: false, error: String(e)});
+    });
+  }
+  function field(id, label, ph, val) {
+    return '<label style="display:block;margin:0 0 8px"><span class="mini" style="color:var(--muted)">' +
+      esc(label) + '</span><input id="' + id + '" placeholder="' + esc(ph || '') +
+      '" value="' + esc(val || '') + '" style="width:100%;margin-top:2px"></label>';
+  }
+  function renderManual() {
+    var otypeOpts = ['<option value="">（不指定）</option>'].concat(
+      (ENUMS.otypes || []).map(function (o) {
+        return '<option value="' + esc(o) + '">' + esc(R.otypeCN(o)) + '</option>';
+      })).join('');
+    var ptOpts = Object.keys(ENUMS.price_types || {}).map(function (k) {
+      return '<option value="' + esc(k) + '"' + (k === '1' ? ' selected' : '') + '>' +
+        esc(k + ' = ' + ENUMS.price_types[k]) + '</option>';
+    }).join('');
+    var gate = WRITE_OPS.enabled
+      ? '<div class="ex-flag on">执行层已开启，写操作可用</div>'
+      : '<div class="ex-flag off">执行层未开启（enabled=false）——下单/撤单会被拒绝；预览仍可用</div>';
+
+    R.mount('ex-body',
+      '<div style="margin-bottom:12px">' + gate +
+      '<div class="ex-flag ' + (WRITE_OPS.paper_sandbox ? 'warn' : '') + '">' +
+      (WRITE_OPS.paper_sandbox ? '沙箱模拟盘已启用（paper.db_path 非空）' : '当前写入的是模拟盘账本 paper.db') +
+      '</div>' +
+      '<div class="ex-flag warn">二次确认：' +
+      (WRITE_OPS.confirm_mode === 'token' ? '需填 live_confirm_token' : '需填 confirm') + '</div></div>' +
+
+      '<label style="display:block;margin:0 0 12px"><span class="mini" style="color:var(--muted)">' +
+      '二次确认值 ' + (WRITE_OPS.confirm_mode === 'token' ? '（live_confirm_token）' : '（填 confirm）') +
+      '</span><input id="mf-confirm" placeholder="' + (WRITE_OPS.confirm_mode === 'token' ? '口令' : 'confirm') +
+      '" style="width:280px;margin-top:2px"></label>' +
+
+      '<div class="ex-grid" style="align-items:start">' +
+
+      '<div class="v2-card"><div style="font-weight:600;margin-bottom:8px">手工下单</div>' +
+      field('mf-code', '股票代码', '600519 或 600519.SH') +
+      '<label style="display:block;margin:0 0 8px"><span class="mini" style="color:var(--muted)">方向</span>' +
+      '<select id="mf-side" style="width:100%;margin-top:2px"><option value="buy">买入</option>' +
+      '<option value="sell">卖出</option></select></label>' +
+      field('mf-qty', '数量（买方须 100 整数倍）', '200', '100') +
+      '<label style="display:block;margin:0 0 8px"><span class="mini" style="color:var(--muted)">价格类型</span>' +
+      '<select id="mf-pt" style="width:100%;margin-top:2px">' + ptOpts + '</select></label>' +
+      field('mf-price', '限价（价格类型为 0 时必填）') +
+      '<label style="display:block;margin:0 0 8px"><span class="mini" style="color:var(--muted)">机会类型（决定成交后挂哪套止损）</span>' +
+      '<select id="mf-otype" style="width:100%;margin-top:2px">' + otypeOpts + '</select></label>' +
+      field('mf-pivot', '突破点（breakout 类必填，否则该条止损不生效）') +
+      '<button class="v2-btn" id="mf-order-preview">预览（dry_run）</button> ' +
+      '<button class="v2-btn" id="mf-order-exec">执行下单</button></div>' +
+
+      '<div class="v2-card"><div style="font-weight:600;margin-bottom:8px">撤单</div>' +
+      field('mf-cancel-cid', 'client_order_id', '从「委托流水」复制') +
+      '<button class="v2-btn" id="mf-cancel-preview">预览（dry_run）</button> ' +
+      '<button class="v2-btn" id="mf-cancel-exec">执行撤单</button>' +
+      '<div style="font-weight:600;margin:16px 0 8px">止损监控</div>' +
+      field('mf-stop-code', '股票代码', '600519.SH') +
+      field('mf-stop-entry', '成本价（必填，缺失会拒绝）') +
+      field('mf-stop-qty', '数量', '100') +
+      field('mf-stop-date', '入场日期', 'YYYY-MM-DD') +
+      '<button class="v2-btn" id="mf-stop-reg">注册/更新</button> ' +
+      '<button class="v2-btn v2-btn-ghost" id="mf-stop-disarm" title="解除后该标的失去自动保护">解除</button> ' +
+      '<button class="v2-btn v2-btn-ghost" id="mf-stop-enable">恢复</button></div>' +
+
+      '</div>' +
+
+      '<div class="v2-card" style="margin-top:14px"><div class="mini" style="color:var(--muted);margin-bottom:6px">' +
+      '结果</div><div id="mf-result" class="mini" style="opacity:.6">尚未提交</div></div>');
+
+    function orderBody() {
+      return {
+        code: document.getElementById('mf-code').value,
+        side: document.getElementById('mf-side').value,
+        qty: document.getElementById('mf-qty').value,
+        price_type: parseInt(document.getElementById('mf-pt').value, 10),
+        price: document.getElementById('mf-price').value || null,
+        otype: document.getElementById('mf-otype').value,
+        pivot_price: document.getElementById('mf-pivot').value || null
+      };
+    }
+    function bind(id, fn) {
+      var b = document.getElementById(id);
+      if (b) b.addEventListener('click', function () { fn(b); });
+    }
+    bind('mf-order-preview', function (b) {
+      var body = orderBody(); body.dry_run = true;
+      post('/api/execution/order', body, b);
+    });
+    bind('mf-order-exec', function (b) {
+      if (!confirm('确认提交这笔委托？将真实写入模拟盘账本。')) return;
+      post('/api/execution/order', orderBody(), b);
+    });
+    bind('mf-cancel-preview', function (b) {
+      post('/api/execution/cancel',
+           {client_order_id: document.getElementById('mf-cancel-cid').value, dry_run: true}, b);
+    });
+    bind('mf-cancel-exec', function (b) {
+      if (!confirm('确认对该委托发起撤单？')) return;
+      post('/api/execution/cancel',
+           {client_order_id: document.getElementById('mf-cancel-cid').value}, b);
+    });
+    bind('mf-stop-reg', function (b) {
+      post('/api/execution/stop_register', {
+        code: document.getElementById('mf-stop-code').value,
+        entry_price: document.getElementById('mf-stop-entry').value,
+        qty: document.getElementById('mf-stop-qty').value,
+        entry_date: document.getElementById('mf-stop-date').value,
+        otype: document.getElementById('mf-otype').value
+      }, b);
+    });
+    bind('mf-stop-disarm', function (b) {
+      if (!confirm('解除后该标的将失去自动保护，确认解除？')) return;
+      post('/api/execution/stop_disarm',
+           {code: document.getElementById('mf-stop-code').value}, b);
+    });
+    bind('mf-stop-enable', function (b) {
+      post('/api/execution/stop_enable',
+           {code: document.getElementById('mf-stop-code').value}, b);
+    });
+  }
+
+  // ---- Tab 切换（每 Tab 独立 API 懒加载） ----
+  function renderTabs() {
+    R.mount('ex-tabs', TABS.map(function (t) {
+      var on = t.id === active;
+      return '<button class="v2-btn' + (on ? '' : ' v2-btn-ghost') + '" data-tab="' + t.id + '">' + esc(t.label) + '</button>';
+    }).join(''));
+    Array.prototype.forEach.call(document.querySelectorAll('#ex-tabs button'), function (b) {
+      b.addEventListener('click', function () {
+        active = b.getAttribute('data-tab');
+        renderTabs();
+        loadTab(true);
+      });
+    });
+  }
+
+  function loadTab(bypass) {
+    if (active === 'manual') {      /* 写操作 Tab 不拉 GET，直接渲染表单 */
+      R.mount('ex-body', '');
+      renderManual();
+      document.getElementById('ex-sub').textContent = '手工写操作 · fail-closed · 需二次确认';
+      return;
+    }
+    var t = TABS.filter(function (x) { return x.id === active; })[0];
+    if (!t || !t.url) return;
+    R.mount('ex-body', '<div class="mini" style="opacity:.6">加载中…</div>');
+    LW.api.get(t.url, { bypass: !!bypass }).then(function (d) {
+      if (!checkSchema(d)) return;
+      if (active === 'positions') renderPositions(d);
+      else if (active === 'orders') renderOrders(d);
+      else if (active === 'alerts') renderAlerts(d);
+      else renderPolicies(d);
+      document.getElementById('ex-sub').textContent =
+        '数据时间 ' + R.esc(R._f(d.ts)) + ' · 委托 · 持仓止损 · 告警 · 券商适配';
+    }).catch(function (e) {
+      R.mount('ex-body', emptyBox('加载失败', String(e)));
+    });
+  }
+
+  function loadOverview() {
+    LW.api.get('/api/live/execution', { bypass: true }).then(function (ov) {
+      if (!checkSchema(ov)) return;
+      if (ov && ov.ok) {
+        WRITE_OPS = ov.write_ops || {enabled: false};
+        renderKpi(ov);
+        renderSafe(ov);
+        if (active === 'manual') renderManual();   /* 拿到开关状态后刷新表单 */
+      }
+      else { banner('<div class="mini">执行层总览读取失败：' + esc(R._f((ov || {}).error)) + '</div>'); }
+      // 安全提示：未开启执行层时明确说明（避免误以为在实盘）
+      if (ov && ov.ok && ov.safety && !ov.safety.enabled) {
+        banner('<div class="mini">执行层当前<b>未开启</b>（<code>config/execution.yaml</code> 的 <code>enabled: false</code>）——' +
+               '任何下单调用都会被拒绝。本页仅展示状态，不产生交易动作。</div>');
+      } else if (ov && ov.ok && ov.data_freshness && ov.data_freshness.stale) {
+        banner('<div class="mini">⚠️ 行情口径 <b>' + esc(R._f(ov.data_freshness.used_adjust)) +
+               '</b> 最新交易日为 <b>' + esc(R._f(ov.data_freshness.used_date)) +
+               '</b>，已超过陈旧度阈值（' + R.esc(R._f(ov.data_freshness.max_staleness_days)) +
+               ' 天）——<b>市价单会被拒绝</b>。请先更新行情，或改用较新的复权口径。</div>');
+      }
+    }).catch(function (e) {
+      R.mount('ex-kpi', emptyBox('总览加载失败', String(e)));
+    });
+  }
+
+  document.getElementById('ex-refresh').addEventListener('click', function () {
+    LW.api.clear();
+    loadOverview();
+    loadTab(true);
+  });
+
+  // 启动：先枚举（拿状态中文名），再总览 + 当前 Tab；30s 轮询
+  R.loadEnums().then(function (e) { ENUMS = e || {}; }).catch(function () {});
+  LW.api.get('/api/live/execution_enums').then(function (d) {
+    if (d && d.ok) { ENUMS = d; }
+    renderTabs();
+    loadOverview();
+    loadTab(false);
+  }).catch(function () {
+    renderTabs();
+    loadOverview();
+    loadTab(false);
+  });
+
+  LW.api.poll('/api/live/execution', 30, function (ov) {
+    if (ov && ov.ok) { renderKpi(ov); renderSafe(ov); }
+  });
+  setInterval(function () { loadTab(true); }, 60000);
+})();
+</script>
+
+<div class="mini" style="text-align:center;margin-top:18px;opacity:.7"><span class="dsq-brand">Deepseek HARNESS Quant</span><span style="color:var(--muted)"> · 作者：LW </span><span style="opacity:.5"> · 低频主观量化 · 宁缺毋滥</span></div>
+</body>
+</html>

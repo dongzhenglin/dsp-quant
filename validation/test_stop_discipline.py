@@ -40,6 +40,44 @@ HIGH_DD = -0.08            # 持仓期高点回撤 8%
 MIN_HOLD_DAYS = 5          # 买入 5 天内不触发 MA50 止损（防误触）
 
 
+# ★2026-10-06「成本价专批」：`bp`/`hi` 由**信号日收盘**改为**建仓日(T+1)开盘** —— 与成交价**同源**。
+#   成交价 = 建仓日首日收益用的同一价（`close[entry]/open[entry]-1`）；open 缺失/≤0 ⇒ 回退**建仓日收盘**
+#   （= 首日收益记 0，与 `backtest/bt_runner.py::_holds_to_returns:300-310` /
+#   `bt_engine._entry_day_returns` 同一条兜底）；无次一交易日 ⇒ 回退原值（信号日收盘）。
+#   ★**只改价格来源**：止损阈值/判据/持仓期数/成本/过滤一行未动。缺口计数见 `_bp_report()`。
+_BP_STAT = {"open": 0, "close_fb": 0, "no_entry": 0}
+
+
+def _bp_t1(d, dates, pos, fallback):
+    """建仓成本价 = **建仓日（信号日次一交易日）开盘**；兜底顺序：open → 建仓日收盘（记 0）→ 原值。"""
+    if pos + 1 >= len(dates):
+        _BP_STAT["no_entry"] += 1
+        return float(fallback)
+    nd = dates[pos + 1]
+    try:
+        if nd in d.index:
+            o = d.loc[nd, "open"] if "open" in d.columns else np.nan
+            if o == o and o > 0:
+                _BP_STAT["open"] += 1
+                return float(o)
+            c = d.loc[nd, "close"]
+            if c == c and c > 0:
+                _BP_STAT["close_fb"] += 1
+                return float(c)
+    except Exception:
+        pass
+    _BP_STAT["no_entry"] += 1
+    return float(fallback)
+
+
+def _bp_report():
+    """口径收尾打印（★open 缺失必须计数可见，不静默）。"""
+    s = _BP_STAT
+    n = s["open"] + s["close_fb"] + s["no_entry"]
+    print(f"[成本价口径 bp/hi] 建仓 {n} 次 = 建仓日(T+1)**开盘**价；open 有效 {s['open']}；"
+          f"★open 缺失⇒回退建仓日收盘并记 0 {s['close_fb']}（{s['close_fb'] / max(n, 1):.2%}）；"
+          f"无建仓日⇒回退信号日收盘 {s['no_entry']}")
+
 def load_panel(limit=200):
     cache = DailyCache()
     con = sqlite3.connect(str(cache.db_path))
@@ -93,6 +131,7 @@ def run(panel, closes, use_discipline, enable_ma50=True):
     stop_losses = []
     stop_kinds = {"hard": 0, "high_dd": 0, "ma50": 0}
     daily_ret = []
+    new_bought = set()   # ★T+1 开盘口径：上一交易日调仓**新建仓**的标的（仅次日按 open 计首日收益）
 
     for di in range(1, n):
         day, prev = dates[di], dates[di - 1]
@@ -104,9 +143,17 @@ def run(panel, closes, use_discipline, enable_ma50=True):
             for code in holdings:
                 d = panel[code]
                 if prev in d.index and day in d.index:
-                    rets.append(d.loc[day, "close"] / d.loc[prev, "close"] - 1)
+                    # ★2026-10-06 T+1 开盘口径（与 backtest/bt_runner.py::_holds_to_returns:300-310 同）：
+                    #   调仓日**次日**的首日收益 = close[day]/open[day]-1；旧写法 close[day]/close[prev]-1
+                    #   等价于"用信号日收盘价成交" ⇒ 前视。open 缺失/≤0 ⇒ 记 0（= close/close-1，不回退前视）。
+                    px0 = d.loc[prev, "close"]
+                    if code in new_bought:
+                        _o = d.loc[day, "open"] if "open" in d.columns else np.nan
+                        px0 = _o if (_o == _o and _o > 0) else d.loc[day, "close"]
+                    rets.append(d.loc[day, "close"] / px0 - 1)
             if rets:
                 day_ret = np.mean(rets)
+        new_bought = set()
         invest_w = 1.0 - cash_w
         daily_ret.append(invest_w * day_ret)
 
@@ -157,9 +204,14 @@ def run(panel, closes, use_discipline, enable_ma50=True):
                     if day in panel[code].index:
                         px = panel[code].loc[day, "close"]
                         if not pd.isna(px):
-                            holdings[code] = (float(px), float(px), str(day))
+                            # ★成本价 = 建仓日(T+1)开盘（与首日收益同一价）
+                            _p = _bp_t1(panel[code], closes.index, pos, px)
+                            holdings[code] = (float(_p), float(_p), str(day))
                 cash_w = 0.0
-                cost_total += COST * TOP_N
+                # 成本按换手摊入（费率口径）：一期全额换仓 = 组合 100% 权重 × COST，
+                # 与上方卖出侧 `COST * sell_w` 同为权重口径；不得乘持仓只数。
+                cost_total += COST * 1.0
+                new_bought = set(holdings)   # ★本日新建仓 ⇒ 次日按 T+1 开盘计首日收益
 
     ret_series = pd.Series(daily_ret, index=dates[1:])
     ret_net = ret_series - cost_total / max(n - 1, 1)
@@ -198,6 +250,7 @@ def main():
     print("\n结论:")
     print(f"  B vs A: {'改善' if b['sharpe'] > a['sharpe'] else '恶化'}（MA50 是否误杀反转股）")
     print(f"  C vs A: {'改善' if c['sharpe'] > a['sharpe'] else '恶化'}（纯硬止损+回撤）")
+    _bp_report()          # ★成本价口径收尾打印（open 缺失计数可见）
 
 
 if __name__ == "__main__":

@@ -1,0 +1,80 @@
+# 执行层配置（本机实际配置）
+#
+# ⚠️ enabled: true —— 已按用户要求开启，写接口可真正下单。
+#    当前 broker=paper（模拟盘），不会触达真实券商。
+#    注意：市价单受行情新鲜度限制（见 data_freshness / README 运维须知）；
+#          带明确价格的限价单不受影响。
+# 完整字段说明见 execution.yaml.example
+enabled: true
+broker: paper
+account: default
+live_confirm_token: ""
+
+dispatch:
+  order_lane_maxsize: 500
+  cancel_lane_maxsize: 200
+  submit_interval_ms: 50
+  cancel_interval_ms: 0
+  queue_full_action: reject
+
+order_lifecycle:
+  pending_cancel_after_seconds: 60
+  reconcile_interval_seconds: 15
+  max_cancel_attempts: 5
+
+stop_daemon:
+  enabled: true
+  poll_interval_seconds: 5
+  on_exit_failure: retry
+  max_exit_attempts: 5
+  retry_backoff_seconds: 10
+  require_entry_price: true
+  max_price_staleness_days: 7
+
+paper:
+  initial_cash: 1000000
+  price_adjust: none
+  price_source: bars
+  enforce_t1: true
+  # 模拟盘账本路径。留空 = 生产 data/cache/paper.db（正式模拟盘账户）。
+  # 想试手工下单又不污染正式模拟盘记录时，指向一个沙箱文件即可，
+  # 例如 data/cache/paper_sandbox.db（读写两侧都会跟随此配置）。
+  db_path: ""
+
+# 行情特征层（为 ATR / 移动均线 / 极值类规则供数；此前缺失导致这几类规则永不触发）
+features:
+  enabled: true
+  price_adjust: none
+  atr_window: 14
+  ma_fallback_window: 50
+  cache_ttl_sec: 300
+
+# 可量化的「逻辑失效」止损规则（把 risk/type_stop_rules 的文字描述中的价量类变成机器规则）。
+# 每条：id / name / otypes(为空=全部) / action(sell=触发卖出 | warn=仅告警) / 参数
+logic_rules:
+  enabled: true
+  rules:
+    - id: momentum_negative
+      name: 动量再转负
+      otypes: [reversal]
+      window: 20
+      threshold: 0.0
+      action: sell
+      desc: N 日动量重新 < 阈值 → 反转逻辑失效
+    - id: new_low_break
+      name: 跌破入场前低点
+      otypes: [reversal]
+      window: 60
+      action: sell
+      desc: 跌破入场前 N 日最低价（创新低）→ 支撑失效
+    - id: shrink_rally
+      name: 缩量上涨
+      otypes: [pv_consensus]
+      window: 5
+      ratio: 0.6
+      action: warn
+      desc: 上涨但量能 < N 日均量的 ratio 倍 → 量价背离（仅预警，不清仓）
+
+alerts:
+  echo_to_stdout: true
+  max_message_chars: 800

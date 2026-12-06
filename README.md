@@ -52,12 +52,12 @@ python launcher.py
 |---|---|
 | data/ | 数据获取 + 本地缓存 + Point-in-Time（cache.py 唯一读取接口） |
 | factors/ | 因子引擎 + 机会扫描 + 远期池（五池 T+1/5/20/60 验证） |
-| strategy/ | 决策链（L0 择时 → L2 Pitch 审批 → T+1 执行）+ 组合构建 |
+| strategy/ | 决策链（L0 择时 → L2 Pitch 审批 → T+1 执行）+ 组合构建（选择协议：半仓照选 / 持有缓冲 / 硬排除） |
 | risk/ | 风控七道（数据审计 / 因子健康 / FRC 排雷 / Beneish / 竞价 / 单因子 / L0 门控） |
 | backtest/ | 回测引擎（T+1 开盘 / 一字板过滤 / 成本模型 / 结论分级） |
 | etf/ | ETF 映射（策略暴露 → 可交易配置） |
 | deck/ ui_v2/ | Web 决策台（9 页，前端零硬编码） |
-| harness/ | DeepSeek HARNESS 运行时（AI 控制台 / 牛散桥 / 动态插件） |
+| harness/ | DSHQuant 的 DSH_HOME + 量化桥接；内核优先用**桌面版 app.asar**（随桌面更新同步），随包 node_modules 仅兜底 |
 | config/ | 策略注册表 / ETF 池 / 阈值，全部配置化 + .example 模板 |
 
 ## 因子
@@ -77,6 +77,7 @@ python launcher.py
 | 机构行为 | lhb_jg_cnt_20 / shebao_chg | lhb 0.90 |
 | 行业层 | ind_crowd_60 / ind_rs_20 | 拥挤 0.30 |
 | Alpha101 | alpha015 / alpha050 / alpha006 / alpha003 / alpha044 | alpha015 0.76 |
+| Alpha191（国泰君安） | alpha191_001 ~ alpha191_191（短周期价量，191 条） | 已纳库 189 条 candidate（方向待评估，见 docs/Alpha191因子库.md） |
 
 来源：学术复现 · 开源策略库复刻 · 事件驱动实证 · 牛散蒸馏 · AI 自动挖掘 · 机构资金行为。
 
@@ -107,7 +108,9 @@ DSHQuant-v1.0.9-Release.zip          # 解压即用，含 HARNESS 运行时
 > **不要**下载页面底部的 "Source code (zip)" —— 那是源码包，harness/node_modules 被排除，没有 AI 控制台。
 > 判断：解压后 `harness\node_modules` 文件夹存在 = 完整包；不存在 = 下错了。
 
-运行要求：Python 3.10+（源码）/ 无（exe）。HARNESS 控制台需 Node.js 18+（可选）。
+运行要求：Python 3.10+（源码）/ 无（exe）。HARNESS 控制台优先复用**桌面版 DeepSeek Harness**
+（`resources/app.asar`，无需 Node.js，随桌面版更新自动同步）；桌面版缺失时才回退随包运行时，
+需 Node.js 18+（可选）。
 
 ## 数据
 
@@ -123,6 +126,6 @@ MIT。仅供研究学习。不构成投资建议。
 
 ## 文档
 
-[资产盘点](docs/资产盘点.md) · [架构说明](docs/架构.md) · [一键部署](docs/一键部署.md) · [快速开始](docs/快速开始.md) · [HARNESS 接入](docs/HARNESS接入.md) · [数据说明](docs/数据说明.md) · [分钟数据接入](docs/分钟数据接入说明.md)
+[资产盘点](docs/资产盘点.md) · [架构说明](docs/架构.md) · [一键部署](docs/一键部署.md) · [快速开始](docs/快速开始.md) · [HARNESS 接入](docs/HARNESS接入.md) · [数据说明](docs/数据说明.md) · [分钟数据接入](docs/分钟数据接入说明.md) · [A股平均股价（同花顺 830000）](docs/平均股价（同花顺830000）.md) · [资金流向](docs/资金流向.md)
 
 更新机制：`scripts/update.py`（manifest 驱动，用户配置保护，应用前自动备份）。

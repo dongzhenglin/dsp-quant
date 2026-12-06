@@ -22,6 +22,14 @@ import warnings
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
+
+# ★本机控制台默认 GBK：结论行直接 print ✅/❌ 会 UnicodeEncodeError 而中断（结论永远打不出来）
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"]:
     os.environ.pop(k, None)
 
@@ -32,7 +40,11 @@ import akshare as ak
 import yaml
 
 CFG = yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8"))
-CACHE_DIR = CFG["data"]["cache_dir"]
+# ★统一缓存目录解析（env LWQUANT_CACHE_DIR > params.yaml data.cache_dir > <repo>/data/cache）：
+#   直接 CFG["data"]["cache_dir"] 在「最小配置」params.yaml（无该键）下会 KeyError。
+from data.cache import CACHE_DIR as _CACHE_DIR   # noqa: E402
+
+CACHE_DIR = str(_CACHE_DIR)
 
 
 def norm(code):

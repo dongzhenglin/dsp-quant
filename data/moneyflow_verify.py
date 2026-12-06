@@ -47,8 +47,62 @@ def _load(fetcher_fn, key: str, **kw):
         return None
 
 
+def _local_flow(code: str, date: str = None):
+    """本地资金流（`moneyflow.db::moneyflow_daily`，单位：元）→ Tushare 同形状 dict（万元）。
+
+    ★2026-11-18 R365：原来三个验证全走 Tushare；本机 params.yaml 未配置 token 时，
+    `get_moneyflow` 抛「未配置 Tushare token」→ 连打 3 次「接口失败」日志。
+    本机 `moneyflow_daily` 已有 14,950,286 行（2026-11-17），主力净额口径可直接用 ⇒
+    本地优先，Tushare 仅在已配置 token 且本地缺该 code 时兜底。
+    """
+    try:
+        import sqlite3
+        from data.cache import CACHE_DIR
+        p = CACHE_DIR / "moneyflow.db"
+        if not p.is_file():
+            return None
+        d = str(date or "").strip()
+        con = sqlite3.connect("file:%s?mode=ro" % str(p).replace("\\", "/"),
+                              uri=True, timeout=3)
+        try:
+            if d:
+                rows = con.execute(
+                    "SELECT date, main_net FROM moneyflow_daily "
+                    "WHERE code=? AND date<=? ORDER BY date DESC LIMIT 3", (code, d)).fetchall()
+            else:
+                rows = con.execute(
+                    "SELECT date, main_net FROM moneyflow_daily "
+                    "WHERE code=? ORDER BY date DESC LIMIT 3", (code,)).fetchall()
+        finally:
+            con.close()
+    except Exception:
+        return None
+    if not rows:
+        return None
+    try:
+        net1 = float(rows[0][1] or 0) / 10000.0          # 元 → 万元（与 Tushare net_mf_amount 同口径）
+        net3 = sum(float(r[1] or 0) for r in rows) / 10000.0
+    except Exception:
+        return None
+    return {"net_in_1d": net1, "net_in_3d": net3,
+            "trend": "in" if net1 > 0 else ("out" if net1 < 0 else "flat"),
+            "source": "moneyflow.db:%s" % rows[0][0], "local": True}
+
+
 def get_flow(code: str, date: str = None) -> dict:
-    """单只主力资金流（近 1-3 日净流入）→ {net_in_1d, net_in_3d, trend} 或 None"""
+    """单只主力资金流（近 1-3 日净流入）→ {net_in_1d, net_in_3d, trend} 或 None
+
+    ★R365：本地 `moneyflow.db` 优先；仅当本地缺该 code 且 Tushare 已配置时才走远程。
+    """
+    loc = _local_flow(code, date)
+    if loc is not None:
+        return loc
+    try:
+        from data.fetcher_tushare import token_configured
+        if not token_configured():
+            return None
+    except Exception:
+        return None
     from data.fetcher_tushare import get_moneyflow
     d = _load(get_moneyflow, "mf", trade_date=date.replace("-", "") if date else None)
     if d is None or d.empty:
@@ -67,9 +121,15 @@ def get_flow(code: str, date: str = None) -> dict:
 
 
 def get_top(code: str, date: str = None) -> dict:
-    """龙虎榜验证 → {on_list, net_buy, inst_buy} 或 None"""
+    """龙虎榜验证 → {on_list, net_buy, inst_buy} 或 None（Tushare 未配置 ⇒ None，不报错）"""
+    try:
+        from data.fetcher_tushare import token_configured
+        if not token_configured():
+            return None
+    except Exception:
+        return None
     from data.fetcher_tushare import get_top_list
-    d = _load(get_top_list, "tl", trade_date=date or "2026-08-10")
+    d = _load(get_top_list, "tl", trade_date=date.replace("-", "") if date else None)
     if d is None or d.empty:
         return None
     row = d[d["ts_code"] == code]
@@ -84,7 +144,13 @@ def get_top(code: str, date: str = None) -> dict:
 
 
 def get_cyq(code: str, date: str = None) -> dict:
-    """筹码验证 → {profit_ratio(获利盘%), concent} 或 None"""
+    """筹码验证 → {profit_ratio(获利盘%), concent} 或 None（Tushare 未配置 ⇒ None，不报错）"""
+    try:
+        from data.fetcher_tushare import token_configured
+        if not token_configured():
+            return None
+    except Exception:
+        return None
     from data.fetcher_tushare import get_cyq_perf
     d = _load(get_cyq_perf, "cyq", ts_code=code,
               trade_date=date.replace("-", "") if date else None)

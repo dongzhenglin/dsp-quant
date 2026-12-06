@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 调研报告（官方访谈/媒体）
   license_note: 仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 冯柳深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：冯柳 · 机构价值派（高毅资产）
@@ -56,3 +71,4 @@ metadata:
 ## 参考
 - 总览框架：`niu-san-distillation`
 - **完整调研**：`niu-san-distillation/references/牛散调研报告_章盟主赵老哥炒股养家冯柳_20260815.md`（§四 冯柳）
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_冯柳_20261003.md`——上游把冯柳归入 E 组中国价投派，并已把"弱者体系"量化为 3 条可计算规则（赔率 / 预期差 / 常识）

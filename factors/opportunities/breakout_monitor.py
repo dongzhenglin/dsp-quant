@@ -26,10 +26,13 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent.parent   # factors/opportunities/ → deepseek-harness-quant
+BASE = Path(__file__).resolve().parent.parent.parent   # factors/opportunities/ → DSHQuant
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
-BARS_DB = r"data/cache/bars.db"
+BARS_DB = str(_CACHE_DIR / "bars.db")
 
 
 def check_breakouts(date: str = None) -> list:
@@ -81,7 +84,7 @@ def run() -> Path:
         last_date = DailyCache().latest_trade_date()
     except Exception:
         import sqlite3 as sq
-        con = sq.connect(BARS_DB)
+        con = connect_ro(BARS_DB)
         last_date = con.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
         con.close()
     if not last_date:

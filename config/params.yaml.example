@@ -1,269 +1,575 @@
-# ============================================================
-# DeepSeek HARNESS Quant · 全局参数配置模板（开源版）
-# 复制为 params.yaml 并填写你的配置：
-#   cp params.yaml.example params.yaml
-# 数据目录：默认 data/cache；可用环境变量 LWQUANT_CACHE_DIR 覆盖。
-# Tushare token 请在 https://tushare.pro 注册获取（数据获取脚本见 data/fetch_data.py）。
-# ============================================================
-# ============================================================
-# DeepSeek HARNESS Quant · 全局参数配置（v2.5）
-# 说明：所有阈值/权重集中于此，改参数不改代码。
-# 标注 [P0.5校准] 的参数由因子验证阶段按实测 IC 覆盖。
-# ============================================================
-
-# ---------- 数据源 ----------
-data:
-  cache_dir: "<your-config>" # 本地缓存（SQLite/Parquet），唯一读取接口；已迁移 D 盘（2026-08-06）
-  cache_dir_note: "<your-config>"
-  sources:                           # 多源主备
-    daily_primary: "baostock"        # 行情主源（稳）
-    daily_backup: "akshare"          # 行情备源（全）
-    financial_primary: "tushare"     # 财报主源（含公告日 ann_date → PIT）
-    coverage: "akshare"              # 业绩预告/快报/机构调研
-  tushare_token: "<your-config>" # [升级 2026-08-07 主服务器 15000积分+实时竞价]
-  tushare_api_url: "<your-config>" # 主服务器（109 接口，无逐股限频，按日批量 5533 只 3-16s）
-  tushare_backup:                                  # 备用服务器（HTTP API 封装，见 data/fetcher_tushare_backup.py）
-    url: "<your-config>"
-    api_key: "<your-config>"
-  jqdata_user: "<your-config>" # 聚宽 JQData 账号（2026-08-14 用户申请）
-  jqdata_password: "<your-config>" # 聚宽 JQData 密码
-  jqdata_note: "试用/免费版：数据窗口 2025-05-06~2026-05-13（约1年，含 1m/30m/60m 分钟线+申万行业+valuation；无当前实时数据，分钟线仅可用于回测验证周期因子）"
-
-# ---------- CANSLIM 主引擎（修正版）----------
-factors:
-  c_eps_growth_min: 0.25             # 单季 EPS 同比门槛
-  a_eps_cagr_min: 0.25               # 3 年 EPS 复合门槛
-  a_years_positive: 3                # 逐年为正的年数
-  n_new_high_window: 250             # 52 周新高窗口
-  n_near_high_pct: 0.90              # 接近高点 90% 区间
-  s_mcap_min: 3.0e9                  # 流通市值下限 30 亿
-  s_mcap_max: 2.0e10                 # 流通市值上限 200 亿
-  l_rps_min: 80                      # RPS 门槛（大盘池硬过滤）
-  l_smallcap_mode: "reversal"        # 小盘池 L 因子改用月度反转 [CS-03]
-  i_inst_holding_inc: true           # 机构持股提升
-  i_research_count_min: 1            # 近 60 日机构调研次数 ≥1
-
-  # ---- 技术面因子方向（实证驱动 v1.0，2026-08-06 M3 验证 + 市场回测）----
-  # sign: +1=正用(值越大越好) / -1=反转(值越小越好) / 0=剔除
-  # 依据：A股短/中长期动量全反向（rps-0.064/-0.054、lowvol-0.096/-0.112），
-  #       仅 near_high_250 120日转正(+0.012)；低波=中证最稳因子(CS-02)；
-  #       RPS-Top10 追强回测年化 -26.8%（vs 等权 +13.6%）
-  direction:
-    lowvol_60: -1        # 低波正用（波动越小越好，CS-02 最稳）
-    near_high_250: 1     # 接近高点正用（唯一 120 日转正）
-    mom_20: -1           # 短期反转（A股反转市）
-    mom_120: -1          # 中期反转（小盘池；大盘池可覆盖 +1，CS-03）
-    rps_120: -1          # RPS 反转（大盘池可覆盖 +1）
-    new_high_250: 0      # 52周新高剔除（各口径均负）
-
-# ---------- 防守引擎四因子 [CS-02/16/19] ----------
-defense:
-  lowvol_pct: 0.50                   # 低波 ≥ 50% 分位
-  quality_pct: 0.50                  # 质量 ≥ 50% 分位
-  dividend_yield_min: 0.035          # 红利：股息率 TTM ≥ 3.5% [CS-16]
-  dividend_years_min: 3              # 连续分红 ≥ 3 年
-  value_pct: 0.50                    # 价值 BP/EP ≥ 50% 分位（可选加分）
-
-# ---------- PEAD / 分析师预期 [CS-06/20] ----------
-pead:
-  weight_max: 0.10                   # 权重上限 10%
-  scope: "<your-config>" # 仅限大盘/质量池
-  forecast_upgrade: true             # 业绩预告/快报上修加分
-
-# ---------- 因子权重（初始，[P0.5校准] 动态调权为核心机制 [CS-10/23]）----------
-# 第17课《在线学习与策略进化》：静态权重必然 6-18 个月渐变衰退，
-# 权重从设计第一天起就必须"可在线更新"——每次调权写新版本，可回滚。
-weights:
-  defense: 0.40                      # 防守四因子合计
-  canslim: 0.40                      # CANSLIM 主引擎合计
-  pead: 0.10                         # PEAD/分析师预期
-  bonus: 0.10                        # 加分项（RPS 领涨、调研、快报等）
-  rebalance: "<your-config>" # 动态调权：按季度滚动 IC 校准
-
-# ---------- ★策略分层（v2.8，用户拍板 C 方案）----------
-# 实证发现：欧奈尔止损纪律（7%/移动止损/止盈）为"右侧趋势突破"设计，
-# 反转+低波是"左侧抄底"——任何止损线都让反转更差（无止损+7.7% vs -7%:+0.9%，MA50误杀200次）
-# → 两种纪律各归其位：防守底仓无止损 + 趋势进攻仓欧奈尔止损
-layers:
-  defense:                           # 防守底仓（左侧，反转+低波+质量+红利）
-    weight: 0.60                     # 仓位占比 60%（验证：6:4 回撤-37%→-28%、夏普0.42→0.49）
-    top_n: 6                         # 持仓 6 只
-    factors: ["rps_120", "lowvol_60"]  # 方向见 factors.direction（后续补质量/红利）
-    discipline: "none"               # 纪律 = 无止损 + 季度再平衡（反转需要等待时间）
-    hard_floor: -0.40                # 仅设退市/基本面硬底线（-40%，防死扛）
-  attack:                            # 趋势进攻仓（右侧，接近高点+大盘动量）
-    weight: 0.40                     # 仓位占比 40%
-    top_n: 4                         # 持仓 4 只
-    factors: ["near_high_250", "mom_120"]  # 方向：near_high=+1；mom_120 大盘池 +1（CS-03）
-    discipline: "oneil_style"        # 纪律 = 欧奈尔原版：硬止损 7% + 高点回撤 8%（右侧适用）
-
-
-  # ---- 权重版本元数据（第17课落地 #3：M3 回写权重前必须预留）----
-  weight_version: "<your-config>" # 当前权重版本（调权时递增，可回滚）
-  weight_date: "<your-config>" # 本次权重生效日期
-  decay_mode: "<your-config>" # 在线更新模式：指数遗忘
-  decay_lambda_factor: 0.99          # 财报/基本面因子（低频）遗忘因子 λ≈0.99
-  decay_lambda_price: 0.95           # 量价因子（中频）遗忘因子 λ≈0.95
-
-  # ---- 因子漂移/衰退监控（第17课 17.5：PSI + 决策矩阵）----
-  drift:
-    psi_threshold: 0.20              # PSI ≥ 0.20 视为漂移（课程默认阈值）
-    psi_warn: 0.10                   # PSI 0.10~0.25 关注区间下沿
-    ic_drop_threshold: 0.30          # IC 相对基线下降 > 30% 视为性能下降
-    ic_min: 0.03                     # 因子滚动 IC < 0.03 触发审查（课程综合练习）
-    ic_monitor_window: 60            # 滚动 IC 计算窗口（交易日）
-    data_quality_first: true         # 数据质量差 → 先修数据再决策（否则重训无效）
-
-# ---------- 交易纪律 [不可协商] ----------
-risk:
-  stop_loss_pct: 0.07                # 硬止损 7%
-  stop_loss_below_pivot: 0.08        # 突破点下方 8% 支撑止损
-  time_stop_weeks: 3                 # 时间止损：3 周
-  time_stop_min_gain: 0.03           # 3 周内涨幅 < 3% 触发
-  profit_take_low: 0.20              # 止盈区间下沿 20%
-  profit_take_high: 0.25             # 止盈区间上沿 25%
-  trailing_stop_ma: 50               # 移动止损 50 日均线
-  high_drawdown_exit: 0.08           # 阶段高点回撤 8% 卖出
-  risk_budget_pct: 0.02              # 单票风险预算 账户 2% [CS-08]
-  max_position_pct: 0.10             # 单票硬上限 10%
-  max_industry_pct: 0.30             # 行业上限 30%
-  vol_target_annual: 0.18            # 组合目标波动 18%（[P0.5校准] 按 A 股实际波动）
-
-  # ---- 三层风控（第15课，M4 落地）----
-  # 头寸风险：单笔 ≤ 10% + ATR 止损（止损价 = 入场价 - 2×ATR，第04/15课）
-  atr_stop_mult: 2.0                 # ATR 止损倍数（1.5-3 区间，取 2.0）
-  # 组合风险：等风险贡献 + Ledoit-Wolf 收缩协方差（第16课，M7 组合层）
-  # 系统风险：组合回撤三级控制（第15课核心）
-  drawdown_levels:
-    warning: 0.05                    # 警戒 5%：降低新开仓规模
-    control: 0.10                    # 控制 10%：停止新开仓、开始减仓
-    circuit_breaker: 0.15            # 熔断 15%：全面减仓至 30% + 冷静期
-  circuit_breaker_position: 0.30     # 熔断后保留仓位上限
-  circuit_breaker_cooldown_days: 5   # 熔断冷静期（天）
-
-  # ---- 仓位模型（第10/15课 Half-Kelly + Van Tharp，M4 落地）----
-  position_model: "<your-config>"
-  half_kelly:
-    enabled: true                    # 进攻上限（最大化长期复利）
-    sample_discount: 0.25            # 样本 <100 次时 Kelly ×0.25（第15课）
-  van_tharp:
-    enabled: true                    # 防守下限（保证生存）
-    risk_pct: 0.01                   # 单笔风险占账户 1%（R-Multiple）
-  # 贝叶斯 Kelly（第15课）：胜率估计不确定时用置信下限再打五折（二期）
-
-  # ---- 12 种死亡方式周检（附录B，M8 看板/dev_auto 落地）----
-  weekly_health_check:              # 每周 12 项打勾
-    data_quality: true               # #1 数据污染：多源校验通过
-    regime_normal: true              # #3 Regime 漂移：状态未剧烈变化
-    slippage_expected: true          # #4 执行失真：滑点在预期内
-    risk_not_triggered: true         # #5 风控失效：熔断未被绕过
-    liquidity_normal: true           # #6 流动性枯竭：成交正常
-    correlation_ok: true             # #7 相关性飙升：相关矩阵无异常
-    leverage_ok: true                # #8 杠杆：无融资加杠杆
-    no_manual_override: true         # #9 人为干预：无异常人工覆盖
-    system_healthy: true             # #10 系统故障：健康度 100%
-    no_regulatory_change: true       # #11 监管变化：无新规影响
-    alpha_decay_expected: true       # #12 对手盘适应：Alpha 衰减在预期内
-    oos_consistent: true             # 样本外与预期一致
-
-# ---------- Regime 五档 → 现金比例 [CS-04/05] ----------
-regime:
-  ma_fast: 50
-  ma_slow: 200
-  atr_window: 20
-  confirm_days: 5                  # 切换确认天数（★2026-08-07 参数扫描定稿：confirm=5 无冷却为最优。
-                                   #   扫描（正式回测）：5/0→1.07 · 5/冷却5→1.05 · 15/10→0.59 · 20/20→0.56
-                                   #   ——季度评估框架下任何确认/冷却延迟都滞后防守损失收益。
-                                   #   ★降频靠"评估节流"（evaluate_on_rebalance）：实盘只在季度调仓日评估，
-                                   #   实测每日评估年切换 7.8 次 → 节流后 ≤4 次/年，与回测同口径）
-  cooldown_days: 0                 # 切换冷却期（默认关闭；如需防极端抖动可调 5-10，代价夏普 -0.07）
-  uncertain_transition_days: 5     # 刚切换后 N 天内 = 不确定态，降仓 50% 等待
-  evaluate_on_rebalance: true      # ★只在调仓日评估 Regime（对齐回测口径：调仓日 regime_cash_at）
-  cash_map:
-    strong_uptrend: 0.00             # 强势上升：0% 现金
-    uptrend_volatile: 0.20           # 上升波动加剧：20%
-    choppy: 0.50                     # 震荡压缩：50%（只减不加）
-    downtrend: 0.80                  # 下跌趋势：80%
-    panic: 1.00                      # 恐慌放量崩跌：100%
-
-# ---------- 三池管理 ----------
-pools:
-  candidate_top_n: 15                # 排名 Top N 入候选池
-  watch_max_weeks: 8                 # 观察池超 8 周无买点降级
-  target_positions: 10               # 目标持仓 8-12 只
-  buy_above_pivot_limit: 0.05        # 突破点 5% 以上不追买 [CS-14]
-  rebalance_interval: 3              # ★调仓周期（月）：季度=3。敏感性测试 2026-08-06：
-                                     # 月(+1.9%夏普0.19) / 双月(+9.0%夏普0.52) / 季度(+11.2%夏普0.60) /
-                                     # 半年(+6.5%) / 年度(+4.1%) —— 季度最优（成本7.7% vs 月度22.9%）
-
-# ---------- 回测 ----------
+# DSHQuant 参数文件
+# 本文件为「最小配置」：只补齐 a-stock-data skill 的配置块，
+# 其余项一律走代码内缺省值（完整模板见 config/params.yaml.example）。
 backtest:
-  start: "<your-config>" # ★2026-08-07 数据审计修正：缓存数据 2019-01-01 起（bulk_loader START_DATE），原 2010 配置致前 9 年空转
-  end: null                          # null = 至今
-  include_delisted: true             # 尽力含退市股（数据覆盖不足如实披露；★2026-08-07 审计：148 只退市股缺失待补拉）
-  commission_bps: 2.6                # 双边佣金万 2.6
-  stamp_tax: 0.0005                  # 卖出印花税 0.05%
-  slippage: 0.001                    # 滑点 0.1%
-  out_of_sample_start: "<your-config>" # 样本外起点
+  # ★R397（2026-11-21）：交易成本口径。by_date = 按成交日分段（印花税 2023-08-28 前 0.1%/后 0.05%，
+  #   过户费按沪/深/北时段；实现 data/fee_schedule.py）；flat = 旧常数（佣金万2.6+印花0.05%+滑点0.1%，双边）。
+  cost_model: "by_date"
 
-# ---------- 个股状态分类（v2.9，用户新方向）----------
-# 先分类再配策略：right 突破（欧奈尔止损）/ left 超跌反转（无止损）/ neutral 低波防守
-stock_state:
-  right_min_dd252: -0.10     # 右侧：距 52 周高点回撤不超过 10%（强势区）
-  left_max_dd252: -0.25      # 左侧：距 52 周高点回撤超过 25%（深度超跌）
-  left_near_ma20: 0.95       # 左侧：价格 ≥ MA20×0.95（企稳，不追暴跌）
-  macd_fast: 12              # MACD 快线
-  macd_slow: 26              # MACD 慢线
-  macd_signal: 9             # MACD 信号线
-  min_pool_weight: 0.10      # 单池资金下限（三池按数量比例分配）
+data:
+  # ★R393（2026-11-21）：回测/因子面板的**价格口径**（C 方案默认）。
+  #   raw     = 库内 qfq 原样（历史行为，含厂商快照基准）
+  #   preclose= 用 close/preclose 收益链重建（R391 的 B 方案）
+  #   factors = 不复权原始价 × 复权因子表（R393 的 C 方案，锚定窗口末行）
+  price_basis: "factors"
+  # ★2026-11-07（守卫 official_calendar_basis F5）：**离线权威交易日历**。
+  #   366 行（含表头）/ 2026 全年 / 交易日 242 天 / 同目录 .meta.json 带 sha256 防篡改。
+  #   配置后 `trade_calendar.offline_locked()` 为 True —— 无网络也能判交易日，且不回退联网。
+  trade_calendar:
+    official_file: "data/cache/calendar/official_sse_2026.csv"
+  # ★R353（2026-10-17）：日链**去重** —— 链内步骤与独立计划任务做同一件事时，
+  #   若该独立任务已在 `fresh_within_min` 窗口内**成功**（rc=0）跑过，链内这一步就跳过，
+  #   避免同夜重复烧算力（如 18:30 链与 17:20/19:15 的独立任务重叠）。
+  #   判据读 `logs/task_runs/` 台账；读不到一律**不跳过**（宁可不跳、不误跳）。
+  #   ★steps 的 key 必须与 `data/daily_pipeline.py` 里 `run_step("<名>"` **逐字一致**，
+  #     value 必须是 `config/tasks.yaml` 里登记过的任务名 —— 写错一个字就静默失效（守卫 B15 钉住）。
+  daily_pipeline:
+    dedup:
+      enabled: true
+      fresh_within_min: 720        # 12h 窗口（同一夜内已成功过就不再重复）
+      steps:
+        "个股资金流日更": LWQuant-Moneyflow
+        "分钟数据回填（a-stock-data 源）": LWQuant-MinuteBackfill
+        "五福轮动缓存": LWQuant-WufuCache
+        "ETF 映射（策略暴露 → ETF 配置）": LWQuant-EtfMap
+        "沪深300指数刷新": LWQuant-IndexValuation
+        "竞价强度信号": LWQuant-AuctionSignal
+        "突破监控": LWQuant-BreakoutMon
+        "市场拥挤度（本地兜底）": LWQuant-CrowdingCache
+        "市场宽度+温度（本地兜底）": LWQuant-BreadthSentimentCache
+    # ★2026-11-16：按步骤策略（诚实边界：只影响"这一步算不算整链失败"，不改业务口径）
+    step_policy:
+      # ETF 看板依赖 etf_nt.db；该文件被云盘变成占位（dehydrated）时脚本会打印真因并 rc=6
+      # —— 这是"数据文件不在本地"，重跑多少轮都好不了 ⇒ 设计内跳过，不再把整链判 failed
+      # （否则 LWQuant-DailyRetry 会整夜重跑全链 3 次）。
+      "ETF量化看板（国家队 ETF 份额/持有人）":
+        tolerate_exit: [6]
+      # ★2026-11-17：日线增量在**收盘前**运行（补跑/开机补偿/机器睡眠后唤醒）时，
+      #   incremental_daily_astock.py 以 rc=2 自报「拒绝写当日假收盘 bar」——那是**设计内**行为
+      #   （AGENTS 数据边界第 7 条），不该把整链判 failed（实测 08:18 的补跑因此注定失败）。
+      "日线增量（a-stock-data 腾讯批量）":
+        tolerate_exit: [2]
+      # ★2026-11-17：`moneyflow_board.db` 被云盘变成占位时 build_moneyflow.py 会打印真因并 rc=6
+      #   —— 与 ETF 看板同款（数据文件不在本地，重跑无用）；不再把整链判 failed。
+      "资金流向看板（资金页）":
+        tolerate_exit: [6]
+  # 2026-09-12 a-stock-data skill（十二层  60 端点  22 数据源  零鉴权）
+  #   装载器：data/astock_skill.py（把 SKILL.md 内嵌代码变成可 import 模块，load() 无 I/O）
+  #   取数器：data/fetch_astock_skill.py  data/cache/astock/snapshot-<交易日>.{json,md}
+  #   定位：补现有源（Tushare/baostock）拿不到的实时信号类数据
+  #          涨停池 / 连板情绪 / 龙虎榜 / 重点监控池 / 财联社快讯 / 官方指数成分权重日历 / 宏观
+  astock_skill:
+    enabled: true
+    snapshot_dir: "data/cache/astock"
+    indices: ["sh000001", "sz399001", "sz399006", "sh000300"]  # 指数须带显式前缀：000001 纯 6 位 = 深市平安银行
+    watch: ["600519", "000001"]                                # 关注个股，可留空
+    news_pages: 20
+  # 2026-09-30 同花顺金融数据服务（hithink-finance，同花顺官方，MIT，远端取数需统一 API Key）
+  #   源码副本：vendor/hithink-finance/（commit 3bca7805a412）；本地 DuckDB 库 marketdb 已 editable 装入 .venv
+  #   取数器：data/fetcher_hithink.py  data/cache/hithink/snapshot-<交易日>.{json,md}
+  #   凭据：环境变量 HITHINK_FINANCE_API_KEY 或 %APPDATA%\hithink-finance\credentials.env
+  #         （由 marketdb.credentials 统一解析；Key 不放本文件、不进 Git）
+  #   定位：补现有源拿不到或口径不同的数据 —— 集合竞价 / THS 估值快照 / 涨停·炸板·连板·异动·热榜 /
+  #         指数与概念板块目录 / 公募基金全套 / 期货基差与仓单 / 公开期权
+  #         （公开能力不含分钟K、tick、宏观、新闻公告原文、研报原文）
+  hithink_finance:
+    enabled: true
+    snapshot_dir: "data/cache/hithink"
+    watch: ["600519.SH", "000001.SZ"]     # thscode 必须带市场后缀
+    indices: ["000300.SH", "399006.SZ"]
+    funds: ["510300.SH"]                   # 场内 ETF/LOF
+    futures: ["IF2612.CFE"]                # 期货主力合约，用于基差/持仓
+    options: []                            # 期权合约，留空跳过
+    news_limit: 10
+    # ▼★2026-10-04 新增：落库通道（写入器 data/fetch_hithink_futures.py / data/fetch_hithink_pools.py）
+    #   这一段**全部可选**：缺失一律回退各脚本内的 DEFAULT_CONFIG，不崩溃。
+    futures_db: "data/cache/futures.db"        # 基差/仓单/品种持仓 落库目标（新增 4 张表）
+    limit_pool_db: "data/cache/limit_pool.db"  # 涨跌停/炸板池 + 连板梯队（新增 2 张 *_hithink 表）
+    hot_db: "data/cache/hot_rank.db"           # 热榜/飙升榜/热榜历史（新增 3 张 *_hithink* 表）
+    pool_page_size: 100                        # 池子端点分页 size（上游上限 200）
+    hot_periods: ["day", "hour"]               # ★上游只支持这两个周期（week/month 会 ValueError）
+    hot_history_days: 30                       # 热榜历史回补天数（上游限「一年内」）
+    futures_basis_start: "2021-10-01"          # 基差全史起点（实测最早 2021-10-08）
+    warehouse_backfill_days: 180               # 仓单：库内该品种为空时回补最近 N 个日历日
+    warehouse_chunk_days: 365                  # ★仓单单次请求区间上限（实测 6.7 年会全品种 5003）
+    positions_backfill_days: 60                # 品种持仓：库内为空时的回补窗口
+  # 2026-09-30 free-stockdb 本地行情引擎（MIT，自带增量同步 + SHA-256 校验 + 复权因子）
+  #   发行包：vendor/free-stockdb/（stockdb.exe 服务 / 数据更新.exe 同步器 / pybao Python SDK）
+  #   数据：  vendor/free-stockdb/data/（LevelDB，Zstd 压缩；只下载缺失文件，已有数据不重下）
+  #   接入层：data/fetcher_free_stockdb.py  data/cache/free_stockdb/coverage-<日期>.{json,md}
+  #   定位：  与既有 data/cache/bars.db 并列的第二个本地行情底座，日/周/月/分钟K + tick 可互校
+  free_stockdb:
+    enabled: true
+    host: "127.0.0.1"
+    port: 7899
+    snapshot_dir: "data/cache/free_stockdb"
+    history_start: "20000101"               # 覆盖度核验的起始窗口
+    codes: ["600519", "000001", "000300", "510300"]
+    frequencies: ["1d", "1w", "1M"]
+  # 2026-10-03 tdx-api（Go 版通达信 HTTP 网关，MIT，本机服务）—— data/tdx_source.py 的备选通道
+  #   上游：github.com/oficcejo/tdx-api（同一批通达信 7709 主站，换的是**客户端实现**，不是上游）
+  #   为什么需要：mootdx 自 2026-09 起 8 台服务器「TCP 可连、取数全空」→ 通达信通道在各消费方等于不可用；
+  #               而同一批主站在 eltdx（已整合）与 tdx-api 上都是好的。
+  #   启动：① docker：clone 后 `docker-compose up -d`；② 免 Docker：直接运行仓库自带的 web/server.exe
+  #         （需与 web/data/database/{codes,workday}.db 同目录）；默认监听 http://127.0.0.1:8080
+  #   作用面：data/tdx_source.py 的 mootdx_alive()/kline()/daily()（→ 五福缓存、分钟回填的 TDX 路径）
+  #           + data/tdxapi_source.py 独立入口（五档盘口 / 未来交易日 / 收益区间）
+  #   ★默认 enabled: false = **零行为变化**（不启用时 mootdx_alive() 语义与 2026-10-03 之前完全一致）
+  #   ★它是「同一上游的第二个客户端」，不是独立数据源：上游主站挂了它一样没数（诚实登记）
+  #   ★不要用它取"前复权"：/api/kline-all/ths 是**差价复权**（实测 600519@2019-05-07 偏 −17.0%）
+  tdxapi:
+    enabled: false
+    base_url: "http://127.0.0.1:8080"      # 也可用环境变量 TDXAPI_BASE_URL（设了即视为启用）
+    timeout: 20
+    codes: []                              # 盘口/批量取数的标的池（留空 = 调用方自己传）
+  # ★2026-12-01 TdxQuant（通达信**官方量化接口**，tqcenter）—— 与上面 7709 协议通道是两条不同的路
+  #   上游：客户端 `...\PYPlugins\sys\tqcenter.py` ↔ 本机已登录的通达信客户端（TPythClient.dll）
+  #   文档：https://help.tdx.com.cn/quant/ ；入口：data/tdxquant_source.py
+  #   为什么接：**不需要 token、不走公网**（进程内 RPC）⇒ 不怕限流/IP 风控，是日线/基础信息/板块的备用源；
+  #             实测还能给仓内目前没有的官方口径：涨跌停价、流通/总市值、换手、区间涨幅、除权除息、股本。
+  #   实测能力（2026-12-01）：股票列表 5,584 只 0.18s；全市场最新日 K 线 8 字段约 10.8~19s；
+  #             基础信息 5,584 只 6.1s；快照 2.9s；板块 587 个 0.01s/个；除权 0.02s/只。
+  #   已知边界（勿当成"接口坏"）：**分钟线/专业财务/股票交易数据/分笔为空**、
+  #             **历史 K 线深度取决于客户端「系统-盘后数据下载」**（本机未下载 ⇒ 多数票只有 2021-08 起、
+  #             部分票带 2025-08~2026-11 缺口）⇒ 历史回补仍走 eltdx/腾讯/本地 .day，本模块只做**补缺**。
+  #   作业面：incremental_daily_astock（腾讯分片失败/漏票时的备用源）、fetch_stock_basic（baostock 的备用源）
+  tdxquant:
+    enabled: true                          # 客户端没开/目录不对时 available() 会快速返回 False，不阻塞调用方
+    tqcenter_dir: "C:/new_tdx64/PYPlugins/sys"   # 也可用环境变量 TDXQUANT_DIR 覆盖
+    market: "5"                            # ★实测 "5" = 沪深京 A 股 5,584 只；传 "AG" 只会回 2 条指数占位
+    probe_code: "600519.SH"
+    probe_ttl: 21600                       # 探活结论落盘 6h（data/cache/_tdxquant_probe.json）
+    priority:                              # 实测后的主备定位（供运维/文档查阅，代码不据此改行为）
+      daily_bar: backup                    # 腾讯 2.8~3s 全市场更快；TQ 10.8~19s 但无网络风控、8 字段
+      daily_bar_history: gap_fill_only     # 历史深度取决于客户端盘后数据下载，只补缺不覆盖
+      stock_basic: backup                  # baostock 有风控风险；TQ 名称/ST/股本 6.1s 可全市场
+      sector_member: main                  # 仓内无同等「官方 587 板块」源
+      limit_price: main                    # ZTPrice/DTPrice 官方口径（仓内现为计算值）
+      dividend_factor: verify              # 与 adjustment_factors 交叉校验
+  # ★2026-12-01 东方财富免费 HTTP 端点（push2/push2his/datacenter-web）—— 统一入口 data/eastmoney_source.py
+  #   ★本机最大的坑（实测）：push2/push2his 有 AAAA 记录，Windows/Python 默认走 IPv6，而本机到东财
+  #     IPv6 边缘是**黑洞**（服务端直接断连，看起来像"IP 级风控"）⇒ **强制 IPv4 后全部正常**。
+  #     证据：IPv6 下 kline/clist/ulist 全 RemoteDisconnected；IPv4 下 kline 0.15~0.3s、
+  #     ulist 500 只 0.08s、clist 100/页 0.07s、datacenter 0.2~0.3s。
+  #   实测（2026-12-01）：kline 1/60/300 根 = 0.15/0.23/0.30s（dktotal 6054 ⇒ 2001 年起）；
+  #     fflow 0.21s；龙虎榜单日 104 行 0.28s；解禁 100 行 0.28s；与 bars.db 抽查 5 只零偏差。
+  #     push2 的列表端点（clist/ulist）在连续请求后会被**间歇拒绝**（4.2s 后 0 行）⇒ 只做 best-effort。
+  #   作业面：incremental_daily_astock（第三级兜底）、backfill_none_bars（--from eastmoney）
+  # ★2026-12-05 R731 新增：DSH × 通达信终端桥接（统一入口 data/tdx_bridge.py）
+  #   覆盖：TQ 公式/板块/账户/交易 + blocknew 读写 + 自选股 + 外部数据(signals) + 窗口截图 + 东财快照
+  #   用法：python -m data.tdx_bridge <cmd> --json
+  tdx_bridge:
+    tdx_home: "C:/new_tdx64"                  # 留空则自动探测（运行中的 TdxW 进程优先）
+    tqcenter_dir: "C:/new_tdx64/PYPlugins/sys"
+    trade:
+      enabled: false                          # ★2026-12-05 试单后复位；周一开盘前改 true 即可（逐笔确认：prepare→用户确认→commit）
+      max_amount: 5000                        # 单笔金额上限（元）——试单阶段收紧
+      max_orders_per_day: 3                   # 每日提交笔数上限
+      whitelist: ["601688"]                   # 只允许这些代码交易（试单用 601688）
+      min_interval_sec: 30                    # 两笔之间最小间隔（秒）
 
-# ---------- 日历效应（S4，2026-08-06 验证：弱月年化-31.4% vs 强月+28.5%，差59.9pp）----------
-# 验证：validation/test_calendar_effect.py（800只/2020-2025）
-calendar:
-  enabled: true               # 启用：弱月降仓
-  weak_months: [1, 4, 12]     # 弱月（1月年报雷/4月财报+关税事件/12月年末资金面）
-  strong_months: [2, 3, 5, 8] # 强月（政策市/年报行情/中报预期）
-  weak_cut: 0.25              # 弱月总仓位 × (1-0.25) = 降仓 25%
+  eastmoney:
+    enabled: true
+    min_interval: 1.0                     # 进程内最小请求间隔（秒）；列表端点被拒时会被动退避
+    batch: 500                             # ulist 每批只数（实测 500 只 0.08s）
+    timeout: 15
+    probe_ttl: 21600
+    force_ipv4: true                       # ★关掉会退回"IPv6 黑洞"（看起来像 IP 被封）
+  # ★2026-12-01 东财掘金量化终端（GM3）—— 本地数据服务（127.0.0.1:7001~7004）+ 官方 gm SDK
+  #   终端：C:\eastmoney\dfcf\EastMoneyGoldminer\goldminer3（emgm3.exe / gmterm-serv.exe）
+  #   实测：history 300 只×1日 ≈2.2s（含侧车启动），全市场 ≈15s；current 300 ≈2.2s；
+  #     instruments 5,682 只 2.6s；与 bars.db 抽查 38/38 零偏差（volume=股、自带 pre_close）。
+  #   ★侧车 venv：gm 硬依赖 protobuf<4，不能装进主 venv（7.x）⇒ 独立 venv 见 data.gm.python
+  #   ★token：优先环境变量 GM_TOKEN；否则从终端日志 ~/.emgm3/logs/*/gmserv.log 的 --token= 解析。
+  #   ⚠ 权限：行情/代码表/日历/指数成分可用；财务三表/股东/资金流/异动 **本机账号无权限**（2001），
+  #     估值(pe_ttm)/财务衍生(roe) 可用；接口在，购买数据包后本适配层无需改代码。
+  #   作业面：incremental_daily_astock（第三级兜底）、backfill_none_bars（--from gm）
+  # ★2026-12-05 R732：东方财富桥接（data/em_bridge.py 统一入口）
+  #   HTTP 数据走 datacenter（push2/push2his 本机被 WAF 拦）；全市场截面用估值表兜底；
+  #   掘金量化（gm 3.0.193）需 goldminer3 终端登录；交易无公开 API（maintrade.exe 人工）。
+  # ★2026-12-05 R733：盘后流水线（东财筛选 → 通达信板块 → 预警）
+  #   15:10 由计划任务 LWQuant-EmTdxPipeline 触发；非交易日自动跳过。
+  em_tdx_pipeline:
+    block: "DSH东财筛选"
+    blocks: ["DSH东财筛选", "通达信筛选"]     # 同一批票写两个板块，通达信里两个入口都能看
+    filters:
+      min_pct: 3.0
+      max_pe: 80
+      min_mcap_yi: 50
+      limit: 200           # 全量命中（不再按前 N 截断）
+      pages: 12           # 全市场 5,582 只（板块涨幅样本才完整）
+      boards_days: 5            # 兼容字段（单窗口时用）
+      boards_windows: [5, 20]   # 板块涨幅窗口：5 日 + 20 日，并给全市场行业板块排名
+    alerts:
+      enabled: true
+      break_pct: 0.05
+      drop_pct: 0.05
+      max_alerts: 60       # 命中多少就设多少条条件预警
+      top_boards: 10       # ★只给「5日涨幅全市场排名前 N」的板块中的票设预警（0=不限）
+      min_volume_ratio: 1.2  # ★量能过滤：近3日量均/20日量均 ≥ 该值才设预警（0=不限；1.2=只留明显放量）
+    signals:
+      enabled: true
+      signal_id: 1
+    # ★2026-12-05 R742：掘金策略移植（多策略共识 → 第三个板块 + 推送里单列）
+    strategies:
+      enabled: true
+      names: ["multifactor", "value_quality", "small_cap", "index_enhance", "ml_ridge", "bollinger", "combo_nomom", "combo_regime", "mf_quality", "combo_qy", "combo_qq"]
+      block: "DSH策略选股"
+      top: 20
+      min_votes: 2
+      mode: "adaptive"      # equal | adaptive（按 HS300 20 日趋势调权）
+    # ★2026-12-06 R775：15:10 顺带刷新 3 个 TQ 策略板块
+    tq_strategies:
+      enabled: true
+      scripts:
+        - {name: "三引擎组合", file: "DSH_三引擎组合.py"}
+        - {name: "质量小盘", file: "DSH_质量小盘.py"}
+        - {name: "高息低估成长", file: "DSH_高息低估成长.py"}
+    # ★2026-12-06 R776：多源选股统一层
+    unified:
+      enabled: true
+      block: "DSH精选"
+      top: 20
+    # ★2026-12-06 R777：各源命中落盘
+    ledger:
+      enabled: true
+    # ★R778：每日源归因
+    attribution:
+      enabled: true
+      horizon: 5
 
-# ---------- 主策略 v3（2026-08-07 用户拍板 A 方向：等权+Regime+硬过滤）----------
-# M7 全量裁决：择时是唯一有效 alpha，选股引擎负贡献（0.36）→ 降级过滤层
-# ★2026-08-07 PIT 正式验收（test_ewt_pt_backtest.py，历史真实市值）：市值≥50亿过滤为负贡献
-#   （夏普 1.07→0.91；快照口径的 0.95/1.01 是 look-ahead 幻觉——快照市值=幸存者市值）
-#   → min_mv_yi 归 0（仅保留退市/ST/流动性硬过滤），v3 正式形态 = 等权+Regime，夏普 1.07
-strategy_v3:
-  mode: "<your-config>" # 主策略模式
-  min_mv_yi: 0.0                # ★PIT 验收后归 0（市值过滤 look-ahead 幻觉，负贡献）
-  min_turnover_yi: 0.1          # 日均成交额下限 0.1 亿（流动性，保留）
-  filter_delisted: true         # 剔除退市股（delisted_list.csv）
-  filter_st: true               # 剔除 ST（2026-08-07 F-1 已修复）
-  rebalance_months: 3           # 季度调仓
-  lookahead_note: "<your-config>"
+  # ★2026-12-05 R735：盘后 15:20 推送（把 15:10 流水线的命中清单 + 预警价发微信）
+  #   微信 = 企业微信群机器人：config/notify.yaml → channels.wecom.webhook（enabled: true）
+  em_tdx_push:
+    # ★渠道：wecom=企业微信群机器人；dshim=DSH-IM 主动投递（可到私人微信）；console=落盘兜底
+    channels: ["dshim", "console"]
+    max_items: 60            # 推送全部命中（上限 60）
+    max_age_hours: 24
+    add_brief: true          # 简报段（强势板块+共识+质量价值+超跌）
+    ths_blocks: ["沪深300", "中证500"]  # ★简报附「THS 板块池内候选」，可多个池（[]=关闭）
+    dshim:
+      botId: "dt_30e3ca0a5ddd94b89e07d464"
+      targetId: "tgt_2b9d02e32af282f9"
+      baseUrl: ""             # 留空=自动探测 DSH Host 端口
 
-# ---------- 数据审计（risk/data_audit.py 风控前置闸门，2026-08-07 新建）----------
-data_audit:
-  enabled: true                 # 策略/回测前置调用 DataAuditor.gate()；FAIL 阻断
-  strict: true                  # 任一 FAIL → 阻断（当前 C5 ST 标记 FAIL 中 → 数据修复前策略不可信）
-  warn_block: false             # 可选：WARN 数过多也阻断
-  warn_block_count: 6
-  report_dir: "report"          # 输出 report/data_audit_report.{md,json}
-  thresholds:
-    min_rows_per_stock: 100        # A4 短数据阈值
-    max_pct_deviation: 0.5         # C2 pct_chg 允许偏差(pp)
-    price_limit_over: 21.0         # C4 涨跌幅超限阈值（上市/复牌初期豁免）
-    st_ratio_min: 0.01             # C5 ST 占比下限（is_st 全 0 视为失效）
-    amount_ratio_range: [0.9, 1.5] # D1 量价比合理区间
-    finance_null_pct_max: 1.0      # E3 财报缺失率上限(%)
-    sq_calc_coverage_min: 90.0     # E4 单季自算覆盖率下限(%)
-    delisted_coverage_min: 95.0    # A3 退市股覆盖率下限(%)
-  data_start_note: "<your-config>"
 
-# ---------- 因子池（factors/pool/ 动态因子池，2026-08-07 落地）----------
-# 定位：挖→抓→测→决→报 闭环；时序因子（EPU 等）走 eval_ts，横截面因子走 factor_evaluator
-factor_pool:
+  # ★2026-12-06 R778：多源投票权重覆盖（空=用代码默认，默认已按 R777 归因调整）
+  select_unified:
+    source_weights: {}
+  # ★2026-12-06 R783：四端数据下载源统一层
+  # ★2026-12-06 R786：本地行情仓 + 缺口自动补全
+  autofill:
+    enabled: true
+    plan_limit: 800
+    run_limit: 800
+    days: 120
+  datafeed:
+    order: {}            # 可选覆盖：如 {bars: [tdx_local, ths_rest], quote: [ths_rest]}
+    probe_in_pipeline: true
+  # ★2026-12-06 R785：大智慧 / 益盟操盘手 桥接（只读）
+  dzh_bridge:
+    install_dir: "C:/dzh365(64)"
+    proc: "dzh2"
+  ym_bridge:
+    install_dir: "D:/emoney/emSuperStock"
+    proc: "emSuperStock"
+  # ★2026-12-06 R767：同花顺 / 同花顺远航版 桥接
+  ths_bridge:
+    main_dir: "C:/同花顺软件/同花顺"
+    yh_dir: "C:/同花顺远航版"
+    rpc_port: 9500
+    timeout: 10
+
+  em_bridge:
+    terminal_home: "C:/eastmoney/dfcf"
+    gm_python: "D:/DEEPSEEK/gm-sdk-venv/Scripts/python.exe"
+    timeout: 15
+    trade:
+      auto_api: false                         # 东方财富证券交易无公开 API
+
+  gm:
+    enabled: true
+    python: "D:/DEEPSEEK/gm-sdk-venv/Scripts/python.exe"   # 侧车 venv（gm 3.0.193 + six）
+    serv_addr: "127.0.0.1:7001"
+    timeout: 180
+    probe_ttl: 21600
+  # 2026-10-01 逐笔（分笔）日更收集器（修「tick 只有单日快照」）
+  #   源：a-stock-data §1.4 腾讯分笔（约 3 秒一笔，零鉴权；只有最近一个交易日，不含北交所）
+  #   目标：data/cache/tick.db::tick（与迁移快照同表同口径：volume/amount 为当日累计，另带每笔增量）
+  #   取数器：data/fetch_tick_astock.py（--status 看覆盖 / --dry-run 试算）
+  #   容量：约 0.6 MB/只/日；默认 universe 10 只 ≈ 6 MB/日 ≈ 2.2 GB/年
+  #   历史 tick 无法回补（现有多源都没有长历史逐笔），本收集器只做「往后累积」
+  tick_collect:
+    enabled: true
+    db: "tick.db"
+    universe: ["600519.SH", "000001.SZ", "300750.SZ", "601318.SH", "000858.SZ",
+               "002594.SZ", "688981.SH", "600036.SH", "601899.SH", "000333.SZ"]
+    max_mb_per_day: 200.0
+  # 2026-09-14 补全 2000 起数据：基准指数日线入库清单（bars.db，adjust='none'，代码前缀 SH./SZ.）
+  #   供 schedule 每日增量（data/fetch_index_daily.py）与一次全历史初始化（--all）使用
+  #   注：指数行统一 SH./SZ. 前缀，消费端既有 'code NOT LIKE SH.%' 过滤可排除，不会混入个股聚合
+  index_codes:
+    - { "symbol": "sh000001", "code": "SH.000001", "cn": "上证综指（1990 起）" }
+    - { "symbol": "sz399001", "code": "SZ.399001", "cn": "深证成指（1991 起）" }
+    - { "symbol": "sh000300", "code": "SH.000300", "cn": "沪深300（2002 起，Regime 基准）" }
+    - { "symbol": "sh000016", "code": "SH.000016", "cn": "上证50（2004 起）" }
+    - { "symbol": "sh000905", "code": "SH.000905", "cn": "中证500（2005 起）" }
+    - { "symbol": "sh000903", "code": "SH.000903", "cn": "中证100（2003 起）" }
+    - { "symbol": "sz399005", "code": "SZ.399005", "cn": "中小100（2008 起）" }
+    - { "symbol": "sz399006", "code": "SZ.399006", "cn": "创业板指（2010 起）" }
+    - { "symbol": "sz399330", "code": "SZ.399330", "cn": "深证100（2006 起）" }
+    - { "symbol": "sz399673", "code": "SZ.399673", "cn": "创业板50（2014 起）" }
+    - { "symbol": "sh000852", "code": "SH.000852", "cn": "中证1000（2014 起）" }
+    - { "symbol": "sz399303", "code": "SZ.399303", "cn": "国证2000（2014 起）" }
+    - { "symbol": "sh000688", "code": "SH.000688", "cn": "科创50（2020 起）" }
+    - { "symbol": "sh000510", "code": "SH.000510", "cn": "中证A500（2024 起，★五福轮动弱市投票四指数之一）" }
+    - { "symbol": "bj899050", "code": "BJ.899050", "cn": "北证50（2022 起）" }
+
+# 2026-09-30 平均股价（大盘页 /market）—— 拿不到同花顺 830000 原始序列时的**本地自算规则**
+#   同花顺 830000 的算法未公开 → 本库对同一成分域并列计算 4 条候选规则（都会落库）：
+#     float  Σ(不复权收盘价×流通股本)÷Σ流通股本 → 列 avg_price        （缺省展示）
+#     total  Σ(不复权收盘价×总股本)÷Σ总股本     → 列 avg_price_total
+#     simple Σ收盘价÷只数（等权算术平均）       → 列 avg_price_simple
+#     median 收盘价中位数                       → 列 avg_price_median
+#   判定同花顺用哪条并锁定（客户端里读一个 830000 数值即可）：
+#     python data/match_avg_price_rule.py --spot 2026-09-30=13.42 --pin
+#     python data/match_avg_price_rule.py --from-db --pin
+avg_price:
+  start: "2016-01-01"
+  include_bj: true
+  weight: "float"
+  display_rule: "simple"   # 由 data/match_avg_price_rule.py 判定后锁定
+  # ★2026-10-01 行业真源：ths=同花顺行业（881 行业 90 个 + 884 细分行业 230 个，缺省）
+  #                     sw =申万行业（data/cache/sector_pool.json；行业因子仍固定用申万，不随此项）
+  sector_source: "ths"
+  # ★2026-10-06 「区间涨跌幅」卡片（大盘页 /market「月度增幅」下方）的**预设区间清单**。
+  #   前端零硬编码：区间键/名称/口径全部由 /api/live/avg_price_change 随数据下发；
+  #   改这一段即改页面列（增删列无需动 HTML/JS）。缺省值见 data/build_avg_price.py::DEFAULT_CHANGE_RANGES。
+  #   kind：days   = 最新交易日往前 n 个**交易日**（短窗口，近N日）
+  #         months = 最新交易日往前 n 个**自然月**（长窗口，近N年）
+  #         ytd    = 本年首个交易日 → 最新交易日
+  #         all    = 各板块**自身**有数据的首个交易日 → 最新交易日
+  #                 （★逐板块起点不同：321 个板块里 126 个中间还有停牌式空日，
+  #                   实测 2026-10-06；故「全部」列必须按板块各算，不能共用全局起点）
+  #   ★自定义区间**不**在此清单：由页面「自定义」两个日期框即时下发（custom=起~止），
+  #     后端把它作为一列追加在预设区间之后。
+  ranges:
+    - {key: "d5",   label: "近5日",   kind: "days",   n: 5}
+    - {key: "d20",  label: "近20日",  kind: "days",   n: 20}
+    - {key: "d60",  label: "近60日",  kind: "days",   n: 60}
+    - {key: "d120", label: "近120日", kind: "days",   n: 120}
+    - {key: "ytd",  label: "今年",    kind: "ytd"}
+    - {key: "y1",   label: "近1年",   kind: "months", n: 12}
+    - {key: "y3",   label: "近3年",   kind: "months", n: 36}
+    - {key: "y5",   label: "近5年",   kind: "months", n: 60}
+    - {key: "all",  label: "全部",    kind: "all"}
+
+# 2026-09-30 同花顺 830000「A股平均股价」本地文件通道（大盘页 /market 的展示口径）
+#   该指数只在同花顺 PC 客户端内部提供（市场 URSI=同花顺统计指数），公开行情接口不发布；
+#   客户端导出后由 data/ingest_ths_avg_price.py 解析入库（详见该脚本头部实测记录）。
+#   候选路径可用 python data/ingest_ths_avg_price.py --candidates 查看。
+#   （放在顶层与 config/params.yaml.example 的 ths_avg_price: 段一致；data.ths_avg_price 也兼容）
+ths_avg_price:
   enabled: true
-  thresholds:                     # 与 factors/pool/eval_ts.py THRESHOLDS 一致（改此优先）
-    active: 65                    # ≥65 分 → active（可接入策略）
-    candidate: 40                 # 40-65 分 → candidate（观察）
-  evaluate_on_sched: true         # dev_auto 每轮评估候选+巡检 active
-  fetch_on_sched: true            # 每轮刷新政策数据（EPU FRED 全量重下，量小）
-  ts_eval_start: "<your-config>" # 时序因子评估起点（覆盖 2020-2025 回测 + 前段滚动窗口）
+  code: "830000"
+  name: "A股平均股价"
+  market: "URSI"
+  files:
+    - "C:/同花顺软件/同花顺/同花顺/history/index/day/830000.day"
+    - "C:/同花顺软件/同花顺/同花顺/history/index/extra/830000.ext"
+    - "%USERPROFILE%/Desktop/830000*.*"
+    - "%USERPROFILE%/Downloads/830000*.*"
+    - "%USERPROFILE%/Documents/830000*.*"
+
+# 2026-11-28 A股平均股价（大盘页 /market 全A 主口径）—— 通达信金融终端 880003
+#   业主指令：替换掉原「本地自算·等权算术平均」，不再本地计算。
+#   数据文件：终端 vipdoc/sh/lday/sh880003.day（盘后数据下载/打开K线后落盘），
+#   由 data/ingest_tdx_avg_price.py 解析入库（avg_price.db::tdx_avg_price）。
+tdx_avg_price:
+  enabled: true
+  code: "880003"
+  name: "A股平均股价"
+  market: "SH"
+  files:
+    - "C:/new_tdx64/vipdoc/sh/lday/sh880003.day"
+    - "C:/new_tdx/vipdoc/sh/lday/sh880003.day"
+    - "%DSHQ_TDX_VIPDOC%/sh/lday/sh880003.day"
+    - "D:/DEEPSEEK/datatool/data/vipdoc/sh/lday/sh880003.day"
+
+# 2026-10-01 资金流向看板（「资金」页 /moneyflow）—— 起点与个股明细窗口
+#   start：参与聚合的最早日期（底层 moneyflow.db 覆盖 2010-03-01 起；覆盖率门槛会丢弃覆盖不足的日）
+#   recent：个股明细层（mf_stock_daily）保留多少交易日；★0 = 全部（回到与大盘/行业层相同的起点）
+#   min_cover_ratio：覆盖率门槛（相对参考中位纳入只数）
+#   snapshot：是否抓东财板块资金流快照（尽力而为，失败不阻断）
+moneyflow:
+  start: "2015-01-01"
+  recent: 0
+  min_cover_ratio: 0.3
+  snapshot: true
+
+# 2026-10-04 ETF量化看板（「资金」页 /moneyflow → ETF量化看板 Tab）
+#   参照 GitHub kitaki-Ciallo/etf-national-tracker（ETF 国家队量化看板）的功能形态，
+#   数据源全部换成 DSHQuant 侧可达的接口（见 data/build_etf_nt.py 顶部说明）。
+#   产出：data/cache/etf_nt.db；页面零硬编码，关键词/基准/窗口都从这里下发。
+#   nt_keywords：判定「国家队持有人」的名称关键词（持有人名称包含任一即命中）
+#   index_overlay：总份额曲线叠加的价格基准 [{code,name,market}]，code 为 6 位
+#   lookback_days：日频份额回溯的自然日数（上交所可按日补历史，深交所只能当日留存）
+etf_nt:
+  # ★关键词必须**足够精确**：这里踩过坑（2026-10-04 实测复核）——
+  #   · 裸「证金」会命中「嘉实**中证金**融地产ETF联接基金」「华宝**中证金**融科技ETF联接基金」
+  #     以及「深圳**证金**投资管理有限公司-证金私客尊享X期私募」（一家私募，非证金公司）；
+  #   · 裸「养老金」会命中上百只**企业/职业年金与商业养老金产品**（泰康资产丰选X号、平安股票优选X号…），
+  #     那些是商业资管产品、不是国家队。
+  #   ⇒ 只用**全称/不可歧义**的写法（下表 6 条，实测命中 165 个持有人名称里全是真国家队主体）。
+  nt_keywords: ["中央汇金", "汇金资管", "中国证券金融", "全国社保", "社保基金", "基本养老"]
+  index_overlay:
+    - {code: "000300", name: "沪深300", market: "sh"}
+    - {code: "000905", name: "中证500", market: "sh"}
+    - {code: "000852", name: "中证1000", market: "sh"}
+  lookback_days: 400
+  holder_periods: 4        # 每只 ETF 回溯的十大持有人报告期数（半年一期）
+  price_days: 800          # ETF 详情价格曲线条数
+  max_workers: 6           # 持有人全量扫描并发数（新浪接口）
+  scan_holders: true       # 是否在构建时做全量持有人扫描（关闭则只更新已入库的 ETF）
+  holder_rescan_days: 7    # 全量扫描节流：距上次全量扫描不足该天数时自动跳过（每日链友好）
+
+# 2026-10-01 平均股价「历史前向扩展」（free-stockdb 本地行情引擎，本机 127.0.0.1:7899）
+#   本地口径（bars.db）自 2016-03-31 起；此前用 free-stockdb 的全市场日线补齐（实测 2000-01-04 起）。
+#   构建：先启动 vendor/free-stockdb/stockdb.exe → python data/build_avg_price_ext.py [--rebuild]
+#   ★data/build_avg_price.py --rebuild 会清空全表 → 扩展段需重跑本脚本。
+avg_price_ext:
+  enabled: true
+  source: "free_stockdb"
+  start: "20000101"
+  prefixes: ["0*", "3*", "6*", "9*"]   # 1*/5* 是基金/LOF，排除
+  with_sector: true
+  cross_check: true
+  cross_check_days: 60
+  chunk_months: 6
+
+# 2026-10-04 市场拥挤度 · **本地兜底口径**（修因子页仪表「待生成」）
+#   背景：拥挤度产物本应来自外部因子池 data/factorpool/output/crowding_*.json（供应商从未交付）
+#         ⇒ ui_v2/pages/factors.html 的仪表、pitch.html 择时 KPI、门户实时条长期显示「待生成」。
+#   本段配置本地兜底口径（生成器 scripts/build_crowding_cache.py → data/cache/crowding/，
+#   消费端 deck/live_api.py 先供应商、后本地兜底；**不写供应商目录**）。
+#   口径：crowding_mkt = 等权平均「个股换手率在其自身过去 window 日的分位」；
+#         crowding_pctile_252 = crowding_mkt 在其自身过去 window 日的分位（仪表显示值）；
+#         n_crowded_stocks = 自身分位 ≥ crowded_pct 的只数（与 breakout_confirm 同口径）。
+#   边界：分位需 ≥ min_periods 个历史交易日（更早的日子 pctile 为空，不是 0）；
+#         turn 回填见 factors/policy/crowding_local.py 头注释（恒等式 + 无前视 + 占比入产物）。
+crowding:
+  enabled: true
+  window: 252               # 自身历史窗口（交易日）；252 ≈ 一年
+  min_periods: 120          # 窗口内最少有效样本；不足 → 分位留空（不填 0）
+  crowded_pct: 0.90         # 个股拥挤阈值（换手自身分位 ≥ 此值算拥挤）
+  zone_hot: 0.80            # 分位 ≥ 0.80 → 过热（C-10：Q5 未来 20 日仅 +0.19%）
+  zone_warm: 0.60           # 分位 ≥ 0.60 → 偏高
+  zone_cold: 0.20           # 分位 ≤ 0.20 → 冷清
+  snapshot_days: 120        # 每次生成写多少个逐日快照（= 门户实时条 crowd_hist 长度）
+  exclude_prefixes: ["9"]   # 剔除沪市 B 股 900 段（A 股口径不含 B 股）
+  turn_backfill: true       # 个别交易日源缺 turn（有 volume）时按 turn=volume/流通股本×100 回填
+  fs_window: 60             # 隐含流通股本的中位数窗口（交易日）
+  fs_min_obs: 5             # 至少要几个隐含股本观测才允许回填
+  turn_max: 100.0           # 回填值上限（%）：超过视为股本估计不可信 → 不回填
+  out_dir: "data/cache/crowding"          # 本地兜底产物目录（供应商目录不写）
+  vendor_dir: "data/factorpool/output"    # 供应商交付目录（只读优先）
+
+# ══════════════════════════════════════════════════════════════════
+# ★2026-10-04 增：市场宽度 / 市场温度 —— 本地兜底口径（同一批窗口/阈值也用于自检）
+#   背景：门户实时条（deck/live_ticker.js 的 温度/宽度 两条）+ 择时面板
+#   （ui_v2/pages/pitch.html 的「行业宽度」「市场温度」「温度构成」）读的
+#   width_hist / temp_hist / temp_zone / temp_components 全部派生自**外部因子池交付件**
+#   data/factorpool/output/market_snapshot_ext*.json 与 market_emotion_temp*.json，
+#   而该目录本机从未收到这两类产物 ⇒ 页面永久 '—'/'待生成'。
+#   现按「先供应商、后本地兜底」双通道：本地兜底写到 data/cache/breadth/ 与 data/cache/sentiment/
+#   （**不写供应商目录**），口径权威见 factors/policy/breadth_local.py 与 sentiment_local.py 头注释。
+#   消费端：deck/live_api.py::_breadth_files()/_temp_files()（live_timing_dash / live_alerts / live_brief）。
+#   ★本机实测更正：bars.db 里 9 开头**全是北交所 920xxx（343 只）**、900/200 开头各 0 只
+#     ⇒ 剔 B 股请写精确前缀 ["900","200"]，**不要写 ["9"]**（那会把整个北交所剔掉）。
+# ══════════════════════════════════════════════════════════════════
+breadth:
+  enabled: true
+  width_win: 5              # ① width5 = 近 N 个交易日「上涨家数占比」的均值
+  ind_mom_win: 60           # ② ind_breadth_60 = 申万一级行业中近 N 日动量>0 的行业占比
+  ind_min_members: 5        # ② 行业最少有效成分股（少于此不计入行业分母）
+  mom_win: 60               # ③④ mkt_mom60 / divergence_60 的动量窗口
+  top_n: 50                 # ④ 「大盘」代理 = 流通市值前 N 只（hist_mv 月度、PIT 取最近月）
+  snapshot_days: 120        # 每次生成写多少个逐日快照（= 页面 width_hist 长度）
+  exclude_prefixes: ["900", "200"]   # 精确剔沪 B 900xxx / 深 B 200xxx（★不要写 "9"）
+  adjust: "qfq"
+  out_dir: "data/cache/breadth"           # 本地兜底产物目录（供应商目录不写）
+  vendor_dir: "data/factorpool/output"    # 供应商交付目录（只读优先）
+
+# ══════════════════════════════════════════════════════════════════
+# 健康扫描文案（★2026-10-06：门户「今日要点 · 系统健康」报「计划任务 N 项未注册」
+#   时给出的**可执行**修复提示。本机实测：非管理员身份下 schtasks /Create 与
+#   Register-ScheduledTask 均为 Access is denied ⇒ 纯命令行的
+#   `scripts/install_tasks.py --install` 必须已在**管理员终端**里运行；
+#   对普通双击场景，自提权脚本才是有效路径。改文案只改这里，代码只读取。
+# ══════════════════════════════════════════════════════════════════
+health:
+  sched_fix_hint: "双击 一键修复_计划任务与巡检.cmd（需管理员）"
+
+sentiment:
+  enabled: true
+  # 五指标权重（代码会归一化；键只认 宽度/行业轮动/涨停情绪/动量/分化修正）
+  weights: {宽度: 0.25, 行业轮动: 0.30, 涨停情绪: 0.20, 动量: 0.20, 分化修正: 0.05}
+  mom_sent_win: 20          # 动量指标：全市场等权 N 日收益
+  limit_win: 1              # 涨停情绪：近 N 日涨停家数占比的均值
+  # 涨停家数占比 → 热度读数（分段线性锚点；与本仓既有分档同向：<0.5% 冰点 / 1.5~4% 活跃 / >4% 过热）
+  limit_anchors: [[0.0, 5.0], [0.005, 25.0], [0.015, 55.0], [0.04, 90.0], [0.08, 100.0]]
+  # 等权 20 日收益 → 热度读数
+  mom_anchors: [[-0.15, 5.0], [-0.05, 30.0], [0.0, 50.0], [0.05, 70.0], [0.15, 95.0]]
+  div_extreme: 0.15         # 分化修正：|divergence_60| ≥ 此值 → 打满降温
+  div_penalty: 20.0         # 分化修正最大降温点数
+  # 分区阈值（★名字必须与 factors/policy/timing_system.py::sentiment_score 的映射键一致）
+  zone_panic: 20.0
+  zone_cold: 40.0
+  zone_neutral: 60.0
+  zone_warm: 80.0
+  # 涨停判定阈值（%，按板块分档；判定 pct_chg >= 阈值）
+  limit_thresholds: {st: 4.8, gem_star: 19.8, bj: 29.8, main: 9.8}
+  snapshot_days: 120        # 每次生成写多少个逐日快照（= 页面 temp_hist 长度）
+  exclude_prefixes: ["900", "200"]
+  adjust: "qfq"
+  out_dir: "data/cache/sentiment"         # 本地兜底产物目录（供应商目录不写）
+  vendor_dir: "data/factorpool/output"    # 供应商交付目录（只读优先）
+  bar_axes_from_breadth: true             # 与宽度域共用同一张 bars 面板（宇宙强制一致）
+
+# ---------- 数据审计（risk/data_audit.py）C4 已登记的「真实大幅变动」事件 ----------
+# 规则：只登记**真实事件**（借壳复牌/重整缩股/股本变更），每条必须写理由；
+# 未登记的新增异常仍会 WARN。preclose 脏值走 data/fix_preclose_c4.py 修数，不登记。
+# ★注意：本键一旦出现在 params.yaml 会**整体覆盖**代码默认值 ⇒ 必须把默认的 000776 一并列上。
+data_audit:
+  c4_registered_events:
+    - "000776.SZ@2010-05-07: 借壳复牌/股本变更（除权参考价 14.58 vs 前收 43.58，官方涨跌 +163%）"
+    - "000564.SZ@2021-12-31: 重整缩股复牌（raw 前收 4.28 → close 1.71；qfq/hfq 口径 +27.6/27.8%，除权参考价 preclose=1.336 由源给出；非 preclose 脏值）"
+
+# ---------- ★因子池评估调度（2026-10-05 新增：修「单轮 ~20h 跑不完」）----------
+# 原本每轮对全部 candidate/active 因子逐个 fork 评估器子进程（每个都重建面板，实测 777MB/~240s）
+# ⇒ 301 因子 ≈ 20 小时，而 dev_auto 每 4h 触发且该步在「全站健康扫描」之前 ⇒ 扫描永远轮不到
+#   ⇒ 门户「系统健康」长期显示陈旧报告（2026-10-05 用户报障的最终根因）。
+# 现改为增量（只评过期因子）+ 批量（一次子进程评一批，共享面板加载 ~240s→~95s/因子）+ 单轮限量。
+# 缺省见 factors/pool/lifecycle.py::_EVAL_DEFAULTS；本段缺失也能跑。
+# 全量重评（慎用，≈8 小时）：python factors/pool/lifecycle.py --evaluate --force
+factor_pool:
+  # 成本实测（2026-10-05，别凭感觉调）：面板加载 ~4.7 分钟（**每个评估器子进程各付一次**）；
+  #   单个**可评估**因子再花 **>=40 分钟**（800 只 x 1880 交易日 x IC/分层/衰减(4 horizon)/分池/时序）；
+  #   单个**不可评估**因子加载后秒级跳过（但照样付了那次面板加载）。
+  #   => 单轮成本 ~= 批次数 x 4.7 分钟 + 可评估个数 x 40 分钟。
+  max_age_days: 7                 # 增量窗口（天）：last_eval_at/last_attempt_at 距今 >= 该值才重评
+  max_per_round: 1                # 单轮条数上限（缺省 1 => 约 45 分钟/轮，保证 4h 触发的一轮必然收口）
+  batch_size: 1                   # 每个评估器子进程评几个因子（=max_per_round 时只付一次面板加载）
+  sample_limit: 0                 # 可选快速模式：>0 则给评估器传 --limit N（少样本评分，会改变口径，默认关）
+  score_active: 65                # ≥ 此分 → active
+  score_candidate: 40             # 40~65 → candidate；< 40 → retired
+
+# ★2026-11-28 P0-1（abu 评审）：ATR 止损/止盈/移动保护（EOD 收盘确认，次日卖）
+risk:
+  atr_stops:
+    enabled: true          # 默认启用；置 false 可回退到纯固定百分比规则
+    n_atr: 14
+    stop_loss_n: 2.0       # 收盘 <= entry - n*ATR
+    stop_win_n: 3.0        # 收盘 >= entry + n*ATR
+    trail_n: 3.0           # 峰值回撤 > n*ATR（利润保护）
+    day_drop_n: 1.5        # 单日跌幅 > n*ATR（风险止损）

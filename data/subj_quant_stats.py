@@ -25,7 +25,13 @@ import numpy as np
 import pandas as pd
 
 BASE = Path(__file__).resolve().parent.parent
-CACHE = Path(r"data/cache")
+if str(BASE) not in sys.path:
+    sys.path.insert(0, str(BASE))
+
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro  # noqa: E402  ★只读连接统一入口（含 -wal/文件头守卫）
+
+CACHE = CACHE_DIR   # ★2026-09-17 路径锚定：原为 Path("data/cache")（依赖 CWD）
 DAILY_PIVOT = BASE / "output" / "daily_close.parquet"
 HS300_PARQUET = BASE / "output" / "hs300_monthly.parquet"
 HORIZON = 20          # 未来 20 交易日
@@ -54,7 +60,7 @@ SECTOR_MAP = {
 
 def _load_sector():
     """code(6位) → 板块门类（stock_basic.db 证监会行业）"""
-    con = sqlite3.connect(r"data/cache/stock_basic.db")
+    con = connect_ro(CACHE / "stock_basic.db")
     rows = con.execute("SELECT code, industry FROM stock_basic WHERE industry!=''").fetchall()
     con.close()
     return {str(r[0])[:6]: SECTOR_MAP.get(str(r[1])[:1], "其他") for r in rows}
@@ -64,7 +70,7 @@ def _load_daily_close():
     """全市场日线收盘透视（qfq），缓存 parquet 加速"""
     if DAILY_PIVOT.exists():
         return pd.read_parquet(DAILY_PIVOT)
-    con = sqlite3.connect(f"file:{CACHE / 'bars.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'bars.db')
     df = pd.read_sql("SELECT date, code, close FROM daily_bar WHERE adjust='qfq' AND close>0", con)
     con.close()
     p = df.pivot_table(index="date", columns="code", values="close").sort_index()
@@ -80,7 +86,7 @@ def _load_hs300():
         d = pd.read_parquet(HS300_PARQUET)["close"]
         d.index = pd.to_datetime(d.index)
         return d.sort_index()
-    con = sqlite3.connect(f"file:{CACHE / 'bars.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'bars.db')
     rows = con.execute("SELECT date, close FROM daily_bar WHERE code='SH.000300' AND adjust='none' ORDER BY date").fetchall()
     con.close()
     return pd.Series({pd.Timestamp(r[0]): float(r[1]) for r in rows}).sort_index()
@@ -115,10 +121,10 @@ def _fwd_excess(daily, hs300, events, sector_map=None, horizon=HORIZON):
 
 def _events_finance(daily):
     """业绩类事件（用财报公告日 ann_date + 单季净利同比）"""
-    con = sqlite3.connect(f"file:{CACHE / 'finance.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'finance.db')
     fr = pd.read_sql("SELECT code, period, sq_net_profit, sq_net_yoy FROM finance_report", con)
     con.close()
-    con = sqlite3.connect(f"file:{CACHE / 'finance_ts.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'finance_ts.db')
     fs = pd.read_sql("SELECT code, end_date, ann_date FROM financials_ts", con)
     con.close()
 
@@ -134,6 +140,10 @@ def _events_finance(daily):
     m = m[m["ann_date"].notna() & (m["ann_date"] >= daily.index[0])]
     m["month"] = m["period"].str[4:6].astype(int)
     m["sq_net_yoy"] = pd.to_numeric(m["sq_net_yoy"], errors="coerce")
+    # ★R678：同比列归一（|yoy|>1000 ⇒ NaN）—— 下游是 `>0.5` / `>1.0` 的阈值，
+    #   不归一的话 1e7 级脏值会当作"高增长"混进事件统计。
+    from data.finance_units import as_yoy_ratio                       # noqa: PLC0415
+    m["sq_net_yoy"] = m["sq_net_yoy"].map(as_yoy_ratio)
     m["sq_net_profit"] = pd.to_numeric(m["sq_net_profit"], errors="coerce")
     m["bar_code"] = m["code"].apply(_to_bar_code)
 
@@ -154,10 +164,10 @@ def _events_finance(daily):
 
 def _events_break_net(daily):
     """破净：流通市值 < 净资产（PB<1 近似，月度事件）"""
-    con = sqlite3.connect(f"file:{CACHE / 'hist_mv.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'hist_mv.db')
     mv = pd.read_sql("SELECT month, code, circ_mv FROM hist_mv", con)
     con.close()
-    con = sqlite3.connect(f"file:{CACHE / 'finance_ts.db'}?mode=ro&immutable=1", uri=True)
+    con = connect_ro(CACHE / 'finance_ts.db')
     fs = pd.read_sql("SELECT code, end_date, total_hldr_eqy_exc_min_int FROM financials_ts", con)
     con.close()
 

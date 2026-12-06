@@ -54,6 +54,7 @@
       btn.style.color = 'var(--navy)'; btn.style.borderBottomColor = 'var(--navy)';
     }
 
+    var tabById = {}, btnById = {};
     tabs.forEach(function (t, i) {
       // ★2026-08-14 链接型 Tab（href）：渲染为 <a> 跳转，不参与切换（用于隐藏入口，如主观量化 Beta）
       if (t.href) {
@@ -76,6 +77,7 @@
         render(t);
       };
       head.appendChild(btn);
+      tabById[t.id] = t; btnById[t.id] = btn;
       if (i === 0) { highlight(btn); render(t); }  // 默认第一个 Tab
     });
 
@@ -83,7 +85,16 @@
       reload: function () {
         if (active) { render(active); }
       },
-      getActive: function () { return active; }
+      getActive: function () { return active; },
+      /* ★R697：按 id 激活指定 Tab —— 供深链（/data#sql 直接打开「SQL 查询」）与
+         程序化跳转使用；未知 id 返回 false（不抛错，页面不会白屏）。 */
+      activate: function (id) {
+        var t = tabById[id];
+        if (!t) return false;
+        highlight(btnById[id]);
+        render(t);
+        return true;
+      }
     };
     win.LW = win.LW || {};
     win.LW.tabs = win.LW.tabs || {};

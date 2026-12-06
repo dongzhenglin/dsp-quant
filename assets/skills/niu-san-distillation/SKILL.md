@@ -6,6 +6,21 @@ metadata:
   version: v1.0
   created: 2026-08-15
   license_note: 全部内容基于公开资料，仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 牛散/游资蒸馏总览：把公开言行与席位行为转成可验证的因子假设，含批判与风险视角。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散蒸馏方法论（总览版 v1.0）
@@ -75,8 +90,27 @@ metadata:
 2. **独立牛散 skill**：`niu-san-{name}`（如 `niu-san-linyuan`、`niu-san-chenxiaoqun`）承载单一人物的深度档案；本总览是分析框架
 3. 牛散信号与工作区一切因子同等对待：**过验证链才入池，证伪也是有效产出**
 
+## 六、66 人评审团（UZI-Skill 整合 · 2026-10-03）
+
+外部项目 `github.com/wbh604/UZI-Skill`（MIT）的"66 位投资大佬评审团"已整合为独立技能 **`uzi-investor-panel`**：
+
+| 用途 | 用哪个技能 |
+|---|---|
+| 深挖某一位大佬（本地实证 + 批判调查 + 因子对接） | 本总览 + `niu-san-{name}` 深档 |
+| 多视角评审一只票 / 按流派看盘 / 66 人投票 | **`uzi-investor-panel`**（66 人元数据 + 242 条量化规则 + 23 席位射程） |
+
+**评审团三层评估**：真实持仓 → 行业亲和度 → 量化规则（骨架分可被前两层覆盖）。
+**与本库实证的对齐铁律**：游资 bullish 只作情绪信息、机构 bullish 才作增量候选
+（本机实证：游资大额净买 5 日 -0.49pp / 20 日 -3.65pp，机构 +1.47pp）；
+**规则分 ≠ alpha**，任何因子化必须过验证链。
+
+- 接入说明（66 人分派清单 / 与 6 个深档的对应 / 口径差异）：`references/UZI评审团66人接入_20261003.md`
+- 人物切片（每人一份，含上游规则与席位）：`niu-san-*/references/UZI档案_*_20261003.md`
+
 ## 参考
 
 - 独立牛散 skill：见本库 `niu-san-linyuan/`、`niu-san-chenxiaoqun/`
+- **66 人评审团技能**：`uzi-investor-panel`（含 22 维契约 / 机构方法库 / 杀猪盘 8 信号 / DSHQuant 映射）
+- **UZI 接入说明**：`references/UZI评审团66人接入_20261003.md`
 - 验证链：`factor-mining-workflow`（P4-P10）
 - 证伪知识：`因子池/output/combo_reports/反人性因子证伪知识库_20260815.md`

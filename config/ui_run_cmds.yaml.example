@@ -1,0 +1,25 @@
+# ══════════════════════════════════════════════════════════════════
+# 前端「怎么跑一轮 / 怎么复算」命令矩阵（★2026-10-06 新增）
+# 为什么放这里：工厂页与因子链页原先把 CLI 文本**写死在 HTML** 里
+#   （ui_v2/pages/factory.html 的 var CMD、factors.html 的「怎么复算」块）——
+#   违反架构铁律「前端不写死业务数据」，且命令一改要动页面代码。
+# 下发方式（只读接口，不触发任何写操作）：
+#   GET /api/live/factory        → data.run_cmd   （本文件 factory 段，行列表）
+#   GET /api/live/factor_chain   → data.run_cmds  （本文件 chain 段，行列表）
+#   GET /api/live/factor_chain   → data.run_cmd   （= chain 段首行，兼容旧前端）
+# 约定：每项一行命令，可原样复制到仓库根目录执行（工作目录 = D:\DEEPSEEK\DSHQuant）；
+#   行尾 # 注释原样展示给用户。缺本文件时后端回落内置缺省（内容与本文件一致）。
+# ══════════════════════════════════════════════════════════════════
+factory:
+  - "python -X utf8 factors/factory/cli.py selftest        # 离线自检（9 项，秒级）"
+  - "python -X utf8 factors/factory/cli.py run --stocks 300 --population 120 --generations 4 --topk 8 --theme 量价结构"
+  - "python -X utf8 factors/factory/cli.py run --engine random --stocks 150 --population 30 --generations 4   # 随机基线对照"
+  - "python -X utf8 factors/factory/cli.py prompt --out _factory_tmp/llm_prompt.txt   # 生成 LLM 提示词（LLM 引擎）"
+  - "python -X utf8 factors/factory/cli.py run --engine mixed --candidates _factory_tmp/cands.json"
+chain:
+  - "python -X utf8 validation/factor_chain/cli.py all --stocks 300"
+  - "python -X utf8 validation/factor_chain/cli.py audit      # 阶段一 数据体检"
+  - "python -X utf8 validation/factor_chain/cli.py store      # 阶段二 因子计算与存储"
+  - "python -X utf8 validation/factor_chain/cli.py ic         # 阶段三 IC/分层回测"
+  - "python -X utf8 validation/factor_chain/cli.py backtest   # 阶段四 全量回测"
+  - "python -X utf8 validation/factor_chain/cli.py oos        # 阶段五 样本外/过拟合"

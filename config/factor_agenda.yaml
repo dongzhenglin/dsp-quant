@@ -1,0 +1,59 @@
+# 因子研究议程（directions / hypothesis / quota）★R712
+#
+# 定位：本文件只定义**研究要往哪挖**（方向 + 可证伪假设 + 生成预算占比 + 状态）；
+#       公式生成/打分/验证仍归 factors/factory（口径一条不改）。
+#   · `quota` 是**相对权重**（自动归一化），`tools/factor_agenda.py allocate --n N` 按最大余数法分名额；
+#   · 每轮把 `--direction <id>` 传给工厂，运行结果写进 factors/memory.py 的经验记忆；
+#   · `progress` 从记忆里按方向汇总"尝试/Stage A 过/Stage B 过"，`suggestions` 只给建议不自动改本文件。
+#
+# ★为什么要有这一层：此前 `--theme` 只是写进文件名的字符串，跑完不知道"哪个假设被证伪"，
+#   预算平均撒在公式空间里 ⇒ 无法累积"研究方向"层面的知识（参照 QuantMind 的 direction_quota）。
+#
+# 改本文件后跑：
+#   .venv\Scripts\python.exe -X utf8 tools\factor_agenda.py check
+version: 1
+updated: "2026-11-28"
+
+policy:
+  min_quota: 0.05        # 单方向最低配额（低于它不如并入别的方向）
+  max_active: 6          # 同时 active 的方向上限（再多 = 每个方向都不足以证伪）
+  require_hypothesis: true
+  auto_pause_after: 3    # 连续 N 轮 0 产出 ⇒ 建议 paused（只建议）
+
+directions:
+  - id: D01
+    name: 缩量回调后反弹
+    hypothesis: 换手率回落且价格处于近 20 日低位时，后续 20 日出现均值回复（反转）概率更高
+    quota: 0.22
+    status: active
+    tags: [量价, 反转]
+  - id: D02
+    name: 量价背离
+    hypothesis: 价格创新高但成交量/成交额未同步放大，后续动量衰减（背离后跑输）
+    quota: 0.18
+    status: active
+    tags: [量价, 动量]
+  - id: D03
+    name: 波动压缩后突破
+    hypothesis: 低波动 + 接近阶段高点的标的，波动压缩后的方向选择偏向延续
+    quota: 0.18
+    status: active
+    tags: [波动, 突破]
+  - id: D04
+    name: 主力资金强度
+    hypothesis: 主力/大单净流入占成交额比例持续抬升的标的，后续 20 日相对收益更高
+    quota: 0.16
+    status: active
+    tags: [资金流]
+  - id: D05
+    name: 两融杠杆变化
+    hypothesis: 融资余额增速与融券余量收缩同时出现时，杠杆资金主导的上涨更可持续
+    quota: 0.14
+    status: active
+    tags: [两融, 杠杆]
+  - id: D06
+    name: 席位与事件行为
+    hypothesis: 龙虎榜席位结构（游资/机构/散户占比）变化，对后续 20 日收益有方向性预测力
+    quota: 0.12
+    status: active
+    tags: [事件, 席位]

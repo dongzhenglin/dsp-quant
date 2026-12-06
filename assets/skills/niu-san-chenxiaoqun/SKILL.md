@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 公开龙虎榜/媒体调查报道
   critical_warning: 媒体已披露利益链调查（造神收割），本档案不构成跟随建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 陈小群深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：陈小群（游资席位派）
@@ -84,4 +99,5 @@ metadata:
 - **证据卡（浓缩）**：`references/陈小群证据卡_20260815.md`
 - **完整调研报告（含全部 URL 与三级可信度）**：`references/../niu-san-distillation/references/牛散调研报告_林园与陈小群_20260815.md`
 - 批判调查：21 经济/新浪财经/每日经济新闻 2026-01 系列报道
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_陈小群_20261003.md`——上游 F 组 4 条射程规则；上游"次日胜率 ~57%"**本库未复现**，本库复现的是游资整体负超额
 - 龙虎榜数据：`因子池/core/factors_lhb.py`、lhb_full.db

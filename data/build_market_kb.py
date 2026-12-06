@@ -26,8 +26,10 @@ sys.path.insert(0, str(BASE))
 LOGS = BASE / "logs"
 REPORT = BASE / "report"
 OUTPUT = BASE / "output"
-UNIFIED = Path(r"data/cache/unified.db")
-EXT_HS = Path(r"data/factorpool/output/health")
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro  # noqa: E402  ★只读连接统一入口（含 -wal/文件头守卫，见 ro_connect.py）
+UNIFIED = CACHE_DIR / "unified.db"
+EXT_HS = BASE / "data" / "factorpool" / "output" / "health"
 
 TABLES = {
     "market_daily": """CREATE TABLE IF NOT EXISTS market_daily (
@@ -124,7 +126,9 @@ def load_market_width():
     try:
         from data.cache import DailyCache
         date = DailyCache().latest_trade_date()
-        con = sqlite3.connect("file:data/cache/bars.db?mode=ro&immutable=1", uri=True, timeout=5)
+        # ★2026-10-04 修：原为 **cwd 相对路径** "file:data/cache/bars.db?..." ⇒
+        #   非仓库根启动时会连错库/连不上（本仓已在 live_api 等处统一为 BASE 锚定）。
+        con = connect_ro(CACHE_DIR / "bars.db", timeout=5)
         rows = con.execute(
             "SELECT SUM(CASE WHEN pct_chg>0 THEN 1 ELSE 0 END), SUM(CASE WHEN pct_chg<0 THEN 1 ELSE 0 END),"
             " SUM(CASE WHEN pct_chg=0 THEN 1 ELSE 0 END),"
@@ -241,7 +245,7 @@ def build(con):
     _now = __import__("datetime").datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     _defaults = [
         ("backtest_w", 1.0, "回测证据权重（ICIR120/胜率标准化）——实测样本不足时主导"),
-        ("live_w", 0.0, "实测证据权重（factor_pitch_perf T+1/T+5 实盘业绩）——数据积累后调高"),
+        ("live_w", 0.4, "实测证据权重（factor_pitch_perf T+1/T+5 实盘业绩）——样本达门槛后自动生效（2026-11-18 实测 55/30/15 条 ⇒ 0.4）"),
         ("min_live_samples", 20, "实测样本门槛——单因子 pitch 次数低于此数回测主导"),
         ("live_strong_boost", 1.2, "实测强因子加成（实测 T+5 显著为正时 score×此系数）"),
         ("ai_pool_w", 1.0, "AI 主观池展示权重（页面显示不参与引擎排序，预留）"),

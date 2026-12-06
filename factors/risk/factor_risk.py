@@ -21,11 +21,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent.parent   # → deepseek-harness-quant
+BASE = Path(__file__).resolve().parent.parent.parent   # → DSHQuant
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-HEALTH_DIR = Path(r"data/factorpool/output/health")
+HEALTH_DIR = BASE / "data" / "factorpool" / "output" / "health"   # 2026-09-15 绝对锚定，避免 cwd 变化静默空读
 
 # ★2026-08-14 F1 强因子参数表（因子池现场重算：n_days/胜率/拥挤代理）——health CSV 无这些列
 try:
@@ -99,10 +99,29 @@ def _family_of(name: str) -> str:
     return n.split("_")[0][:6]
 
 
+_HEALTH_CACHE = {"sig": None, "rows": None}
+
+
 def load_health() -> list:
+    """读 health CSV（取"因子数最多"的一份）。
+
+    ★2026-11-29 性能（R716）：单次解析 ≈ **0.24s**（实测 19,950 行），而 deck 的
+    `/api/live/factor_ranking` 与 `/api/live/db_view`（后者内部再调前者）一次响应里
+    会各要一次 ⇒ 一次 db_view 白花 ~0.5s。改为按 (health 目录 mtime_ns, 文件名清单) 缓存：
+    目录内容不变就复用（health_*.csv 是**新增文件**语义，不改同名文件）。
+    """
     files = sorted(glob.glob(str(HEALTH_DIR / "health_*.csv")), key=lambda p: p)
     if not files:
         return []
+    _sig = None
+    try:
+        import os as _os
+        _sig = (_os.stat(str(HEALTH_DIR)).st_mtime_ns, tuple(Path(p).name for p in files))
+    except Exception:
+        _sig = None
+    if _sig is not None and _HEALTH_CACHE.get("sig") == _sig \
+            and _HEALTH_CACHE.get("rows") is not None:
+        return list(_HEALTH_CACHE["rows"])
     # ★2026-08-13 #250：外包 --only 增量重跑会覆盖当日 health_YYYY-MM-DD.csv（只剩少量因子行）
     #   → 取「因子数最多」的全量 CSV（按文件名取最后一个会读到 5 行残缺版 → 强因子判定全失）
     best, best_n = [], -1
@@ -114,6 +133,8 @@ def load_health() -> list:
                 best, best_n = rows, len(rows)
         except Exception:
             continue
+    if _sig is not None:
+        _HEALTH_CACHE.update({"sig": _sig, "rows": best})
     return best
 
 
@@ -144,7 +165,7 @@ def build() -> Path:
     try:
         import glob as _gl, json as _js, os as _os
         # ★glob 返回 str（无 .stat）——须 os.path.getmtime（主系统百轮老坑）
-        _mfs = sorted(_gl.glob(r"data/factorpool/output/factor_manifest_*.json"),
+        _mfs = sorted(_gl.glob(str(BASE / "data" / "factorpool" / "output" / "factor_manifest_*.json")),
                       key=_os.path.getmtime)
         if _mfs:
             _md = _js.load(open(_mfs[-1], encoding="utf-8"))
@@ -169,7 +190,8 @@ def build() -> Path:
         if r["factor"] in STYLE_EXPOSED:
             continue
         st = r.get("status", "")
-        if "有效" not in st:
+        # ★2026-09-15 六态体检对齐：「弱有效」含「有效」子串 → 必须排除（只有 有效 可进直通白名单）
+        if "有效" not in st or "弱有效" in st:
             continue
         icir = _num(r, "icir120")
         t = _num(r, "t120")

@@ -21,7 +21,6 @@
 """
 import argparse
 import json
-import sqlite3
 import sys
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -29,10 +28,31 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+# ★2026-09-25：本机控制台默认 GBK，直接 print emoji 会 UnicodeEncodeError（退出码 1）
+#   → 统一强制 UTF-8（惯例同 scripts/install_tasks.py:26-30）；不删 emoji（它们写入 JSON/前端可见文案）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-BARS_DB = r"data\cache\bars.db"
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data\cache\bars.db"：工作目录非仓库根时会**静默新建空库**并返回 0 行
+#   → 止盈检查整体降级为"K线不足，无法评估"，同时污染 CWD。改走 data/cache.py 规范解析器
+#   （优先 LWQUANT_CACHE_DIR，其次 params.yaml data.cache_dir）——写法同 risk/stock_risk.py:40-44。
+from data.cache import CACHE_DIR as _CACHE_DIR, DEFAULT_DB as _BARS_DB   # noqa: E402
+
+# ★2026-10-04 G-a（task-7 / D1 同款）：止盈/止损类读路径必须看到**最新已提交行**
+#   （bars.db 是 WAL 库、stock_basic.db 每日重写）。原 `?mode=ro&immutable=1` 会完全不读
+#   未 checkpoint 的 `-wal` ⇒ 静默用到陈旧收盘价（受控实验见 _verify/audit_reports/fixes_D.md §D1）。
+#   统一走 data/ro_connect.connect_ro（守卫 data/ro_connect.py:71 决定 immutable 是否安全）。
+from data.ro_connect import connect_ro as _connect_ro    # noqa: E402
+from data.fee_schedule import net_profit_floor  # ★2026-11-27 P0-2：费后保本线
+
+BARS_DB = _BARS_DB
 PORTFOLIO = BASE / "logs" / "portfolio.json"
 DECISIONS = BASE / "logs" / "deck_decisions.json"
 PITCH_V2 = BASE / "logs" / "pitch_v2.json"
@@ -53,8 +73,8 @@ DEFAULT_TP = {"target_pct": 0.50, "pullback_pct": 0.08, "time_weeks": 10, "note"
 
 
 def _latest_bars(code: str, n: int = 120) -> pd.DataFrame:
-    """qfq 日线最近 n 根：date/open/high/low/close（bars.db immutable 只读秒开）"""
-    con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+    """qfq 日线最近 n 根：date/open/high/low/close（bars.db 只读；★G-a 走 connect_ro）"""
+    con = _connect_ro(BARS_DB, timeout=3)
     try:
         df = pd.read_sql_query(
             "SELECT date, open, high, low, close FROM daily_bar "
@@ -98,7 +118,7 @@ def _stock_name(code: str) -> str:
     global _stock_name_cache
     if _stock_name_cache is None:
         try:
-            _bc = sqlite3.connect("file:data/cache/stock_basic.db?mode=ro&immutable=1", uri=True, timeout=3)
+            _bc = _connect_ro(_CACHE_DIR / "stock_basic.db", timeout=3)
             _stock_name_cache = dict(_bc.execute("SELECT code, name FROM stock_basic").fetchall())
             _bc.close()
         except Exception:
@@ -106,7 +126,7 @@ def _stock_name(code: str) -> str:
     return _stock_name_cache.get(code, code)
 
 
-def check_position(pos: dict) -> dict:
+def check_position(pos: dict, use_atr: bool = None, atr_cfg: dict = None) -> dict:
     """单持仓止盈检查 → 信号 dict"""
     code = pos.get("code")
     otype = pos.get("otype")
@@ -144,12 +164,22 @@ def check_position(pos: dict) -> dict:
         "target_price": round(entry_price * (1 + rule["target_pct"]), 3),
         "tp_note": rule["note"],
     })
+    # ★2026-11-27 P0-2（借鉴 QuantDinger `trailing_exit_locks_net_profit`）：
+    #   移动止盈的"仍盈利"必须是**费后**仍盈利 —— 旧判据 ret>0 在小涨后回撤时会把"费后亏钱"当成落袋。
+    _buffer = 0.0
+    try:
+        import os as _os
+        _buffer = max(0.0, float(_os.environ.get("DSQ_TRAILING_FEE_BUFFER") or 0.0))
+    except Exception:                                             # noqa: BLE001
+        _buffer = 0.0
+    _fee_floor = net_profit_floor(str(bars.iloc[-1]["date"]), buffer=_buffer)
+
     # ① 目标价止盈（兑现 70% 预期空间）
     if ret >= rule["target_pct"]:
         out["signals"].append({"type": "target", "msg": f"🎯 目标价止盈：已赚 {ret:.0%} ≥ {rule['target_pct']:.0%}，建议落袋"})
     # ② 移动止盈（从高点回撤 + 仍盈利）
-    elif pullback >= rule["pullback_pct"] and ret > 0:
-        out["signals"].append({"type": "pullback", "msg": f"🔔 移动止盈：从高点回撤 {pullback:.0%} ≥ {rule['pullback_pct']:.0%}，仍盈 {ret:.0%}，建议卖出"})
+    elif pullback >= rule["pullback_pct"] and ret >= _fee_floor:
+        out["signals"].append({"type": "pullback", "msg": f"🔔 移动止盈：从高点回撤 {pullback:.0%} ≥ {rule['pullback_pct']:.0%}，费后仍盈 {ret:.0%}（保本线 {_fee_floor:.2%}），建议卖出"})
     # ③ 时间止盈（超期未兑现）
     elif weeks >= rule["time_weeks"] and ret < 0.05:
         out["signals"].append({"type": "time", "msg": f"⏰ 时间止盈：持有 {weeks:.0f} 周 ≥ {rule['time_weeks']} 周且仅 {ret:.0%}，建议退出换股"})
@@ -157,6 +187,27 @@ def check_position(pos: dict) -> dict:
     else:
         tp_bit = round(entry_price * (1 + rule["target_pct"]), 2)
         out["signals"].append({"type": "hold", "msg": f"正常持有：止盈位 {tp_bit}（+{rule['target_pct']:.0%}），移动回撤 {rule['pullback_pct']:.0%}，已持 {weeks:.0f} 周"})
+    # ★2026-11-28（借鉴 abu ATR 卖出因子）：可选 ATR 止损/止盈/移动保护；默认关闭，不影响旧链路
+    if use_atr is None:
+        try:
+            import yaml as _yaml
+            _cfg = (_yaml.safe_load(open(BASE / "config" / "params.yaml", encoding="utf-8")
+                                    .read()) or {}).get("risk", {}).get("atr_stops", {}) or {}
+            use_atr = bool(_cfg.get("enabled", False))
+            if atr_cfg is None:
+                atr_cfg = {k: _cfg[k] for k in ("n_atr", "stop_loss_n", "stop_win_n",
+                                                "trail_n", "day_drop_n") if k in _cfg}
+        except Exception:                                         # noqa: BLE001
+            use_atr = False
+    if use_atr:
+        try:
+            from risk.atr_stops import atr_stop_signals
+            _atr = atr_stop_signals(bars, entry_price, pos.get("entry_date"), cfg=atr_cfg)
+        except Exception as _e:                                   # noqa: BLE001
+            _atr = []
+            out["atr_error"] = str(_e)[:120]
+        out["atr"] = _atr
+        out["signals"].extend(_atr)
     return out
 
 
@@ -180,9 +231,13 @@ def main():
             print("portfolio 文件不存在（未买入）→ 无持仓可查")
             return 0
         d = json.loads(pfile.read_text(encoding="utf-8"))
-        positions = [p for p in d.get("positions", []) if p.get("status") in ("holding", "over_limit")]
+        # ★2026-09-14 口径修正：仅监控 status=holding（真实持仓）。
+        #   原含 over_limit（超限待处理，尚未持有）→ 产出 6 条信号而真实持仓 5 只，
+        #   与 risk/position_stop_check.py（仅 holding）及 data/check_consistency.py 的「持仓 vs 止盈覆盖」
+        #   校验口径不一致（health_scan 因此报不一致）。超限仓位转为 holding 后自动被监控。
+        positions = [p for p in d.get("positions", []) if p.get("status") == "holding"]
         if not positions:
-            print(f"无 holding/over_limit 持仓（{pfile.name}，总 {len(d.get('positions', []))} 条）")
+            print(f"无 holding 持仓（{pfile.name}，总 {len(d.get('positions', []))} 条）")
     signals = [check_position(p) for p in positions]
     alerts = [s for s in signals if any(x["type"] in ("target", "pullback", "time") for x in s["signals"])]
     ts = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -196,8 +251,12 @@ def main():
         pass
     print(f"止盈检查：{len(signals)} 持仓 · {len(alerts)} 触发 | {p.name}")
     for s in signals:
+        # ★K线不足 5 根时 check_position 提前返回，结果里**没有** ret 键
+        #   （原实现硬取 s['ret'] → KeyError 崩掉整轮打印，止盈信号已落盘但终端全灭）
+        _ret = s.get("ret")
+        _ret_txt = f"{_ret:+.0%}" if _ret is not None else "—"
         for sig in s["signals"]:
-            print(f"  {s['code']} {s['name'][:6]}（{s['otype']} {s['ret']:+.0%}）{sig['msg']}")
+            print(f"  {s['code']} {s['name'][:6]}（{s['otype']} {_ret_txt}）{sig['msg']}")
     return 1 if alerts else 0
 
 

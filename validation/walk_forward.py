@@ -18,10 +18,19 @@ validation/walk_forward.py — 滚动样本外验证（M5 回测核心，第07�
 - Walk-Forward ≥ 10 轮；Monte Carlo 90% > 0
 - 回测收益 × 0.5 后仍可接受（实盘衰减 30-50% 行业共识）
 """
+import sys
+
 import numpy as np
 import pandas as pd
 from dataclasses import dataclass, field
 from typing import Callable, Dict, List, Optional
+
+# ★本机控制台默认 GBK：Quality Gate 报告的 ✅/❌ 会 UnicodeEncodeError 而中断在结论行
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 
 # ============================================================

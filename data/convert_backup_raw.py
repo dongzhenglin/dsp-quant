@@ -30,10 +30,13 @@ sys.path.insert(0, str(BASE))
 
 import pandas as pd
 
-BARS_DB = r"data\cache\bars.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro as _connect_ro   # noqa: E402  ★R31：只读连接统一入口（WAL 安全）
+BARS_DB = CACHE_DIR / "bars.db"
 LOG_FILE = BASE / "logs" / "convert_raw.log"
 # ★本地 adj_factor parquet 目录（用户下载的 Tushare 历史包）
-ADJ_DIR = Path(r"data/minute/download/tushare_15000_history_by_api_packages_20260627/adj_factor/adj_factor/data")
+ADJ_DIR = (BASE / "data" / "minute" / "download" / "tushare_15000_history_by_api_packages_20260627"
+           / "adj_factor" / "adj_factor" / "data")
 START = "20100101"
 END = "20181231"
 
@@ -50,7 +53,7 @@ def log(msg):
 
 
 def _conn():
-    return sqlite3.connect(BARS_DB)
+    return _connect_ro(BARS_DB)
 
 
 def get_raw_days():
@@ -93,7 +96,8 @@ def load_anchor_k():
       锚点法在锚点日精确对齐 baostock，其他日期只依赖 adj 比例（同源一致）→ 无漂移。
     """
     ANCHOR = "20190102"
-    daily_p = Path(r"data/minute/download/tushare_15000_history_by_api_packages_20260627/daily/daily/data") / f"daily__trade_date={ANCHOR}.parquet"
+    daily_p = (BASE / "data" / "minute" / "download" / "tushare_15000_history_by_api_packages_20260627"
+               / "daily" / "daily" / "data") / f"daily__trade_date={ANCHOR}.parquet"
     adj_p = ADJ_DIR / f"adj_factor__trade_date={ANCHOR}.parquet"
     if not daily_p.exists() or not adj_p.exists():
         log(f"[锚点] 本地锚点文件缺失 daily={daily_p.exists()} adj={adj_p.exists()}")

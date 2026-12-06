@@ -16,6 +16,7 @@
 
 新浪日线列名：date, open, high, low, close, volume, amount, outstanding_share, turnover
 → 需自算 preclose/pct_chg；is_st 置 0（ST 判定以 Baostock 主源为准）。
+口径：pct_chg / turn 一律存「百分比」（与 baostock/tushare 源一致，见 fetch_daily 内注释）。
 """
 import os
 import time
@@ -24,6 +25,15 @@ from contextlib import contextmanager
 import pandas as pd
 
 from .cache import DailyCache
+
+# ★2026-12-03：本模块是最常见的 akshare 入口，**必须**先把 py_mini_racer 的收尾死锁拆掉。
+#   病史/原理见 data/exitguard.py：调用过 akshare 的脚本干完活后可能永远退不出去（实测
+#   backfill_none_bars 被日链按 4800s 超时强杀、白等 74 分钟）。安装幂等，失败不影响主流程。
+try:                                                        # noqa: SIM105
+    from .exitguard import install as _install_exitguard
+    _install_exitguard()
+except Exception:                                           # noqa: BLE001
+    pass
 
 # 统一代码 '600519.SH' → 新浪 'sh600519'；北交所 'bj430047'（baostock 不支持 → 本模块兜底）
 _MKT_PREFIX = {"SH": "sh", "SZ": "sz", "BJ": "bj"}
@@ -91,9 +101,18 @@ def fetch_daily(code, start="2010-01-01", end=None, adjust="qfq", retries=2):
                                              "turn", "pct_chg", "is_st"])
             df = df.rename(columns={"turnover": "turn"})
             df["code"] = code.upper()
+            # 统一 date 为 ISO 字符串：新浪有时返回 datetime.date 对象，
+            #   与后续字符串区间比较会 TypeError（实测 5 只票踩到）
+            df["date"] = pd.to_datetime(df["date"]).dt.strftime("%Y-%m-%d")
             # 自算 preclose / pct_chg（首行无昨收 → NaN）
             df["preclose"] = df["close"].shift(1)
-            df["pct_chg"] = df["close"] / df["preclose"] - 1.0
+            # 口径归一（2026-09-12）：本仓既定口径 = pct_chg 百分比 / turn 百分比。
+            #   依据（全部为应用自身代码）：factors/opportunities/tech_pitch_v3.py 涨停阈值 10/20/5、
+            #   factors/opportunities/scan.py `x >= 9.7`、risk/data_audit.py `(close/preclose-1)*100`、
+            #   data/build_hist_mv.py `amount/(turn/100)/1e8`。
+            #   新浪原始 turnover 是「小数」，故 100；pct_chg 自算后 100，与 baostock/tushare 源一致。
+            df["pct_chg"] = (df["close"] / df["preclose"] - 1.0) * 100.0
+            df["turn"] = pd.to_numeric(df["turn"], errors="coerce") * 100.0
             df["is_st"] = 0
             for c in _NUM_COLS:
                 df[c] = pd.to_numeric(df[c], errors="coerce")
@@ -128,7 +147,9 @@ def ensure_daily(code, start="2010-01-01", end=None, adjust="qfq",
     full = cache.get_daily(code, adjust=adjust)
     if full is None or full.empty:
         return df if df is not None else pd.DataFrame()
-    return full[(full["date"] >= start) & (full["date"] <= end)].reset_index(drop=True)
+    # 先归一为字符串再比较（防 date 对象 vs str 的 TypeError）
+    _d = full["date"].astype(str)
+    return full[(_d >= start) & (_d <= end)].reset_index(drop=True)
 
 
 # ---------------- 财报快照（同花顺）----------------

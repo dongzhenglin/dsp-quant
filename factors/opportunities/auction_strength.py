@@ -4,6 +4,10 @@
 ★需求（00_总指导任务发布.md 三章 T-3）：分钟数据入库后构建集合竞价强度信号
   （开盘量能 vs 前日 → 盘前择时输入）+ 分钟级入场回测精化。
   数据源：data/minute/download/1m_price_zip/{year}.zip（parquet 按交易日，2010-2026 完整）
+          ∪ data/minute/incr_parquet/{date8}.parquet（7z 增量，更新）
+          ∪ data/minute/backfill/1m/{date8}.parquet（★2026-09-15 新增：供应商当日未交付时的
+            独立源回填，见 data/minute_backfill_astock.py）。三者互斥（回填只在缺口日存在），
+            优先级 zip 后即回填，保证「供应商缺席也不断更」。
 
 信号定义（PIT：只用当日 9:35 前可得数据；1m 首根 09:30 = 集合竞价撮合 bar）：
   gap        = 9:30 open / pre_close - 1                    高开/低开幅度（方向）
@@ -35,24 +39,46 @@ sys.path.insert(0, str(BASE))
 import numpy as np
 import pandas as pd
 
-MINUTE_DIR = Path(r"data/minute/download/1m_price_zip")
+# ★2026-09-13 路径动态解析（AGENTS.md：禁硬编码相对路径）+ 增量目录
+try:
+    from data.cache import CACHE_DIR as _CACHE_DIR
+except Exception:
+    _CACHE_DIR = BASE / "data" / "cache"
+MINUTE_DIR = _CACHE_DIR.parent / "minute" / "download" / "1m_price_zip"
+INCR_DIR = _CACHE_DIR.parent / "minute" / "incr_parquet"
+BF_1M_DIR = _CACHE_DIR.parent / "minute" / "backfill" / "1m"     # ★2026-09-15 独立源回填库
+BARS_DB = _CACHE_DIR / "bars.db"
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接统一走 data/ro_connect.py::connect_ro（唯一判据来源，
+#   守卫 ro_connect.py:71）：`-wal`/`-journal` 非空或库文件头第 18/19 字节=2 ⇒ 拒绝 immutable、
+#   回落 mode=ro。理由：`immutable=1` **完全不读 `-wal`** ⇒ 有未 checkpoint 的 WAL 时**静默少读
+#   已提交行**（受控实验 1000+500 行只读到 1000 行且不报错；证据 fixes_D.md §D1）。本文件原 1 处
+#   硬写 immutable（bars.db，竞价 gap 的 preclose 基准，读旧值＝系统性错 gap）⇒ 改 connect_ro。
+from data.ro_connect import connect_ro
 OUT = BASE / "logs" / "auction_signal.json"
 ROLL_DAYS = 20          # 量能滚动窗口
 SIGNAL_WINDOW = 5       # 开盘承接窗口（分钟数）
 
 
 def list_days(year: int) -> list:
-    """当年可用交易日：incr_parquet（7z 增量，2026 最新）∪ zip 内全部
+    """当年可用交易日：zip 内全部 ∪ incr_parquet（7z 增量）∪ backfill（★独立源回填）
     ★2026-08-10：7z 增量转的 incr_parquet 优先（zip 可能不含最新交易日）
+    ★2026-09-15：加入回填库——供应商当日未交付时竞价信号仍能当日算出（不再断更）
     """
     days = set()
-    incr_dir = Path(r"data/minute/incr_parquet")
+    incr_dir = INCR_DIR                         # ★2026 审计：原硬编码 r"data/minute/incr_parquet"（依赖 CWD）
     if incr_dir.exists():
         for p in incr_dir.glob("*.parquet"):
             if p.stem.startswith(str(year)):
                 days.add(p.stem)
-    z = zipfile.ZipFile(MINUTE_DIR / f"{year}.zip")
-    days.update(n.replace(".parquet", "") for n in z.namelist() if n.endswith(".parquet"))
+    if BF_1M_DIR.exists():                       # ★回填库（散 parquet，非 zip）
+        for p in BF_1M_DIR.glob("*.parquet"):
+            if p.stem.startswith(str(year)):
+                days.add(p.stem)
+    zp = MINUTE_DIR / f"{year}.zip"
+    if zp.exists():                      # ★2026-09-13：某年无 zip 时原实现直接抛错
+        with zipfile.ZipFile(zp) as z:
+            days.update(n.replace(".parquet", "") for n in z.namelist() if n.endswith(".parquet"))
     return sorted(days)
 
 
@@ -63,37 +89,73 @@ def read_day(year: int, date8: str) -> pd.DataFrame:
       ② volume → vol（增量列名差异）
       ③ pre_close 缺失（增量无此列）→ 用当日 09:31 前收盘价近似前收（PIT：当日可得）
     """
-    incr = Path(r"data/minute/incr_parquet") / f"{date8}.parquet"
-    if incr.exists():
-        df = pd.read_parquet(incr)
+    def _normalize(df: pd.DataFrame) -> pd.DataFrame:
+        """★2026-09-13 统一列名：zip 内量列叫 volume、增量 parquet 叫 vol（原实现只在
+        增量分支做了 volume→vol，zip 分支直接 KeyError: 'vol' —— 每日管道竞价信号步骤必失败的根因）。"""
         if "trade_time" in df.columns and df["trade_time"].dtype.kind == "M":
             df["trade_time"] = df["trade_time"].dt.strftime("%Y-%m-%d %H:%M:%S")
         if "vol" not in df.columns and "volume" in df.columns:
             df["vol"] = df["volume"]
-        if "pre_close" not in df.columns:
-            # PIT 近似（增量数据无前收列）：首根 09:30 的 close 视作"昨收参考"
-            #   （09:30 撮合价 ≈ 前收，gap=open/pre_close 即当日首笔相对昨收的方向）
-            df["pre_close"] = df.groupby("code")["close"].shift(1)
-            # 每只股票首行（09:30）用自身 open 兜底（gap=0，不产生伪信号）
-            first_mask = df.groupby("code").cumcount() == 0
-            df.loc[first_mask, "pre_close"] = df.loc[first_mask, "open"]
+        if "vol" not in df.columns:
+            df["vol"] = 0.0
         return df
-    z = zipfile.ZipFile(MINUTE_DIR / f"{year}.zip")
-    df = pd.read_parquet(io.BytesIO(z.read(f"{date8}.parquet")))
-    return df
+
+    incr = INCR_DIR / f"{date8}.parquet"
+    if incr.exists():
+        return _normalize(pd.read_parquet(incr))
+    zp = MINUTE_DIR / f"{year}.zip"
+    if zp.exists():
+        with zipfile.ZipFile(zp) as z:
+            if f"{date8}.parquet" in z.namelist():   # ★2026-09-15：先判存在再读（原实现直接索引 → 缺该日即 KeyError）
+                return _normalize(pd.read_parquet(io.BytesIO(z.read(f"{date8}.parquet"))))
+    # ★2026-09-15 独立源回填库（供应商当日未交付时的兜底，只在缺口日存在）
+    bf = BF_1M_DIR / f"{date8}.parquet"
+    if bf.exists():
+        return _normalize(pd.read_parquet(bf))
+    return pd.DataFrame(columns=["code", "trade_time", "open", "close", "vol"])
 
 
-def compute_signals(start: str, end: str) -> dict:
-    """逐日计算竞价强度信号（PIT rolling）→ {date8: {code: {...}}}"""
+def load_preclose(date8: str) -> dict:
+    """当日前收盘 {code: preclose}（bars.db，qfq）——竞价 gap 的正确基准。
+
+    ★2026-09-13 新增：原实现用"当日首根 open"兜底 pre_close → gap 恒为 0，
+    方向分（0-3）在所有信号上都是 0 分。改用行情库前收盘（PIT：开盘前已知），
+    并将 gap 限幅 ±20%（除权除息日 qfq 与原始价口径差会产生伪 gap）。
+    """
+    out = {}
+    d = f"{date8[:4]}-{date8[4:6]}-{date8[6:]}"
+    try:
+        import sqlite3
+        con = connect_ro(BARS_DB, timeout=3)        # ★D1/B1：见文件头
+        for code, pre in con.execute(
+                "SELECT code, preclose FROM daily_bar WHERE date=? AND adjust='qfq'", (d,)):
+            if pre is not None:
+                out[str(code).upper()] = float(pre)
+        con.close()
+    except Exception:
+        pass
+    return out
+
+
+def compute_signals(start: str, end: str, gaps: dict = None) -> dict:
+    """逐日计算竞价强度信号（PIT rolling）→ {date8: {code: {...}}}
+
+    ★2026 审计修复（预热窗口从未生效）：原实现只遍历区间内日期 target，注释声称的
+    「含 start 前 ROLL_DAYS 个交易日用于 rolling 预热」并未读入任何预热日分钟数据 →
+    `len(hist_v) >= ROLL_DAYS` 要到窗口第 20 个交易日后才成立 → 区间头 ROLL_DAYS 个交易日
+    静默产出空信号（本机产物 auction_signal_20260924_175304.json 实测 20260601..20260629
+    恰好 20 个交易日全为 0）。现把 start 之前最近 ROLL_DAYS 个交易日**纳入循环**（只更新滚动
+    窗口、不产出信号），信号输出仍严格从 start 起。
+    缺口：前一年分钟数据缺失 → 预热日不足 ROLL_DAYS（gaps['warmup'] 显式声明，不静默）。
+    """
     ys, ms = int(start[:4]), int(start[5:7])
     ye, me = int(end[:4]), int(end[5:7])
-    # 年份范围
-    years = list(range(ys, ye + 1))
-    # 收集所有日期（含 start 前 ROLL_DAYS 个交易日用于 rolling 预热）
+    # 年份范围（★多取前一年：start 在年初时预热日落在上一年 12 月）
+    years = list(range(ys - 1, ye + 1))
     all_days = []
     for y in years:
         all_days.extend((y, d) for d in list_days(y))
-    all_days.sort()
+    all_days = sorted(set(all_days))
     # 计算日期范围过滤
     def within(y, d):
         return (y > ys or (y == ys and d[4:6] >= f"{ms:02d}")) and \
@@ -101,16 +163,41 @@ def compute_signals(start: str, end: str) -> dict:
     target = [(y, d) for y, d in all_days if within(y, d)]
     if not target:
         return {"error": "日期范围内无交易日"}
+    # ★预热日：start 之前最近 ROLL_DAYS 个可用交易日（只滚动、不输出）
+    _warm = [x for x in all_days if x < target[0]][-ROLL_DAYS:]
+    _target_set = set(target)
+    loop_days = _warm + target
+    if gaps is not None and len(_warm) < ROLL_DAYS:
+        gaps["warmup"] = (f"start 前仅取到 {len(_warm)}/{ROLL_DAYS} 个预热交易日"
+                          f"（{years[0]} 年前一年分钟数据缺失）→ 区间头部部分交易日量能比仍为 NaN")
     # rolling 缓存：code -> v30 序列 + first5 序列（仅保留 ROLL_DAYS 窗口）
     v30_hist, f5_hist = {}, {}
     out = {}
-    print(f"计算 {len(target)} 个交易日（{start} ~ {end}）...", flush=True)
-    for i, (y, d) in enumerate(target):
+    print(f"计算 {len(target)} 个交易日（{start} ~ {end}），预热 {len(_warm)} 日...", flush=True)
+    _nt = 0
+    for i, (y, d) in enumerate(loop_days):
+        _is_target = (y, d) in _target_set
         df = read_day(y, d)
-        df["hhmm"] = df["trade_time"].str[11:16]
-        f30 = df[df["hhmm"] == "09:30"].set_index("code")
-        f5 = df[(df["hhmm"] >= "09:31") & (df["hhmm"] <= "09:35")].groupby("code")["vol"].sum()
-        f31 = df[df["hhmm"] == "09:31"].set_index("code")
+        if df is None or df.empty or "trade_time" not in df.columns:
+            if _is_target:
+                out[d] = {}
+            continue
+        df["hhmm"] = df["trade_time"].astype(str).str[11:16]
+        # ★2026-09-13 开盘根动态识别：
+        #   本机 1m 源（mootdx fenshi）第一根是 09:31，不存在 09:30（集合竞价单笔）
+        #   —— 原实现固定取 "09:30"，本机永远取不到根 → 信号恒空。
+        #   改为"取当日最早一根作开盘量基准"（有 09:30 则行为与原口径一致）。
+        _hh = sorted({h for h in df["hhmm"].dropna().unique() if h})
+        if not _hh:
+            if _is_target:
+                out[d] = {}
+            continue
+        h0 = _hh[0]
+        t0 = int(h0[:2]) * 60 + int(h0[3:5])
+        _mins = (df["hhmm"].str[:2].astype(int) * 60 + df["hhmm"].str[3:5].astype(int))
+        f30 = df[_mins == t0].set_index("code")
+        f5 = df[(_mins > t0) & (_mins <= t0 + SIGNAL_WINDOW)].groupby("code")["vol"].sum()
+        _pre_map = load_preclose(d)
         sig = {}
         for code in f30.index:
             v30 = f30.loc[code, "vol"]
@@ -123,8 +210,16 @@ def compute_signals(start: str, end: str) -> dict:
             base_v = float(np.mean(hist_v)) if len(hist_v) >= ROLL_DAYS else np.nan
             base_f = float(np.mean(hist_f)) if len(hist_f) >= ROLL_DAYS else np.nan
             open_px = float(f30.loc[code, "open"])
-            pre = float(f30.loc[code, "pre_close"]) if f30.loc[code, "pre_close"] is not None else np.nan
-            gap = open_px / pre - 1 if pre and pre > 0 else np.nan
+            # 前收盘：优先行情库 preclose（正确基准）→ 回退数据自带列
+            pre = _pre_map.get(str(code).upper())
+            if pre is None:
+                _pv = f30.loc[code, "pre_close"] if "pre_close" in f30.columns else None
+                pre = float(_pv) if _pv is not None and _pv == _pv else None
+            if pre is not None and pre > 0:
+                gap = open_px / pre - 1
+                gap = max(-0.20, min(0.20, gap))          # 除权/口径噪声限幅
+            else:
+                gap = np.nan
             f5v = float(f5.get(code, np.nan)) if code in f5.index else np.nan
             if np.isfinite(gap) and np.isfinite(base_v) and base_v > 0:
                 v30_ratio = v30 / base_v
@@ -147,9 +242,11 @@ def compute_signals(start: str, end: str) -> dict:
                 v30_hist[code] = hist_v[-ROLL_DAYS * 2:]
             if len(hist_f) > ROLL_DAYS * 2:
                 f5_hist[code] = hist_f[-ROLL_DAYS * 2:]
-        out[d] = sig
-        if (i + 1) % 20 == 0:
-            print(f"  {i+1}/{len(target)} ({d}) 信号 {len(sig)} 只", flush=True)
+        if _is_target:
+            out[d] = sig
+            _nt += 1
+            if _nt % 20 == 0:
+                print(f"  {_nt}/{len(target)} ({d}) 信号 {len(sig)} 只", flush=True)
     return out
 
 
@@ -168,10 +265,13 @@ def main():
         else:
             print("auction_signal.json 不存在")
         return
-    r = compute_signals(args.start, args.end)
+    _gaps: dict = {}
+    r = compute_signals(args.start, args.end, _gaps)
     if "error" in r:
         print(f"[错误] {r['error']}")
         return 1
+    for _k, _v in (_gaps or {}).items():
+        print(f"[数据缺口] {_k}: {_v}")
     # ★#413 幂等：数据源未更新（本次日期集合与已有同源文件相同）→ 跳过写文件，
     #   防每日管道每 4h 跑出相同 66 天、写 21MB 重复文件（供应商 1 分钟卡 08-07 时的膨胀根因）
     _existing = sorted(

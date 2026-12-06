@@ -23,12 +23,22 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
+# ★2026-09-25：本机控制台默认 GBK，直接 print emoji 会 UnicodeEncodeError（退出码 1）
+#   → 统一强制 UTF-8（惯例同 scripts/install_tasks.py:26-30）；不删 emoji（它们写入 JSON/前端可见文案）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
 LOG_DIR = BASE / "logs"
 OUT_DIR = BASE / "output"
-EXT_OUT = Path("data/factorpool/output")
+# ★2026-09-25 路径锚定：原 Path("data/factorpool/output") 依赖 CWD，非仓库根启动时 glob 恒空
+#   → "回测 ICIR vs 实战收益"相关性恒不可算（读成"无因子"）却不报错。改为仓库根锚定。
+EXT_OUT = BASE / "data" / "factorpool" / "output"
 
 # 远期收益 horizon 映射：pitch_track 的 t1/t5/t20/t60
 HORIZONS = ["t1", "t5", "t20", "t60"]

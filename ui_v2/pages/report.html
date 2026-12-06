@@ -42,16 +42,36 @@
   var R = LW.render;
 
   // ★#328 导出中心（日报栏内）：点击 → 生成 Excel/海报 → 跳 /dl/ 下载
+  // ★2026-10-06 F-20 RE-2：导出是**写操作**（服务端起子进程 report/export_center.py + 写盘
+  //   output/data_export_*.xlsx / data_poster_*.html）⇒ 必须 POST。旧写法用 LW.api.get 拉这个
+  //   端点在 GET 里触发生产（爬虫/误点/预取同样会写盘）；服务端 GET 已改为只读清单（不生成）。
+  //   ★注释里**不要**写出 `xxx.get('` + `/api/…` 的字面量：`check_ui_fields.py:552` 只剥
+  //     **外链脚本**的 JS 注释，页面内联脚本的注释不剥 ⇒ 注释里的取数会被当成真调用（实测
+  //     多出一条重复的"写语义未测"）。
+  //   这里用裸 fetch POST：**不重试**（重试=重复导出）、无 LW.api 的 8s 客户端超时
+  //   （导出实测 ~1.6~5s，慢机更长；超时由服务端 subprocess timeout=180 兜底）。
   function doExport(kind) {
     var btn = document.getElementById(kind === 'xlsx' ? 'export-xlsx' : 'export-poster');
     if (!btn || btn.disabled) return;
     var orig = btn.textContent;
     btn.disabled = true; btn.textContent = '生成中…';
-    LW.api.get('/api/export_data', { bypass: true }).then(function (d) {
-      var name = kind === 'xlsx' ? d.excel : d.poster;
+    fetch('/api/export_data', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+      cache: 'no-store'
+    }).then(function (r) {
+      return r.json().then(function (d) { return { httpOk: r.ok, d: d || {} }; });
+    }).then(function (res) {
+      var name = kind === 'xlsx' ? res.d.excel : res.d.poster;
       btn.disabled = false; btn.textContent = orig;
-      if (name) { window.open('/dl/' + name, '_blank'); }
-      else { btn.textContent = '生成失败'; setTimeout(function () { btn.textContent = orig; }, 2000); }
+      // ★要求 `produced`：GET 分支也会回 ok+excel（那是**上一批**导出物），只认 produced 才不会
+      //   把"没生成"当成"生成成功"去下载旧文件（服务端 GET/POST 都有该字段）。
+      if (res.httpOk && res.d.ok && res.d.produced && name) { window.open('/dl/' + name, '_blank'); }
+      else {
+        btn.textContent = '生成失败';
+        setTimeout(function () { btn.textContent = orig; }, 2000);
+      }
     }).catch(function (e) {
       btn.disabled = false; btn.textContent = orig;
       alert('导出失败：' + e);
@@ -94,7 +114,7 @@
     LW.api.get('/api/daily_report', { bypass: true }).then(function (d) {
       var box = document.getElementById('report-box');
       if (!d.ok) { box.innerHTML = '<div class="mini" style="color:var(--muted)">' + (d.error || '日报未生成') + '</div>'; return; }
-      box.innerHTML = '<div class="mini" style="margin:0 0 8px;opacity:.6">日报数据日 <b>' + R._f(d.date) + '</b> · 每日 18:30 自动更新（60s 自动刷新）</div>' +
+      box.innerHTML = '<div class="mini" style="margin:0 0 8px;opacity:.6">日报数据日 <b>' + R.esc(R._f(d.date)) + '</b> · 每日 18:30 自动更新（60s 自动刷新）</div>' +
         '<div class="report-md">' + md2html(d.markdown) + '</div>';
     }).catch(function (e) {
       document.getElementById('report-box').innerHTML = '<div class="mini" style="color:var(--muted)">日报加载失败：' + e + '</div>';

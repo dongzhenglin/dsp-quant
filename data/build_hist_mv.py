@@ -24,8 +24,9 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-HIST_DB = Path(r"data\cache\hist_mv.db")
-BARS_DB = Path(r"data\cache\bars.db")
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+HIST_DB = CACHE_DIR / "hist_mv.db"
+BARS_DB = CACHE_DIR / "bars.db"
 
 
 def _conn():
@@ -100,6 +101,13 @@ def main():
     n_rows = hcon.execute("SELECT COUNT(*) FROM hist_mv").fetchone()[0]
     hcon.close()
     print(f"完成：{n_months} 个月 / {n_rows} 行 ｜ {HIST_DB}", flush=True)
+    # ★2026-10-03：给「数据源软件」runner 一个**明确的 no-op 说明**。
+    #   本表按"月末交易日"派生（bars.db 无新月份就没活干），而 runner 的判据是
+    #   「映射资产 mtime 未变 + 没说明原因」＝可疑 no-op → 会白跑一遍备用源并记 degraded
+    #   （数据页黄灯）。`_NO_WORK_SIGNAL` 认「无新增 / 已是最新」，这里按它写。
+    #   注意：**不能**用这句话掩盖真失败——真有月份要建时仍会走上面的完整流程。
+    if not months:
+        print("无新增（已是最新：bars.db 没有新的月末交易日）", flush=True)
 
 
 if __name__ == "__main__":

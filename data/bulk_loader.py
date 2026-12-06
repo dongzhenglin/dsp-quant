@@ -24,6 +24,7 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+from data.ro_connect import connect_ro                    # noqa: E402  ★R47：只读连接统一入口（WAL 安全）
 import pandas as pd
 
 from data.cache import DailyCache
@@ -78,7 +79,10 @@ def release_single_instance_lock():
 
 LOG_FILE = BASE / "logs" / "bulk_load.log"
 PROGRESS_FILE = BASE / "logs" / "bulk_load_progress.txt"
-START_DATE = "2019-01-01"      # P0.5 因子验证只需 2020 起 + 250 日 RPS 缓冲；2010-2018 后续补拉
+# 起点可用环境变量 DSHQUANT_BULK_SINCE 覆盖（2010-2018 补拉用）。
+#   Windows multiprocessing 是 spawn：子进程会重新 import 本模块，
+#   所以走环境变量而不是命令行参数最稳（命令行参数传不进 worker）。
+START_DATE = __import__("os").environ.get("DSHQUANT_BULK_SINCE", "2019-01-01")
 CHECKPOINT_EVERY = 50
 BATCH_LOG_EVERY = 500
 DEFAULT_WORKERS = 2            # 多进程并行。★Baostock 免费服务对并发连接限流（WinError 10057/10002007），4 进程实测失败率 94%，2 进程+重试最稳（2026-08-06 实测）
@@ -121,6 +125,23 @@ def load_universe(limit=None, start=0):
     return df, total
 
 
+def _owned_source(code: str, cache) -> str:
+    """该代码现有数据的来源集合（'' 表示无数据）。
+
+    源纯度：不同源的前复权基准不同（同 backfill_hist_bars.py 的锚点问题），
+    混用同一只票的不同源会制造虚假收益断层，所以「一票一源」，不互相覆盖。
+    """
+    try:
+        import sqlite3 as _sq
+        # ★R47：该连接**只读**（仅 SELECT source）⇒ 走统一只读入口（原为读写打开；失败仍由外层 except 兜住）
+        con = connect_ro(str(cache.db_path), timeout=30)
+        rows = con.execute("select distinct source from daily_bar where code=?", (code,)).fetchall()
+        con.close()
+        return ",".join(sorted(str(r[0]) for r in rows if r[0]))
+    except Exception:
+        return ""
+
+
 def _worker(code: str):
     """单只下载（多进程 worker：每进程独立 DailyCache + baostock 登录）
 
@@ -128,6 +149,9 @@ def _worker(code: str):
     单只失败后等待退避重试，最多 5 次——重试后仍失败才记为 fail。
     """
     cache = DailyCache()
+    _owned = _owned_source(code, cache)
+    if _owned and "baostock" not in _owned:
+        return (code, "skip", f"owned-by:{_owned}")
     max_retry = 5
     last_err = None
     for attempt in range(max_retry):
@@ -186,15 +210,17 @@ def main():
     codes = lst["ts_code"].tolist()
 
     t0 = time.time()
-    done, fail = 0, []
+    done, skip, fail = 0, 0, []
     results = []
     consec_fail = 0            # 连续失败计数（熔断判定）
     break_rounds = 0           # 熔断轮数
 
     def handle_result(res):
         """统一处理单只结果：计数 + 失败实时导出 + 熔断判定"""
-        nonlocal done, consec_fail, break_rounds
-        if res[1] == "ok":
+        nonlocal done, skip, consec_fail, break_rounds
+        if res[1] == "skip":
+            skip += 1
+        elif res[1] == "ok":
             done += 1
             consec_fail = 0
         else:

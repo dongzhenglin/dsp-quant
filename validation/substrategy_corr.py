@@ -23,6 +23,13 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+# GBK 控制台下 ⚠️/✓ 结论行会 UnicodeEncodeError（项目既有惯例，见 scripts/install_tasks.py）
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 import numpy as np
 import pandas as pd
 
@@ -110,9 +117,9 @@ def main():
     cash = regime_cash_ma200(px)
     v3 = all_eq * (1 - cash.reindex(all_eq.index).ffill().fillna(0))  # 等权+Regime
 
-    lowvol_top = top_quantile_monthly(m_ret, -lowvol, 0.20)       # 低波 Top20%
-    rev_top = top_quantile_monthly(m_ret, mom20, 0.20)            # 反转=20 日涨幅最低 20%
-    mom_top = top_quantile_monthly(m_ret, -mom20, 0.20)           # 动量 Top20%（对照）
+    lowvol_top = top_quantile_monthly(m_ret, lowvol, 0.20)        # 低波 Top20%（lowvol 已取负 → 越大=波动越低）
+    rev_top = top_quantile_monthly(m_ret, -mom20, 0.20)           # 反转=20 日涨幅最低 20%
+    mom_top = top_quantile_monthly(m_ret, mom20, 0.20)            # 动量 Top20%（对照）
 
     # 沪深300
     cache = DailyCache()

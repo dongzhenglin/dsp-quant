@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 调研报告（含证监会处罚决定书一手）
   license_note: 仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 章盟主深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：章盟主（章建平）· 游资大资金派
@@ -54,3 +69,4 @@ metadata:
 ## 参考
 - 总览框架：`niu-san-distillation`
 - **完整调研**：`niu-san-distillation/references/牛散调研报告_章盟主赵老哥炒股养家冯柳_20260815.md`（§一 章盟主 + 45 条来源清单）
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_章盟主_20261003.md`——上游射程=「市值>200 亿 + 趋势向上 + 大成交量」，但**未收录 2024-08 顶格处罚**（引用时以本档案为准）

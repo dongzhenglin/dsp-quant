@@ -20,6 +20,24 @@
     chart:    svg('<path d="M4 20V10M4 20h16"/><path d="M7 16l4-5 3 3 5-7"/>'),
     funnel:   svg('<path d="M4 5h16l-6 7v5l-4 2v-7z"/>'),
     cpu:      svg('<rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/>'),
-    etf:      svg('<path d="M4 20h16"/><rect x="6" y="11" width="3" height="6"/><rect x="11" y="6" width="3" height="11"/><rect x="16" y="14" width="3" height="3"/><path d="M6 7l4 2 4-3 4 2"/>')
+    etf:      svg('<path d="M4 20h16"/><rect x="6" y="11" width="3" height="6"/><rect x="11" y="6" width="3" height="11"/><rect x="16" y="14" width="3" height="3"/><path d="M6 7l4 2 4-3 4 2"/>'),
+    /* ★2026-09-16 执行层（委托/止损/告警）导航图标：闪电=执行/下单 */
+    bolt:     svg('<path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12z"/>'),
+    /* ★2026-09-29 大盘页导航图标：趋势折线 + 上箭头（与「回测」的 chart 区分——无基线、带箭头） */
+    market:   svg('<path d="M4 16.5l4.5-4.5 3.5 3.5L20 8"/><path d="M14.5 8H20v5.5"/>'),
+    /* ★2026-09-30 资金流向导航图标：高低不一的"资金柱"+ 基线（与「持仓」的 bar 区分——带基线、柱高无序） */
+    flow:     svg('<path d="M4.5 19v-5"/><path d="M9.8 19V5"/><path d="M15.2 19v-8"/><path d="M20.5 19V7"/>' +
+                  '<path d="M2 21h20"/>'),
+    /* ★2026-10-03 大佬评审团导航图标：三人剪影（评审团 / jury） */
+    users:    svg('<circle cx="9" cy="8" r="3"/><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"/>' +
+                  '<circle cx="17" cy="9" r="2.4"/><path d="M15.6 15.3c2.6.2 4.9 2.1 4.9 4.7"/>'),
+    /* ★2026-10-03 盘中监控导航图标：警铃（预警 / alert）——与「决策」的 target 明确区分 */
+    alert:    svg('<path d="M6 9.5a6 6 0 1112 0v4.2l1.8 3.1H4.2L6 13.7z"/>' +
+                  '<path d="M9.8 20.6a2.3 2.3 0 004.4 0"/>'),
+    /* ★2026-10-04 因子工厂导航图标：锥形瓶（因子挖掘实验室 / flask）——
+       与「因子」的 molecule（分子结构=因子池）区分：前者是"池"，后者是"产线" */
+    factory:  svg('<path d="M9 3h6"/><path d="M10 3v6.2L5.6 17.4A2.4 2.4 0 007.8 21h8.4a2.4 2.4 0 002.2-3.6L14 9.2V3"/>' +
+                  '<path d="M7.6 15.5h8.8"/><circle cx="11" cy="18" r="0.6" fill="currentColor"/>' +
+                  '<circle cx="13.6" cy="19" r="0.5" fill="currentColor"/>')
   };
 })();

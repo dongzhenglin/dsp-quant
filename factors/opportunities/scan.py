@@ -24,6 +24,7 @@
 """
 import argparse
 import json
+import os
 import sqlite3
 import sys
 import time
@@ -32,6 +33,15 @@ from datetime import datetime
 from pathlib import Path
 
 warnings.filterwarnings("ignore")
+
+# ★2026-09-14：无论调用方是否带 -X utf8，把 stdout/stderr 固定为 UTF-8（errors=replace），
+#   避免 GBK 控制台下 print ⚡/🤝/📊 触发 UnicodeEncodeError 导致整步失败
+#   （manual_update_worker / daily_pipeline 曾因此整条 scan --pitch 失败）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
 
 BASE = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(BASE))
@@ -46,10 +56,37 @@ from factors.opportunities.score import (opportunity_score, gains_score, prob_sc
                                          EXPRESS_MIN_FAMILY, CONSENSUS_MIN_FAMILY,
                                          EXPRESS_PER_LINE, CONSENSUS_PER_LINE)
 
-BARS_DB = r"data\cache\bars.db"
-FIN_DB = r"data\cache\finance.db"
-QD_DB = r"data\cache\finance_quality.db"
-BASIC_DB = r"data\cache\stock_basic.db"
+# ★2026-09-13 数据目录动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data\cache\..."：一旦子进程的工作目录不是仓库根（dev_auto 部分步骤、
+#   schtasks 计划任务、手动在别处调用）就静默连到空库/建空库。统一走 data.cache.CACHE_DIR
+#   （优先 LWQUANT_CACHE_DIR 环境变量 → config/params.yaml data.cache_dir → 仓库 data/cache）。
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接一律走 data/ro_connect.py::connect_ro —— 它是
+#   「能不能用 immutable=1」的唯一判据来源（守卫 `immutable_allowed()`，ro_connect.py:71）：
+#   `-wal`/`-journal` 非空、或库文件头第 18/19 字节=2（WAL 库）⇒ **拒绝 immutable、回落 mode=ro**。
+#   为什么必须这样：`immutable=1` 跳过加锁与变更检测、**完全不读 `-wal`**，写入方持有未
+#   checkpoint 的 WAL 时会**静默少读已提交行**（受控实验：主文件 1000 行 + `-wal` 500 行 ⇒
+#   immutable 读到 1000 行**且不报错**，mode=ro 读到 1500 行；证据 _verify/audit_reports/fixes_D.md §D1）。
+#   本文件原有 11 处硬写 `?mode=ro&immutable=1`（bars.db / finance.db / finance_quality.db /
+#   hist_mv.db 都是生产库）⇒ 全部改为 connect_ro（连不上会**如实抛错**，不再静默降级或漏读）。
+from data.ro_connect import connect_ro
+
+BARS_DB = str(_CACHE_DIR / "bars.db")
+FIN_DB = str(_CACHE_DIR / "finance.db")
+QD_DB = str(_CACHE_DIR / "finance_quality.db")
+BASIC_DB = str(_CACHE_DIR / "stock_basic.db")
+
+# 代码归一（quality 表 code 无后缀 6 位；风控缓存键与策略侧 '000001.SZ' 需对齐）
+try:
+    from risk.stock_risk import norm6 as _norm6
+except Exception:                                   # 兜底：不因导入失败阻断扫描
+    def _norm6(code):
+        s = str(code or "").strip().upper()
+        for _pre in ("SH.", "SZ.", "BJ."):
+            if s.startswith(_pre):
+                s = s[3:]
+        return s.split(".")[0]
 OUT = BASE / "logs" / f"opp_pool_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"   # 每次运行唯一文件名（安全层限制同名文件只能写一次）
 # 兼容读取：pitch_v2.py 用 get_latest_pool() 取最新
 
@@ -69,6 +106,57 @@ _risk_cache = {}
 _risk_loaded = False
 
 
+def _latest_quality_period(con) -> str:
+    """「最新且覆盖≥1000 只」的报告期（排除当季未披露完的期中）
+
+    ★2026-09-13 修复：原实现用「硬编码上界 period<'2026-07-01' + 相关子查询
+      (SELECT COUNT(*) FROM quality q2 WHERE q2.period=quality.period)」取期——
+      quality 表 267k 行且 (code,period) 主键无 period 索引，相关子查询对外层每一行重算
+      全表 COUNT → O(n²)，实测单次调用 >300s 不返回（scan --pitch 25 分钟超时、
+      opp_pool/pitch_v2/pitch_track 全空）。
+      改为两步：①GROUP BY period HAVING COUNT(*)>=1000 一步取期 ②按期取行。
+      上界由硬编码日期改为「当季起点」动态推导（跨季度不再需要改代码）。
+    """
+    _t = datetime.now()
+    _cur_q = f"{_t.year}-{((_t.month - 1) // 3) * 3 + 1:02d}-01"   # 当季第一天 = 未披露完的期
+    r = con.execute(
+        "SELECT period FROM quality WHERE period < ? "
+        "GROUP BY period HAVING COUNT(*) >= 1000 ORDER BY period DESC LIMIT 1",
+        (_cur_q,)).fetchone()
+    if r:
+        return r[0]
+    r = con.execute(                                     # 兜底：覆盖最全的一期
+        "SELECT period FROM quality WHERE period < ? "
+        "GROUP BY period ORDER BY COUNT(*) DESC LIMIT 1", (_cur_q,)).fetchone()
+    return r[0] if r else None
+
+
+def _beneish_levels() -> dict:
+    """{6位code: HIGH/WATCH}（★2026-09-13 新增：R6 Beneish 红旗接入 Pitch 风控）
+
+    数据源：logs/beneish_report_full.json（完整 8 指标，优先）→ logs/beneish_report.json
+    （降级版 4 项）。原 scan 批量风控从不传 m_level（R6 恒不触发）——beneish 报告产了没人
+    消费；本函数把等级并入 _check_row 的 R6 红旗。文件缺失/损坏 → {}（零副作用）。
+    """
+    import json as _json
+    for pat in ("beneish_report_full*.json", "beneish_report.json"):
+        fs = sorted((BASE / "logs").glob(pat), key=lambda p: p.stat().st_mtime)
+        if not fs:
+            continue
+        try:
+            d = _json.loads(fs[-1].read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        out = {}
+        for x in (d.get("results") or []):
+            lv = x.get("level")
+            if lv in ("HIGH", "WATCH") and x.get("m_score") is not None:
+                out[_norm6(x.get("code"))] = lv
+        if out:
+            return out
+    return {}
+
+
 def batch_check_one(code: str) -> dict:
     """批量风控（单连接一次加载全部质量数据到内存缓存）"""
     global _risk_cache, _risk_loaded
@@ -76,42 +164,76 @@ def batch_check_one(code: str) -> dict:
         try:
             from risk.stock_risk import _check_row
             import sqlite3
-            con = sqlite3.connect(QD_DB)
-            period = con.execute(
-                "SELECT period, COUNT(*) c FROM quality WHERE period < '2026-07-01' "
-                "GROUP BY period ORDER BY period DESC LIMIT 1").fetchone()
-            # 取最新且覆盖≥1000 的期
-            rows = con.execute(
-                "SELECT code, roe_avg, gp_margin, current_ratio, liability_to_asset, cfo_to_np "
-                "FROM quality WHERE period=(SELECT MAX(period) FROM quality "
-                "WHERE period<'2026-07-01' AND (SELECT COUNT(*) FROM quality q2 "
-                "WHERE q2.period=quality.period)>=1000)").fetchall()
+            # ★D1/B1：connect_ro（-wal 非空时拒绝 immutable，见文件头说明）
+            con = connect_ro(QD_DB, timeout=3)
+            period = _latest_quality_period(con)
+            if period:
+                rows = con.execute(
+                    "SELECT code, roe_avg, gp_margin, current_ratio, liability_to_asset, cfo_to_np "
+                    "FROM quality WHERE period=?", (period,)).fetchall()
+            else:
+                rows = []
             con.close()
+            # ★R6 Beneish M-Score 等级（HIGH/WATCH → 加权红旗）
+            _m_map = _beneish_levels()
+            # ★2026-09-13 缓存键用 norm6（quality.code 为无后缀 6 位，策略侧是 000001.SZ）
             for code_r, roe, gp, cr, liab, cfo in rows:
-                _risk_cache[code_r] = _check_row(code_r, None, roe, gp, cr, liab, cfo)
+                _k = _norm6(code_r)
+                _risk_cache[_k] = _check_row(code_r, period, roe, gp, cr, liab, cfo,
+                                             m_level=_m_map.get(_k))
             _risk_loaded = True
         except Exception:
             _risk_loaded = True  # 加载失败不重试
-    return _risk_cache.get(code, {"code": code, "score": None, "level": "NO_DATA",
+    _key = _norm6(code)
+    return _risk_cache.get(_key, {"code": code, "score": None, "level": "NO_DATA",
                                   "flags": [{"id": "no_data", "desc": "质量数据未覆盖", "weight": 0}],
                                   "period": None})
 
 
-def _load_data_cfg():
+def _load_data_cfg() -> dict:
+    """读 config/params.yaml 的 data 段；文件缺失/损坏/无该段 → {}（缺省兜底不崩，AGENTS.md 铁律 3）"""
     import yaml
-    return yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8"))["data"]
+    try:
+        doc = yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+    except Exception:
+        return {}
+    return (doc.get("data") or {}) if isinstance(doc, dict) else {}
+
+
+# 配置/数据源问题只提示一次（防每日管道刷屏；不改变任何降级口径）
+_CFG_WARNED: set = set()
+
+
+def _warn_once(tag: str, msg: str):
+    """同一 tag 只打印一次（提示性输出，失败静默——不影响主流程）"""
+    if tag in _CFG_WARNED:
+        return
+    _CFG_WARNED.add(tag)
+    try:
+        print(msg, flush=True)
+    except Exception:
+        pass
 
 
 def load_valuation(date: str = None) -> dict:
     """估值数据（备用服务器 daily-basic，全市场 5535 只）→ {code: {pe, pb, dv_ratio, total_mv}}
     列序（实测）：ts_code, trade_date, pe, pe_ttm, pb, ps, ps_ttm, dv_ratio, dv_ttm, total_mv, circ_mv
-    失败返回 {}（扫描器降级为价格分位近似）
+    失败/未配置 → 降级 load_valuation_local()（本地近似估值，口径见其 docstring）
     """
     import requests
+    # ★2026 审计修复：本机 params.yaml 为最小配置（data 段只有 astock_skill/index_codes），
+    #   原 `cfg["tushare_backup"]` 直接 KeyError → 与"网络/接口失败"共用同一个 except，
+    #   用户永远无从得知"是自己没配"。改为 .get() 链：未配置 → 一次性明确提示；
+    #   网络失败 → 保留原降级路径并提示一次。降级目标与评分口径均不变。
+    tb = _load_data_cfg().get("tushare_backup") or {}
+    base = str(tb.get("url") or os.environ.get("TUSHARE_BACKUP_URL") or "").rstrip("/")
+    key = tb.get("api_key") or os.environ.get("TUSHARE_BACKUP_API_KEY")
+    if not base or not key:
+        # ★2026-11-18 R365：本安装未配置远程 daily-basic（params.yaml 为最小配置）⇒ 本地近似估值
+        #   是**正常降级路径**，不再往窗口打「未配置 … 降级」长提示（业主报障：日志里全是未配置/跳过）。
+        #   估值来源仍由 `_VAL_SOURCE` 落盘（scan 产物里可审计），不影响评分口径。
+        return load_valuation_local(date)
     try:
-        cfg = _load_data_cfg()
-        base = cfg["tushare_backup"]["url"].rstrip("/")
-        key = cfg["tushare_backup"]["api_key"]
         r = requests.get(f"{base}/daily-basic", headers={"X-API-Key": key},
                          params={"trade_date": (date or "").replace("-", ""),
                                  "fields": "ts_code,pe,pe_ttm,pb,ps,ps_ttm,dv_ratio,dv_ttm,total_mv,circ_mv"},
@@ -128,10 +250,171 @@ def load_valuation(date: str = None) -> dict:
                 "pe": _f(pe), "pe_ttm": _f(pe_ttm), "pb": _f(pb),
                 "dv_ratio": _f(dv), "dv_ttm": _f(dv_ttm),
                 "total_mv": _f(tmv), "circ_mv": _f(cmv),
+                "source": "remote_daily_basic",
             }
-        return out
-    except Exception:
+        if out:
+            _VAL_SOURCE.update({"src": "remote", "note": f"备用服务器 daily-basic：{len(out)} 只"})
+            return out
+        # ★2026-09-13：远程返回空（未配置 token/URL 或当日无数据）→ 本地近似估值兜底
+        return load_valuation_local(date)
+    except Exception as e:
+        # ★2026-09-13：远程异常 → 本地近似兜底，
+        #   避免 `value`（低估）类型因估值缺失而永远 0 命中。
+        # ★2026 审计：网络/接口失败与"未配置"分开提示（各一次），降级目标不变。
+        _warn_once("valuation_net",
+                   f"[估值源] 远程 daily-basic 调用失败（{type(e).__name__}: {e}）"
+                   " → 降级为本地近似估值 load_valuation_local()")
+        return load_valuation_local(date)
+
+
+# 估值源标记（供 scan() 落盘审计：真实估值 / 本地近似 / 缺失）
+_VAL_SOURCE = {"src": "none", "note": ""}
+
+
+def load_valuation_local(date: str = None) -> dict:
+    """本地估值近似（★2026-09-13 新增）→ 与 load_valuation() 同形状的 dict。
+
+    为何需要：估值（PB/PE）原本只有备用 HTTP 服务器 daily-basic 一个来源，
+    本机未配置（params.yaml 无 tushare_backup）→ load_valuation() 返 {} → `value`（低估）
+    触发条件里 (r['pe_ttm'] or 0) > 0 恒不成立 → 类型永远 0 命中（策略少一个结构性分布）。
+
+    口径（全部取自本地库，PIT：用当日可得的最近完整月市值 + 已披露期报）：
+      · 流通市值：hist_mv.db 月度 circ_mv（亿元），取 date 所在月**之前**的最近完整月（避月内前视）
+      · TTM 净利：finance_report 最近 4 个单季 sq_net_profit 之和（亿元）
+      · 净资产：最新累计期 net_profit / (roe/100)   ← roe 为该期累计 ROE（百分数）
+      · 总市值（优先）= (累计净利/累计EPS) × 最新收盘价；无 EPS 时回退 hist_mv 流通市值
+      · PE = 市值 / TTM净利；PB = 市值 / 净资产
+    ★局限（已在 note 声明，不作隐瞒）：
+      ① 股本用（累计净利/累计EPS）估算（未用实际总股本字段）；EPS 缺失时降级流通市值口径（金融股会偏低）。
+      ② 没有分红数据 → div_ratio/dv_ttm 置 0（保守：不给股息加分）。
+      ③ 超界值（PE>300 / PB>30 / 净利或净资产≤0）直接丢弃 → 不参与分位（避脏数据误导触发）。
+    """
+    out = {}
+    try:
+        import sqlite3 as _sq
+        # ---- 1) 流通市值（PIT 月度，亿元）----
+        mv = {}
+        try:
+            _p = _CACHE_DIR / "hist_mv.db"
+            if _p.exists():
+                _c = connect_ro(_p, timeout=3)      # ★D1/B1：见文件头（hist_mv.db）
+                _m = (str(date)[:7] if date else datetime.now().strftime("%Y-%m")) 
+                _row = _c.execute("SELECT MAX(month) FROM hist_mv WHERE month < ?", (_m,)).fetchone()
+                _mm = _row[0] if _row and _row[0] else _c.execute(
+                    "SELECT MAX(month) FROM hist_mv").fetchone()[0]
+                if _mm:
+                    for _code, _cmv in _c.execute(
+                            "SELECT code, circ_mv FROM hist_mv WHERE month=?", (_mm,)):
+                        if _cmv is not None and _cmv > 0:
+                            mv[str(_code).upper()] = float(_cmv)
+                _c.close()
+        except Exception:
+            mv = {}
+        if not mv:
+            _VAL_SOURCE.update({"src": "none", "note": "无 hist_mv 市值数据"})
+            return {}
+        # ---- 2) 期报：最近 5 个完整期（覆盖≥4000 只）提取单季净利 + ROE ----
+        fin = {}
+        try:
+            _c = connect_ro(FIN_DB, timeout=3)      # ★D1/B1：见文件头（finance.db WAL 库）
+            _ps = [r[0] for r in _c.execute(
+                "SELECT period FROM finance_report WHERE period < ? "
+                "GROUP BY period HAVING COUNT(*) >= 4000 ORDER BY period DESC LIMIT 5",
+                (_current_quarter_start(),))]
+            if _ps:
+                _ph = ",".join("?" * len(_ps))
+                for _code, _period, _np, _sqnp, _roe, _eps in _c.execute(
+                        f"SELECT code, period, net_profit, sq_net_profit, roe, eps "
+                        f"FROM finance_report WHERE period IN ({_ph})", tuple(_ps)):
+                    fin.setdefault(str(_code)[:6], {})[_period] = (_np, _sqnp, _roe, _eps)
+            _c.close()
+        except Exception:
+            fin = {}
+        # ---- 2.5) 最新收盘价（PIT：<= 数据日的最近交易日）→ 总市值 = 股本 × 价格 ----
+        #   股本（亿股）= 累计净利（亿元）/ 累计 EPS（元）（同期口径，单位自相消）
+        px = {}
+        try:
+            _c = connect_ro(BARS_DB, timeout=5)     # ★D1/B1：见文件头（bars.db 是 WAL 库）
+            _d = _c.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq' AND date<=?",
+                            (date or "9999-12-31",)).fetchone()
+            if _d and _d[0]:
+                for _code, _close in _c.execute(
+                        "SELECT code, close FROM daily_bar WHERE date=? AND adjust='qfq'", (_d[0],)):
+                    try:
+                        _f = float(_close)
+                        if _f > 0:
+                            px[str(_code).upper()] = _f
+                    except (TypeError, ValueError):
+                        continue
+            _c.close()
+        except Exception:
+            px = {}
+        # ---- 3) 逐股算 PE/PB ----
+        for _code6, _rows in fin.items():
+            _ps_sorted = sorted(_rows.keys(), reverse=True)[:4]
+            if len(_ps_sorted) < 4:
+                continue                      # TTM 需 4 个季度
+            _ttm = 0.0
+            _ok = True
+            for _p in _ps_sorted:
+                _sqnp = _rows[_p][1]
+                if _sqnp is None:
+                    _ok = False
+                    break
+                _ttm += float(_sqnp)
+            if not _ok or _ttm <= 0:
+                continue
+            _np, _sqnp, _roe, _eps = _rows[_ps_sorted[0]]
+            if _np is None or _roe is None or _roe <= 0:
+                continue
+            _equity = float(_np) / (float(_roe) / 100.0)          # 净资产（亿元）
+            if _equity <= 0:
+                continue
+            # 市值：优先总市值口径（股本×价），回退流通市值（避限售股比例导致金融股被系统性低估）
+            _suffix = None
+            for _sfx in (".SH", ".SZ", ".BJ"):
+                if f"{_code6}{_sfx}" in px or f"{_code6}{_sfx}" in mv:
+                    _suffix = _sfx
+                    break
+            _price = px.get(f"{_code6}{_suffix}") if _suffix else None
+            _cmv_circ = mv.get(f"{_code6}{_suffix}") if _suffix else None
+            _mv_yi = None
+            _mv_basis = ""
+            try:
+                if _price and _eps is not None and float(_eps) > 0:
+                    _shares = float(_np) / float(_eps)            # 亿股
+                    if _shares > 0:
+                        _mv_yi = _shares * float(_price)          # 亿元（总市值）
+                        _mv_basis = "total"
+            except Exception:
+                _mv_yi = None
+            if not _mv_yi or _mv_yi <= 0:
+                _mv_yi = _cmv_circ                                # 亿元（流通市值，降级）
+                _mv_basis = "circ"
+            if not _mv_yi or _mv_yi <= 0:
+                continue
+            _pe = _mv_yi / _ttm
+            _pb = _mv_yi / _equity
+            if not (0 < _pe <= 300 and 0 < _pb <= 30):
+                continue
+            # ★2026-09-13 关键修正：键必须是面板同格式（'600519.SH'）——
+            #   原用 6 位（'600519'）→ compute_factors 的 f.join(vdf) 全部落空，
+            #   pb/pe_ttm 恒 NaN → value（低估）触发条件的 pe_ttm>0 永不成立。
+            _key = f"{_code6}{_suffix}" if _suffix else _code6
+            out[_key] = {"pe": round(_pe, 2), "pe_ttm": round(_pe, 2),
+                           "pb": round(_pb, 2), "ps": None, "ps_ttm": None,
+                           "dv_ratio": 0.0, "dv_ttm": 0.0,
+                           "total_mv": round(_mv_yi * 10000, 1),          # 亿元 → 万元（与远程口径一致）
+                           "circ_mv": round((_cmv_circ or _mv_yi) * 10000, 1),
+                           "source": f"local_{_mv_basis}mv+finance"}
+        _n_total = sum(1 for v in out.values() if v.get("source", "").startswith("local_total"))
+        _VAL_SOURCE.update({"src": "local_approx",
+                            "note": (f"本地近似估值：{len(out)} 只（总市值口径 {_n_total} / 流通降级 {len(out) - _n_total}；"
+                                     f"TTM=最近 4 单季净利和；无股息数据）")})
+    except Exception as e:
+        _VAL_SOURCE.update({"src": "none", "note": f"本地估值失败：{str(e)[:60]}"})
         return {}
+    return out
 
 
 def load_basic() -> pd.DataFrame:
@@ -149,15 +432,19 @@ def load_panel(end: str = None, days: int = 300):
     """
     rows = []
     from data.cache import CACHE_DIR as _CD
-    from pathlib import Path as _P
-    # ★2026-08-11 #65 修复：只读最近 3 个增量库 + immutable（原遍历全部 64 个 + 普通连接，
-    #   每库等锁 5-20s → load_panel 10min+ 无输出）。增量语义：最新库已含全部增量，3 个兜底足够。
+    # ★2026-08-11 #65 修复：只读最近 3 个增量库（原遍历全部 64 个，每库等锁 5-20s → load_panel
+    #   10min+ 无输出）。增量语义：最新库已含全部增量，3 个兜底足够。
+    #   ★2026-10-04 D1/B1：连接统一走 data/ro_connect.connect_ro（见文件头），不再硬写 immutable。
     inc_files = sorted(_CD.glob("bars_incr_*.db"))[-3:]
     dbs = [BARS_DB] + [str(p) for p in inc_files]
     for db in dbs:
         try:
-            uri = f"{_P(db).as_uri()}?mode=ro&immutable=1"   # immutable 免等锁（0.01s vs 20s）
-            con = sqlite3.connect(uri, uri=True, timeout=3)
+            # ★2026-10-04 D1/B1 订正**过期注释**：原注释写"immutable 免等锁（0.01s vs 20s）"——
+            #   该前提已被实测证伪（ro_connect.py:31-34：2026-10-04 `mode=ro` 能正常打开 bars.db，
+            #   原"mode=ro 打不开"是沙箱/只读目录下建不了 -shm 的旧现象）。现 connect_ro 先走
+            #   `mode=ro`（带读锁，能看到 `-wal` 里已提交的行），仅在守卫 immutable_allowed()
+            #   通过时才兜底 immutable —— WAL 库（bars.db/bars_incr_*.db 均可能带 -wal）一律被拒。
+            con = connect_ro(db, timeout=3)
             r2 = con.execute(
                 "SELECT code, date, close, volume FROM daily_bar WHERE adjust='qfq' "
                 "AND code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%' AND date >= '2020-01-01'",
@@ -178,22 +465,42 @@ def load_panel(end: str = None, days: int = 300):
     return px.tail(days), vx.tail(days)
 
 
+def _current_quarter_start() -> str:
+    """当季第一天（ISO）——财报"未披露完的期"上界，替代硬编码 '2026-07-01'"""
+    _t = datetime.now()
+    return f"{_t.year}-{((_t.month - 1) // 3) * 3 + 1:02d}-01"
+
+
 def load_fundamentals(end: str = None) -> pd.DataFrame:
     """最新一期财报（code6 索引）：roe, sq_nyoy, sq_rev_yoy, gross_margin, sq_net_profit
     ★取"最近且覆盖≥4000 只"的期（MAX(period) 可能只有 129 只——最新财报未披露完；
       ORDER BY COUNT(*) DESC 会取到 2022 年报 5399 只（太老）→ 按 period 倒序 + 覆盖阈值，2026-08-09 修复）
     """
-    con = sqlite3.connect(FIN_DB)
+    con = connect_ro(FIN_DB, timeout=3)        # ★D1/B1：见文件头（finance.db）
     period = con.execute(
-        "SELECT period FROM finance_report WHERE period < '2026-07-01' "
-        "GROUP BY period HAVING COUNT(*) >= 4000 ORDER BY period DESC LIMIT 1").fetchone()[0]
+        "SELECT period FROM finance_report WHERE period < ? "
+        "GROUP BY period HAVING COUNT(*) >= 4000 ORDER BY period DESC LIMIT 1",
+        (_current_quarter_start(),)).fetchone()
+    if not period:
+        con.close()
+        return pd.DataFrame()
+    period = period[0]
     rows = con.execute(
-        "SELECT code, period, net_profit, sq_net_yoy, sq_rev_yoy, roe FROM finance_report WHERE period=?",
-        (period,)).fetchall()
+        "SELECT code, period, net_profit, sq_net_yoy, sq_rev_yoy, roe, source "
+        "FROM finance_report WHERE period=?", (period,)).fetchall()
     con.close()
-    df = pd.DataFrame(rows, columns=["code", "period", "net_profit", "sq_net_yoy", "sq_rev_yoy", "roe"])
+    df = pd.DataFrame(rows, columns=["code", "period", "net_profit", "sq_net_yoy",
+                                     "sq_rev_yoy", "roe", "source"])
+    # ★2026-09-13 口径归一（见 data/finance_units.py）：finance_report 的 `roe`/负债率实测为**百分数**
+    #   （roe 4.687=4.687%、负债率 42.99=42.99%），而下方触发规则按比率编写
+    #   （roe>0.05=5%、liability<0.60=60%）→ 不归一则 value/quality_gap 恒 0 命中。
+    #   ★2026-09-17 更正：`sq_nyoy` 实测是**比率**（非百分数），`sq_nyoy>0.50` 的语义本就是
+    #   "+50% 增速"、并无"实为 >0.5%"问题；此前 revalue 的异常来自 finance_units 把 tdx-gpcw
+    #   同比误 ÷100（已在唯一真源修掉）。统一在读取口归一。
+    from data.finance_units import normalize_finance_frame
+    df = normalize_finance_frame(df)
     df["code6"] = df["code"].astype(str).str[:6]
-    # 毛利率从质量库补充
+    # 毛利率从质量库补充（质量库同步归一）
     q = load_quality()
     if q is not None and not q.empty:
         df = df.merge(q[["code6", "gp_margin"]], on="code6", how="left")
@@ -203,11 +510,12 @@ def load_fundamentals(end: str = None) -> pd.DataFrame:
 
 
 def load_quality() -> pd.DataFrame:
-    con = sqlite3.connect(QD_DB)
+    con = connect_ro(QD_DB, timeout=3)         # ★D1/B1：见文件头（finance_quality.db）
     # ★取覆盖最全的最近期（≥1000 只；MAX(period) 可能只有 47 只）
     period = con.execute(
-        "SELECT period FROM quality WHERE period < '2026-07-01' "
-        "GROUP BY period HAVING COUNT(*) >= 1000 ORDER BY period DESC LIMIT 1").fetchone()
+        "SELECT period FROM quality WHERE period < ? "
+        "GROUP BY period HAVING COUNT(*) >= 1000 ORDER BY period DESC LIMIT 1",
+        (_current_quarter_start(),)).fetchone()
     if not period:
         con.close()
         return None
@@ -217,16 +525,33 @@ def load_quality() -> pd.DataFrame:
         "liability_to_asset, cfo_to_np, cfo_to_or FROM quality WHERE period=?",
         con, params=(period,))
     con.close()
+    # ★2026-09-13 口径归一：quality 实测全为百分数（roe_avg 62.9=62.9%、负债率 42.99=42.99%），
+    #   策略层按比率消费 → 读取口统一归一（current_ratio/cfo_to_np 是倍率不动）
+    from data.finance_units import normalize_quality_frame
+    df = normalize_quality_frame(df)
     df["code6"] = df["code"].str[:6]
     return df
 
 
 def load_st_codes() -> set:
-    """ST 名单（bars.db is_st 最新一天）
-    ★2026-08-12 #136 修复：① 普通连接改 immutable 只读（防等锁）② is_st 异常检测+回溯——
+    """ST 名单（bars.db is_st 最新一天 ∪ data/cache/st_current.csv 当前快照）
+
+    ★2026-08-12 #136 修复：① 普通连接改只读（★2026-10-04 D1/B1：统一走 connect_ro，
+    immutable 由 `data/ro_connect` 守卫，见文件头；防等锁但不再静默漏读 -wal）② is_st 异常检测+回溯——
     08-11 Tushare 增量写入丢 is_st 列（当天仅 4 只 vs 正常 ~200 只）→ ST 过滤静默失效；
-    若最新日 is_st=1 数量 <50（异常），回溯最近 10 个交易日取第一个正常日（≥50）名单"""
-    con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+    若最新日 is_st=1 数量 <50（异常），回溯最近 10 个交易日取第一个正常日（≥50）名单。
+
+    ★2026-09-13 补充：本机 bars.db 的 is_st 大面积缺失（最近 10 日无一日 ≥50，函数原样返回
+    空集 → ST 完全不过滤）。改为与 data/cache/st_current.csv 的当前 ST 快照求并集，
+    保证 ST 一票否决实际生效（快照缺失时退回原行为，零副作用）。
+    """
+    st = set()
+    try:
+        from data.cache import current_st_codes as _cur_st
+        st |= _cur_st()
+    except Exception:
+        pass
+    con = connect_ro(BARS_DB, timeout=3)       # ★D1/B1：见文件头（bars.db WAL 库）
     try:
         # 双库合并探测最新交易日（#135 原则，复用 cache.py 已实现）
         try:
@@ -242,14 +567,14 @@ def load_st_codes() -> set:
         for _d in _days:
             _n = con.execute("SELECT COUNT(*) FROM daily_bar WHERE date=? AND is_st=1", (_d,)).fetchone()[0]
             if _n >= 50:   # 正常 ST 规模 ~200 只，<50 视为该日 is_st 列异常（增量丢列）
-                st = {r[0] for r in con.execute(
+                st |= {r[0] for r in con.execute(
                     "SELECT code FROM daily_bar WHERE date=? AND is_st=1", (_d,)).fetchall()}
                 if _d != _mx:
                     import logging
                     logging.getLogger("scan").warning(
-                        f"is_st 最新日 {_mx} 异常（仅 {_mx_n} 只，正常 ~200）→ 回溯使用 {_d} ST 名单（{len(st)} 只）")
-                return st
-        return set()
+                        f"is_st 最新日 {_mx} 异常（仅 {_mx_n} 只，正常 ~200）→ 回溯使用 {_d} ST 名单（共 {len(st)} 只）")
+                break
+        return st
     finally:
         con.close()
 
@@ -262,7 +587,10 @@ EXT_SIGNAL_FACTORS = ["turn_mid_prox", "sentiment", "turnover", "reversal20", "l
                       "max_ret20", "skew20", "amihud", "std20",
                       # ★#418 剔除 mom60：health_2026-08-14 实测 icir120=0.108 ❌失效（因子池 F块留言也建议降权，
                       #   已彻底反转 +7.05→-2.95；动态名单 ICIR≥0.5 本就筛掉，硬编码 fallback 也不该留失效因子）
-                      "open_prem_20", "lhb_jg_cnt_20",
+                      "open_prem_20",
+                      # 2026-09-15 因子核实修复：lhb_jg_cnt_20 在 EXT_SIGN_REVERSED 中
+                      #   （#419 符号反，C2 已修正 direction） 硬编码 fallback 不得比动态名单更激进，
+                      #   否则动态解析失败降级时符号反因子会重新进入共识（方向错配）。移除。
                       # ★2026-08-13 外包 D7 组合验证（C14_D7）：open_vol_share +9.4%（低换手族 dir=-1）
                       #   ★#379 factor_corr 决策（总指挥授权 AI 综合决定）：strong_close_quiet_open × open_vol_share 相关 0.801
                       #   ——日频 ICIR 实据（risk_multiplier/health 实测）：strong_close 0.23(🟡弱有效 k=0.25) < open_vol_share 0.40(✅有效 t=6.24 k=0.5)
@@ -279,6 +607,37 @@ _EXT_DYN_CACHE = {"ts": 0.0, "factors": None}
 #   （#411 哨兵每晚告警"符号反"，此黑名单在哨兵修复前临时阻断符号反因子进动态名单）
 EXT_SIGN_REVERSED = {"limup_ex_5", "limit_up_cnt_5d", "lhb_jg_cnt_20", "limup_ex_ret_20",
                      "limit_up_turn", "consec_limit_up", "limit_up_flag"}
+
+
+def _chain_admitted(limit: int = 5) -> list:
+    """★2026-10-05 因子链准入通道（`data/factorpool/output/chain_admission_*.json`）。
+
+    来源：`validation/factor_chain/promote.py`（五阶段验证链的**准入裁决**）。
+    **为什么单独一条通道而不是塞进 health**：链口径 ICIR 是 **20 日前向、日频截面 RankIC**，
+    而 health 表的 `icir120/t120` 是**月度 IC、120 日窗口**——**不是同一口径**，
+    混进同一列会让"ICIR120≥0.5 且 t≥4"这条判据失去意义（口径漂移是本仓最难查的 bug）。
+    故本函数**只读链自己的契约文件**，返回 [(chain_score, factor)]，由调用方按自己的
+    权重口径并入候选池；文件缺失/解析失败一律返回 []（调用方降级，不崩）。
+    """
+    try:
+        import glob as _gl, json as _js, os as _os
+        _fs = sorted(_gl.glob(str(BASE / "data" / "factorpool" / "output"
+                                  / "chain_admission_*.json")), key=_os.path.getmtime)
+        if not _fs:
+            return []
+        _d = _js.load(open(_fs[-1], encoding="utf-8"))
+        if _d.get("schema") != "factor_chain_admission/1.0":
+            return []
+        out = []
+        for r in (_d.get("admitted") or [])[:int(limit)]:
+            _f = str(r.get("factor") or "")
+            if _f:
+                out.append((float(r.get("chain_score") or 0.0), _f))
+        if out:
+            print(f"  [EXT链准入] {len(out)} 因子（因子链六门全过 T1）：{', '.join(f for _, f in out)}")
+        return out
+    except Exception:
+        return []
 
 
 def _dynamic_ext_factors(n: int = 15) -> list:
@@ -300,7 +659,7 @@ def _dynamic_ext_factors(n: int = 15) -> list:
         lowfreq = set()
         try:
             import glob as _gl, json as _js, os as _os
-            _mfs = sorted(_gl.glob(r"data/factorpool/output/factor_manifest_*.json"),
+            _mfs = sorted(_gl.glob(str(BASE / "data" / "factorpool" / "output" / "factor_manifest_*.json")),
                           key=_os.path.getmtime)
             if _mfs:
                 _md = _js.load(open(_mfs[-1], encoding="utf-8"))
@@ -337,7 +696,10 @@ def _dynamic_ext_factors(n: int = 15) -> list:
         except Exception:
             _style_set, _fam_rep, _fam_of_factor = set(), None, {}
         for r in rows:
-            if "有效" not in str(r.get("status") or ""):
+            # ★2026-09-15 六态体检对齐：「弱有效」含「有效」子串，会被子串匹配误当有效放行
+            #   （原实现只判 "有效" not in status）；风控层六态里只有 有效 才可进 EXT 共识名单。
+            _st = str(r.get("status") or "")
+            if "有效" not in _st or "弱有效" in _st:
                 continue
             _fn = str(r.get("factor") or "")
             if _fn in lowfreq:
@@ -355,6 +717,14 @@ def _dynamic_ext_factors(n: int = 15) -> list:
                 cands.append((icir, _fn))
         cands.sort(key=lambda x: -x[0])
         out = [f for _, f in cands[:n] if f]
+        # ★2026-10-05 因子链准入通道并入（**追加**而非替换：链口径与 health 口径不同，
+        #   不参与上面的 ICIR120 排序，只在末尾按已过六门的 T1 名单补充，且去重）。
+        try:
+            for _sc, _cf in _chain_admitted():
+                if _cf and _cf not in out and _cf not in lowfreq and _cf not in _style_set:
+                    out.append(_cf)
+        except Exception:
+            pass
         _EXT_DYN_CACHE["factors"], _EXT_DYN_CACHE["ts"] = out, now
         if out:
             print(f"  [EXT动态] 自动名单 {len(out)} 因子（ICIR120≥0.5 有效 top{n}）：{', '.join(out[:5])}…")
@@ -364,7 +734,7 @@ def _dynamic_ext_factors(n: int = 15) -> list:
 # ★2026-08-12 百轮#107：lhb_jg_cnt_20 正式启用——外包 P0-4 闭环：daily_2026-08-11_010256.csv
 #   "五强 5/5 正常 + lhb 353 只有效" 完整文件（L0 重跑完成五强恢复）；_best_daily_file 五强分支
 #   lhb 有效优先（010256 83 列胜出 052229 85 列——列数多但 lhb 常数无用的文件不选）
-EXT_POOL_DIR = Path(r"data/factorpool/output/daily_scores")
+EXT_POOL_DIR = BASE / "data" / "factorpool" / "output" / "daily_scores"   # 2026-09-15 绝对锚定
 EXT_EFF_MIN = 5.0   # ★FRC（2026-08-11）：有效权重和阈值（回测师规格；≈等效 5 个全效因子）
                     #   08-10 数据实测：原 ≥6 命中 148 只 → FRC 后 34 只（0.6%），过滤 77%
                     #   ⏳观察项：pv_consensus 触发量 3-5 天，过少则降 4.5（→82 只）
@@ -395,7 +765,7 @@ def load_pitch_badges() -> dict:
     """读因子池 output/pitch_priority_badges_*.json（glob 最新）→ {otype: {badge, tier, winrate_6m, avg_ret_6m}}"""
     import os as _os, glob as _gl
     try:
-        _cands = sorted(_gl.glob(r"data/factorpool/output/pitch_priority_badges_*.json"),
+        _cands = sorted(_gl.glob(str(BASE / "data" / "factorpool" / "output" / "pitch_priority_badges_*.json")),
                         key=_os.path.getmtime)
         if not _cands:
             return {}
@@ -496,8 +866,13 @@ def load_auction_signals() -> dict:
             if isinstance(d, dict):
                 for date8, codes in d.items():
                     if isinstance(codes, dict) and codes:
-                        # 合并：已存在日期用新文件（最新优先已保证）
-                        _auction_cache.setdefault(date8, codes)
+                        # ★2026-10-03 修复「窄文件顶掉宽文件」：原按 mtime 最新优先 setdefault，
+                        #   会因 logs/auction_signal_sina_*.json（每天固定 30 只）mtime 更新而
+                        #   覆盖原生文件的同日 300~431 只信号（实测 2026-09-18~09-30 共 8 天，
+                        #   覆盖率缩水 10 倍）。改为「同日取覆盖更宽的那份」——与文件名/顺序无关。
+                        _cur = _auction_cache.get(date8)
+                        if _cur is None or len(codes) > len(_cur):
+                            _auction_cache[date8] = codes
         except Exception:
             continue
     return _auction_cache
@@ -551,7 +926,7 @@ _event_flags_cache = {"ts": 0.0, "data": {}}
 
 
 def load_event_flags(codes: set, end: str = None) -> dict:
-    """批量查候选股最近 10 交易日 pct_chg → 事件因子标志（immutable 只读，5min 缓存）"""
+    """批量查候选股最近 10 交易日 pct_chg → 事件因子标志（只读 connect_ro，5min 缓存）"""
     if not codes:
         return {}
     now = time.time()
@@ -559,9 +934,10 @@ def load_event_flags(codes: set, end: str = None) -> dict:
         return {k: v for k, v in _event_flags_cache["data"].items() if k in codes}
     out = {}
     try:
-        from pathlib import Path as _P
-        uri = f"{_P(BARS_DB).as_uri()}?mode=ro&immutable=1"
-        con = sqlite3.connect(uri, uri=True, timeout=3)
+        # ★2026-10-04 D1/B1 订正**过期注释**：原注释写"immutable 只读"并暗示免等锁——实测已
+        #   证伪（见文件头 / ro_connect.py:31-34）。改走 connect_ro：mode=ro 优先，能看到 `-wal`
+        #   里已提交的最新 pct_chg 行；守卫拒绝 immutable 时不会静默漏读（原写法会少读最新日）。
+        con = connect_ro(BARS_DB, timeout=3)
         # 先取 bars 最近交易日（★双库合并：主库 + 增量库最大值）
         mx = con.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
         try:
@@ -849,7 +1225,7 @@ def _big_caps() -> set:
     out = set()
     try:
         import sqlite3 as _sq
-        con = _sq.connect("file:data/cache/hist_mv.db?mode=ro&immutable=1", uri=True)
+        con = connect_ro(_CACHE_DIR / "hist_mv.db", timeout=5)   # ★D1/B1：见文件头（hist_mv.db）
         m = con.execute("SELECT MAX(month) FROM hist_mv").fetchone()[0]
         vals = sorted(r[0] for r in con.execute(
             "SELECT circ_mv FROM hist_mv WHERE month=?", (m,)).fetchall())
@@ -931,6 +1307,32 @@ def load_factor_health() -> dict:
     return _health_cache
 
 
+_EXT_FRESH_LOGGED = {"done": False}
+
+
+def _log_ext_freshness():
+    """★2026-10-06：把「本次 scan 用的是哪一天的因子池评分」显式打出来（每进程一次）。
+
+    背景（用户 2026-10-06 17:35 日志）：评分补跑步骤原只认外包 scheduler、恒跳过，
+    而本地发布器只在 19:50 跑 ⇒ 17:35/18:30 的 scan **静默**消费上一轮评分。
+    补跑通道已在 data/factorpool_refresh.py 修好；这里补的是**消费端**的可见性：
+    即便有人手动跑 scan（绕过补跑），日志里也能看到评分数据日与 bars.db 最新交易日。
+    """
+    if _EXT_FRESH_LOGGED["done"]:
+        return
+    _EXT_FRESH_LOGGED["done"] = True
+    try:
+        try:
+            from data.factorpool_refresh import freshness_line as _fl
+        except Exception:
+            import sys as _sys
+            _sys.path.insert(0, str(BASE))
+            from data.factorpool_refresh import freshness_line as _fl
+        print("  [EXT新鲜度] " + _fl())
+    except Exception:
+        pass
+
+
 def _best_daily_file() -> object:
     """★2026-08-11 百轮#47：选五强完整率≥4 且 rank 列数最多的 daily CSV。
     不用 files[-1]/reversed 首个——fix 补跑文件（列少）排最后会被误选，v8 新因子读不到。
@@ -942,6 +1344,7 @@ def _best_daily_file() -> object:
         files = sorted(EXT_POOL_DIR.glob("daily_*.csv"))
         if not files:
             return None
+        _log_ext_freshness()   # ★2026-10-06：消费端新鲜度显式化（每进程一行）
         _F5 = ("turn_mid_prox", "sentiment", "turnover", "reversal20", "lowvol")
         _V9 = ("open_prem_20", "lhb_jg_cnt_20", "morph_5_combo")
         import re as _re
@@ -1310,6 +1713,53 @@ def load_strong_hits() -> dict:
     return _strong_hits_cache
 
 
+def latest_strong_factors() -> list:
+    """当前「强因子清单」（`factors/risk/factor_risk.latest()['strong']`）；不可读时返回 []。
+
+    ·★2026-10-07 R4 新增：把「清单」与「可用 rank 列」分开暴露 —— 这样调用方能区分
+    「今天没有强因子共识」与「清单里有，但 daily_scores 没给对应的 rank 列」。
+    """
+    try:
+        from factors.risk.factor_risk import latest as _fr
+        return (_fr() or {}).get("strong") or []
+    except Exception:
+        return []
+
+
+def strong_rank_coverage() -> dict:
+    """强因子清单在 daily_scores 里的 **rank 列覆盖**（·★2026-10-07 R4 新增）。
+
+    为什么需要它：`load_strong_hits()` 要求「跨家族 ≥2 交叉」，而只要有 ≥2 个强因子**没有**
+    `{factor}_rank` 列，家族数就可能恒 ≤1 ⇒ 命中数**结构性恒为 0**。此时报「0 只」是**归因错误**：
+    读者会去查因子，真因是**外包侧的 rank 列缺口**。实测 `_tmp/audit_r4/p1_strong_hits_root.py`：
+    强因子 **28** 条、daily CSV 只有 **12** 个 rank 列、**交集 1 条**（仅 `open_prem_20`）。
+
+    返回 `{total, visible: [...], missing: [...], missing_n, file}`；读不到文件时 `total=0`。
+    只读表头（`nrows=0`），不加载全表。
+    """
+    import csv as _csv
+    strong = latest_strong_factors()
+    names = [str(x.get("factor")) for x in strong if x.get("factor")]
+    out = {"total": len(names), "visible": [], "missing": [],
+           "missing_n": 0, "file": ""}
+    try:
+        chosen = _best_daily_file()
+        if chosen is None:
+            out["missing"] = names
+            out["missing_n"] = len(names)
+            return out
+        out["file"] = chosen.name
+        with open(chosen, encoding="utf-8", errors="replace", newline="") as _fh:
+            cols = next(_csv.reader(_fh), [])
+        colset = {c for c in cols}
+        for n in names:
+            (out["visible"] if (n + "_rank") in colset else out["missing"]).append(n)
+        out["missing_n"] = len(out["missing"])
+    except Exception:
+        pass
+    return out
+
+
 def apply_strong_hits(opportunities: list) -> None:
     """★2026-08-11 百轮#67 强因子直通接入主流程：
     load_strong_hits（factor_risk 家族代表 × daily CSV rank≥0.90，跨家族≥2 交叉）
@@ -1358,15 +1808,15 @@ def _amount_20d_yi(codes: set) -> dict:
         import sqlite3 as _sq
         from pathlib import Path as _P
         import glob as _gl
-        # 主库 + 最近 3 个增量库（immutable 只读，与 portfolio._latest_close_of 同款）
-        _dbs = ["data/cache/bars.db"] + \
-               sorted(_gl.glob("data/cache/bars_incr_*.db"))[-3:]
+        # 主库 + 最近 3 个增量库（只读 connect_ro，与 portfolio._latest_close_of 同款；
+        # ★2026-10-04 D1/B1：不再硬写 immutable —— 见文件头）
+        _dbs = [str(_CACHE_DIR / "bars.db")] + \
+               [str(p) for p in sorted(_CACHE_DIR.glob("bars_incr_*.db"))[-3:]]
         # 收集每 code 的 (date, amount_元) —— 增量库后写覆盖主库同日期
         _by_code = {c: {} for c in codes}
         for _db in _dbs:
             try:
-                _uri = _P(_db).as_uri() + "?mode=ro&immutable=1"
-                _c = _sq.connect(_uri, uri=True, timeout=4)
+                _c = connect_ro(_db, timeout=4)
                 _ph = ",".join("?" * len(codes))
                 for _r in _c.execute(
                         f"SELECT code, date, amount, source FROM daily_bar "
@@ -1756,11 +2206,9 @@ def winrate_approx(otype: str) -> float:
     #   17 年回测（2011-2026, 188 期）：quality_gap 70.4% / value 62.5% / revalue 53.6% /
     #   pv_consensus 53.3% / event 51.5% / breakout 45.5% / reversal 39.0%（负期望）
     #   旧兜底（reversal 0.62/breakout 0.58）严重高估 → Pitch 推次优类型；实证值让评分反映真实胜率
-    return {
-        "quality_gap": 0.704, "value": 0.625, "revalue": 0.536,
-        "pv_consensus": 0.533, "event": 0.515, "breakout": 0.455,
-        "reversal": 0.39,   # ★17 年负期望 → 概率分低 → 评分自然低于门槛
-    }.get(otype, 0.50)
+    # ★2026-09-13：改读 registry.DEFAULT_WINRATES（唯一真源，与回测/接口同源）
+    from factors.opportunities.registry import DEFAULT_WINRATES, DEFAULT_WINRATES_FALLBACK
+    return DEFAULT_WINRATES.get(otype, DEFAULT_WINRATES_FALLBACK)
 
 
 # ==================== 主流程 ====================
@@ -2439,6 +2887,7 @@ def scan(types: list = None, date: str = None, pitch_only: bool = False) -> dict
         "opportunities": opportunities,
         "pitch": pitch_out,          # 长线 ≤10：⚡express ≤2 + 🤝consensus ≤3 + 📊score ≤5（子分类字段 pitch_line/pitch_sub）
         "thresholds": SCORE_THRESHOLDS,
+        "valuation_source": dict(_VAL_SOURCE),   # ★2026-09-13：估值来源可追溯（remote/local_approx/none）
     }
     OUT.parent.mkdir(parents=True, exist_ok=True)
     # ★2026-08-14 #430 幂等：数据源未更新时本次扫描结果与上次相同 → 跳过写时间戳文件

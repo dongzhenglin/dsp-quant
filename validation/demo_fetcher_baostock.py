@@ -13,6 +13,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+# GBK 控制台下 ✅/❌ 结论行会 UnicodeEncodeError（项目既有惯例，见 scripts/install_tasks.py）
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 from data.cache import DailyCache
 from data.fetcher_baostock import ensure_daily, fetch_daily, to_bs_code
 

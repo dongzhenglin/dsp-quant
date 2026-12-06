@@ -5,20 +5,48 @@
 T+1：月末收盘出信号 → 次月从信号日 close 起持有（close 等权日收益累计 ×（1-现金档位））。"""
 import sys
 import time
-sys.path.insert(0, r"data/factorpool")
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent          # 项目根（不再依赖 CWD）
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# ★外部因子池 core/ 是**供应商交付件**（不在本仓库；config/params.yaml 未设 factor_pool.dir
+#   → 默认即仓库根 data/factorpool/，与 data/refresh_after_data.py 口径一致）。
+#   缺件时显式声明缺口并以退出码 3 退出（= 环境缺口），不留裸 ModuleNotFoundError。
+FP = BASE / "data" / "factorpool"
+_FP_NEED = ("core/run_pool.py", "core/factors.py")     # 本脚本实际导入的交付模块
+_FP_LACK = [r for r in _FP_NEED if not (FP / r).is_file()]
+if _FP_LACK:
+    print("=" * 78, file=sys.stderr)
+    print("[GAP] 环境缺口（非代码缺陷）：外部因子池 core 包未交付/不完整", file=sys.stderr)
+    print("  缺什么：%s（期望目录 %s）" % ("、".join(_FP_LACK), FP / "core"), file=sys.stderr)
+    print("  现状　：%s 下只有 %s" % (FP, sorted(p.name for p in FP.iterdir()) if FP.is_dir()
+                                     else "（无该目录）"), file=sys.stderr)
+    print("  从哪来：core/ 由因子池供应商交付（外部交付件，不在本仓库；开源包只含代码 + 取数脚本）",
+          file=sys.stderr)
+    print("  怎么修：把供应商交付的 core/ 放到 %s 后重跑本脚本" % (FP / "core"), file=sys.stderr)
+    print("  影响　：本脚本不产出任何择时/回撤结论（缺口如实声明，不得用假数据替代）", file=sys.stderr)
+    print("  退出码：3 = 环境缺口（区别于 1 = 断言/运行失败）", file=sys.stderr)
+    print("=" * 78, file=sys.stderr)
+    sys.exit(3)
+sys.path.insert(0, str(FP))
 
 import numpy as np
 import pandas as pd
-from core import run_pool as rp
-import core.factors as _f
+try:
+    from core import run_pool as rp
+    import core.factors as _f
+except ImportError as e:   # core/ 在但导入失败（交付不完整/损坏）→ 同样按环境缺口显式退出，不裸崩
+    print(f"[GAP] 环境缺口：{FP / 'core'} 存在但导入失败（{e}）→ 该交付件不可用/不完整，"
+          f"请联系因子池供应商补齐后重跑本脚本。退出码 3（环境缺口）。", file=sys.stderr, flush=True)
+    sys.exit(3)
 
 t0 = time.time()
 print("[cta] 加载面板 + HS300...", flush=True)
 panel = rp.load_panel()
 turn_low = -_f.factor_turnover(panel, window=40).reindex(panel.index)   # ★40日 与核查基线对齐
 
-h = pd.read_parquet(r".\output\hs300_monthly.parquet")
+h = pd.read_parquet(BASE / "output" / "hs300_monthly.parquet")
 hs_m = h["close"].copy() if "close" in h.columns else h.iloc[:, 0].copy()
 if not isinstance(hs_m.index, pd.DatetimeIndex):
     hs_m.index = pd.to_datetime(hs_m.index)
@@ -81,10 +109,12 @@ print(f"  ⚠全历史对照已作废（turn 2019前缺失→NaN 噪声；因子
 print(f"  对照（等权基准 · 2019+ 因子池口径）: 年化 +11.9% / 回撤 -25.7% / 夏普 0.59", flush=True)
 
 # 分年度（自然年 1-12 月复利）
+# ★R9 基期修复：原分母取"年内首个净值点"（= 1 月末净值，已含 1 月收益）→ 每年 1 月收益被丢掉。
+#   正确基期 = 上一年最后一个净值点；首年用初始净值 1.0（nav 起点）。
 nav_df["year"] = nav_df["ym"].str[:4]
+nav_df["prev_nav"] = nav_df["nav"].shift(1).fillna(1.0)
 per_year = {}
 for y, g in nav_df.groupby("year"):
-    ynav = g["nav"]
-    per_year[y] = (ynav.iloc[-1] / ynav.iloc[0] - 1) * 100
+    per_year[y] = (g["nav"].iloc[-1] / g["prev_nav"].iloc[0] - 1) * 100
 print("[cta] 分年度收益(%):", " ".join(f"{k}:{v:+.1f}" for k, v in sorted(per_year.items())), flush=True)
 print(f"[cta] 完成 {time.time()-t0:.0f}s", flush=True)

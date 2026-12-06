@@ -1,0 +1,1330 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 资金流向</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* ── 资金流向页专用样式（纯展示；数据一律来自 /api/live/moneyflow） ── */
+  .mf-top { display:grid; grid-template-columns:repeat(5,1fr); gap:22px; }
+  .mf-tabs { display:flex; flex-wrap:wrap; gap:8px; margin-top:14px; }
+  .mf-tab { border:1px solid #2a2a30; background:#131316; color:#a1a1aa; border-radius:var(--r-sm);
+            padding:8px 16px; font-size:13px; cursor:pointer; font-weight:500;
+            transition:border-color .15s var(--ease-hover), color .15s var(--ease-hover), background .15s; }
+  .mf-tab:hover { border-color:#5e6ad2; color:#f4f4f5; }
+  .mf-tab.on { background:linear-gradient(135deg,#5e6ad2,#8b5cf6); border-color:transparent;
+               color:#fff; font-weight:600; }
+  .mf-chip { border:1px solid #2a2a30; background:#131316; color:#a1a1aa; border-radius:var(--r-sm);
+             padding:4px 11px; font-size:12px; cursor:pointer; font-variant-numeric:tabular-nums;
+             transition:border-color .15s var(--ease-hover), color .15s var(--ease-hover); }
+  .mf-chip:hover { border-color:#5e6ad2; color:#f4f4f5; }
+  .mf-chip.on { background:rgba(94,106,210,.18); border-color:#5e6ad2; color:#f4f4f5; font-weight:600; }
+  .mf-bar { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:10px 0 2px; }
+  .mf-bar .sep { color:#3f3f46; margin:0 2px; }
+  .mf-wrap { overflow-x:auto; margin-top:10px; }
+  #mf-page table { width:100%; border-collapse:collapse; font-size:12px;
+                   font-variant-numeric:tabular-nums; }
+  #mf-page thead th { color:#a1a1aa; font-weight:600; text-align:right; padding:7px 9px;
+                      border-bottom:1px solid #2a2a30; white-space:nowrap; cursor:pointer;
+                      position:sticky; top:0; background:#131316; z-index:1; }
+  #mf-page thead th:first-child, #mf-page thead th.l { text-align:left; }
+  #mf-page tbody td { text-align:right; padding:6px 9px; white-space:nowrap;
+                      border-bottom:1px solid rgba(255,255,255,.05); color:#e4e4e7; }
+  #mf-page tbody td:first-child, #mf-page tbody td.l { text-align:left; }
+  #mf-page tbody tr:hover { background:rgba(94,106,210,.12); }
+  #mf-page tbody tr.clk { cursor:pointer; }
+  #mf-page tbody tr.on { background:rgba(94,106,210,.22); }
+  .mf-nm { color:#f4f4f5; font-weight:500; }
+  .mf-sub { color:#71717a; font-size:11px; }
+  .mf-mut { color:#71717a; }
+  .mf-empty { padding:26px 16px; color:#a1a1aa; font-size:13px; line-height:1.9; }
+  .mf-chartwrap { position:relative; margin-top:10px; }
+  .mf-chartwrap svg { display:block; width:100%; }
+  .mf-tip { position:absolute; pointer-events:none; z-index:20; display:none;
+            background:rgba(19,19,22,.96); border:1px solid #3f3f46; border-radius:var(--r-sm);
+            padding:9px 12px; font-size:12px; line-height:1.75; color:#e4e4e7;
+            box-shadow:0 8px 30px -10px rgba(0,0,0,.7); font-variant-numeric:tabular-nums;
+            white-space:nowrap; backdrop-filter:blur(6px); }
+  .mf-legend { display:flex; flex-wrap:wrap; gap:14px; align-items:center; font-size:12px;
+               color:#a1a1aa; margin-top:8px; }
+  .mf-legend i { display:inline-block; width:10px; height:10px; border-radius:2px;
+                 margin-right:5px; vertical-align:-1px; }
+  .mf-two { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  /* ── 全行业表 + 拖动滑块 ── */
+  .mf-scroll { max-height:min(58vh, 520px); overflow-y:auto; overflow-x:hidden;
+               border:1px solid #2a2a30; border-radius:var(--r-sm); background:#0f0f13;
+               scrollbar-width:thin; scrollbar-color:#3f3f46 transparent; }
+  .mf-scroll::-webkit-scrollbar { width:10px; }
+  .mf-scroll::-webkit-scrollbar-thumb { background:#3f3f46; border-radius:5px; }
+  .mf-scroll::-webkit-scrollbar-thumb:hover { background:#5e6ad2; }
+  .mf-scroll::-webkit-scrollbar-track { background:transparent; }
+  .mf-scroll table { width:100%; border-collapse:collapse; }
+  .mf-scroll thead th { position:sticky; top:0; z-index:2; background:#16161a; }
+  .mf-sliderbar { display:flex; align-items:center; gap:12px; margin:10px 0 6px; }
+  .mf-sliderbar input[type=range] { flex:1; -webkit-appearance:none; appearance:none; height:6px;
+      border-radius:3px; background:linear-gradient(90deg,#27ae60,#3f3f46,#eb5757); outline:none;
+      cursor:pointer; }
+  .mf-sliderbar input[type=range]::-webkit-slider-thumb { -webkit-appearance:none; appearance:none;
+      width:16px; height:16px; border-radius:50%; background:#5e6ad2; border:2px solid #f4f4f5;
+      cursor:grab; box-shadow:0 2px 8px rgba(0,0,0,.6); }
+  .mf-sliderbar input[type=range]::-webkit-slider-thumb:active { cursor:grabbing; background:#8b5cf6; }
+  .mf-sliderbar input[type=range]::-moz-range-thumb { width:14px; height:14px; border-radius:50%;
+      background:#5e6ad2; border:2px solid #f4f4f5; cursor:grab; }
+  .mf-sliderbar .mf-mut { font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .mf-search { background:#131316; color:#f4f4f5; border:1px solid #2a2a30; border-radius:var(--r-sm);
+               padding:5px 9px; font-size:12px; font-family:inherit; width:210px; flex:none; }
+  .mf-search:focus { outline:2px solid #5e6ad2; outline-offset:1px; }
+  .mf-h3 { font-size:13px; font-weight:600; color:#f4f4f5; margin:12px 0 2px; }
+  .mf-h3 .tag { font-size:11px; }
+  .mf-note { font-size:12px; color:#a1a1aa; line-height:1.9; }
+  .mf-note b { color:#f4f4f5; }
+  .mf-note code { background:#16161a; border:1px solid #2a2a30; border-radius:4px; padding:1px 6px;
+                  color:#c084fc; font-size:11px; }
+  @media (max-width:1000px){ .mf-top { grid-template-columns:repeat(2,1fr); } .mf-two { grid-template-columns:1fr; } }
+</style>
+</head>
+<body style="background:var(--bg);margin:0">
+<div id="sidebar"></div>
+<div class="v2-wrap">
+
+  <div class="v2-h">
+    <span class="bar"></span><h1>资金流向</h1>
+    <span class="sub" id="mf-sub">主力净额 · 行业 · 个股 · 板块五档（借鉴主流股票软件资金流向面板）</span>
+  </div>
+
+  <div id="mf-page">
+
+    <!-- KPI -->
+    <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+      <div class="mf-top v2-kpi" id="mf-kpi"></div>
+    </div>
+
+    <!-- Tab -->
+    <div class="mf-tabs" id="mf-tabs"></div>
+
+    <!-- 大盘 -->
+    <div class="v2-card anim-fade-in-up d1" style="margin-top:14px" id="mf-p-market">
+      <h2>大盘资金流 <span class="tag" id="mf-mkt-tag">全A 每日主力净额</span></h2>
+      <div class="mf-bar" id="mf-mkt-bar"></div>
+      <div class="mf-chartwrap" id="mf-mkt-wrap">
+        <div id="mf-mkt-chart"><div class="mf-empty">加载中…</div></div>
+        <div class="mf-tip" id="mf-mkt-tip"></div>
+      </div>
+      <div class="mf-legend" id="mf-mkt-legend"></div>
+    </div>
+
+    <!-- 行业 -->
+    <div class="v2-card anim-fade-in-up d1" style="margin-top:14px;display:none" id="mf-p-sector">
+      <h2>行业资金流 <span class="tag" id="mf-sec-tag">同花顺行业</span></h2>
+      <div class="mf-bar" id="mf-sec-bar"></div>
+      <div class="mf-sliderbar">
+        <input type="text" id="mf-sec-q" class="mf-search" autocomplete="off" spellcheck="false"
+               placeholder="筛选行业（如 证券 / 银行 / 非银）">
+        <input type="range" id="mf-sec-slider" min="0" max="1000" value="0" step="1"
+               title="拖动滑块快速浏览全部行业">
+        <span class="mf-mut" id="mf-sec-pos">第 1 名起</span>
+        <span class="mf-mut" id="mf-sec-cnt"></span>
+      </div>
+      <div class="mf-scroll" id="mf-sec-scroll">
+        <div id="mf-sec-body"></div>
+      </div>
+      <div class="mf-h3" id="mf-sec-detail-h" style="display:none"></div>
+      <div class="mf-chartwrap" id="mf-sec-wrap" style="display:none">
+        <div id="mf-sec-chart"></div>
+      </div>
+    </div>
+
+    <!-- 个股 -->
+    <div class="v2-card anim-fade-in-up d1" style="margin-top:14px;display:none" id="mf-p-stock">
+      <h2>个股资金流 <span class="tag" id="mf-stk-tag">主力净额排行</span></h2>
+      <div class="mf-bar" id="mf-stk-bar"></div>
+      <div class="mf-two">
+        <div>
+          <div class="mf-h3">净流入榜</div>
+          <div class="mf-wrap" id="mf-stk-in"></div>
+        </div>
+        <div>
+          <div class="mf-h3">净流出榜</div>
+          <div class="mf-wrap" id="mf-stk-out"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 板块五档（东财快照） -->
+    <div class="v2-card anim-fade-in-up d1" style="margin-top:14px;display:none" id="mf-p-board">
+      <h2>板块资金流五档 <span class="tag" id="mf-bd-tag">东财板块 · 超大/大/中/小单</span></h2>
+      <div class="mf-bar" id="mf-bd-bar"></div>
+      <div id="mf-bd-body"></div>
+    </div>
+
+    <!-- ★2026-10-04 ETF量化看板（参照 GitHub kitaki-Ciallo/etf-national-tracker） -->
+    <div class="v2-card anim-fade-in-up d1" style="margin-top:14px;display:none" id="mf-p-etf">
+      <h2>ETF量化看板 <span class="tag" id="mf-etf-tag">国家队 ETF · 份额与持有人</span></h2>
+      <div class="mf-top v2-kpi" id="mf-etf-kpi" style="margin-top:6px"></div>
+      <div class="mf-bar" id="mf-etf-bar" style="margin-top:12px"></div>
+      <div class="mf-h3">国家队 ETF 合计份额 <span class="tag" id="mf-etf-share-h"></span></div>
+      <div class="mf-chartwrap">
+        <div id="mf-etf-chart"><div class="mf-empty">加载中…</div></div>
+        <div class="mf-tip" id="mf-etf-tip"></div>
+      </div>
+      <div class="mf-legend" id="mf-etf-legend"></div>
+      <div class="mf-note" id="mf-etf-note" style="margin-top:8px"></div>
+      <div class="mf-h3">持仓明细 <span class="tag" id="mf-etf-lh"></span></div>
+      <div class="mf-sliderbar">
+        <input type="text" id="mf-etf-q" class="mf-search" autocomplete="off" spellcheck="false"
+               placeholder="筛选（代码 / 名称 / 管理人 / 国家队持有人）">
+        <input type="range" id="mf-etf-slider" min="0" max="1000" value="0" step="1"
+               title="拖动滑块快速浏览全部国家队 ETF">
+        <span class="mf-mut" id="mf-etf-pos">第 1 名起</span>
+        <span class="mf-mut" id="mf-etf-cnt"></span>
+      </div>
+      <div class="mf-scroll" id="mf-etf-scroll">
+        <div id="mf-etf-body"></div>
+      </div>
+      <!-- 单只 ETF 详情（价格+份额双轴 / 十大持有人对比） -->
+      <div class="mf-h3" id="mf-etf-det-h" style="display:none"></div>
+      <div id="mf-etf-det" style="display:none"></div>
+    </div>
+
+    <!-- 口径 -->
+    <div class="v2-card anim-fade-in-up d2" style="margin-top:14px">
+      <h2>口径与数据边界 <span class="tag">页面不编造数据</span></h2>
+      <div class="mf-note" id="mf-note">加载中…</div>
+    </div>
+  </div>
+</div>
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  'use strict';
+  LW.sidebar.render('sidebar', { active: 'moneyflow' });
+
+  var esc = (LW.render && LW.render.esc) || function (s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  };
+  var RED = '#eb5757', GREEN = '#27ae60', PURPLE = '#c084fc', MUT = '#a1a1aa';
+
+  /* ── 格式化 ── */
+  function yi(v, d) {                     // 元 → 亿元
+    if (v == null || isNaN(v)) return '—';
+    var x = v / 1e8;
+    return (x > 0 ? '+' : '') + x.toFixed(d == null ? 2 : d);
+  }
+  function yiAbs(v, d) {
+    if (v == null || isNaN(v)) return '—';
+    return (v / 1e8).toFixed(d == null ? 2 : d);
+  }
+  function col(v) { return v == null ? MUT : (v > 0 ? RED : (v < 0 ? GREEN : MUT)); }
+  function pct(v, d) {
+    if (v == null || isNaN(v)) return '—';
+    return (v > 0 ? '+' : '') + v.toFixed(d == null ? 2 : d) + '%';
+  }
+  function bn(v) {
+    if (v == null || isNaN(v)) return '—';
+    return v.toFixed(2) + ' 亿';
+  }
+
+  /* ── 状态 ── */
+  var TAB = 'market';
+  var MKT = null, MKT_RANGE = 250;
+  var SEC = { level: 'l1', period: 1, detail: null, detailData: null };
+  var STK = { period: 1, order: 'in' };
+  var BD = { board_type: 'industry', period: 'today' };
+  /* ★2026-10-01 行业层级标签：由接口 /api/live/moneyflow 的 sector_level_labels 下发
+     （真源＝同花顺行业 → {l1:'同花顺行业', l2:'同花顺细分行业'}；切申万 → 申万一级/二级）。
+     页面不硬编码任何行业体系名。 */
+  var LL = { l1: '一级行业', l2: '二级行业' };
+  var CACHE = {};
+
+  function el(id) { return document.getElementById(id); }
+  function rowsHtml(cols, rows) {
+    var h = '<table><thead><tr>';
+    cols.forEach(function (c) {
+      h += '<th class="' + (c.l ? 'l' : '') + '"' + (c.t ? ' title="' + esc(c.t) + '"' : '') + '>' + esc(c.n) + '</th>';
+    });
+    h += '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      h += '<tr' + (r.cls ? ' class="' + r.cls + '"' : '') + (r.data ? ' ' + r.data : '') + '>';
+      r.cells.forEach(function (c) { h += '<td class="' + (c.l ? 'l' : '') + '">' + c.v + '</td>'; });
+      h += '</tr>';
+    });
+    h += '</tbody></table>';
+    return h;
+  }
+  function nameCell(main, sub) {
+    return '<span class="mf-nm">' + esc(main) + '</span>' +
+           (sub ? ' <span class="mf-sub">' + esc(sub) + '</span>' : '');
+  }
+
+  /* ══════════ 载入 ══════════ */
+  function load(view) {
+    var url = '/api/live/moneyflow?view=' + view;
+    if (view === 'sector') url += '&level=' + SEC.level + '&period=' + SEC.period;
+    if (view === 'stock') url += '&period=' + STK.period + '&order=' + STK.order + '&limit=40';
+    if (view === 'board') url += '&board_type=' + BD.board_type + '&bperiod=' + BD.period;
+    if (view === 'detail') url += '&sector=' + encodeURIComponent(SEC.detail) + '&days=250';
+    CACHE[view + JSON.stringify([SEC, STK, BD])] = null;
+    return LW.api.get(url).then(function (d) {
+      if (!d || d.ok === false) {
+        var msg = (d && (d.error || d.hint)) || '数据不可用';
+        return { err: msg, d: d || {} };
+      }
+      // ★行业层级标签随数据下发（页面标题 / 表头 / 口径说明都用它，零硬编码）
+      if (d.sector_level_labels) LL = d.sector_level_labels;
+      var _sub = el('mf-sub');
+      if (_sub) {
+        _sub.textContent = '主力净额 · ' + LL.l1 + ' · 个股 · 板块五档（借鉴主流股票软件资金流向面板）';
+      }
+      return { d: d };
+    }).catch(function (e) { return { err: String(e), d: {} }; });
+  }
+
+  /* ══════════ 大盘 ══════════ */
+  function renderKpi(d) {
+    var o = d.overview || {};
+    var box = el('mf-kpi');
+    if (!o.end) { box.innerHTML = ''; return; }
+    box.innerHTML =
+      kp('最新交易日', esc(o.end), '数据区间 ' + esc(o.start) + ' 起 · 共 ' + o.n_dates + ' 日') +
+      kp('当日主力净额', '<span style="color:' + col(o.last_main) + '">' + yi(o.last_main) + '</span>' +
+          ' <span style="font-size:13px;color:#a1a1aa">亿</span>',
+          '净占比 <span style="color:' + col(o.last_ratio) + '">' + pct(o.last_ratio) + '</span>' +
+          ' · 成交额 ' + (o.last_amt ? bn(o.last_amt / 1e8) : '—')) +
+      kp('近5日主力', '<span style="color:' + col(o.sum5) + '">' + yi(o.sum5) + '</span>' +
+          ' <span style="font-size:13px;color:#a1a1aa">亿</span>',
+          '近10日 ' + yi(o.sum10) + ' 亿 · 近20日 ' + yi(o.sum20) + ' 亿') +
+      kp('区间累计主力', '<span style="color:' + col(o.cum_main) + '">' + yi(o.cum_main, 0) + '</span>' +
+          ' <span style="font-size:13px;color:#a1a1aa">亿</span>',
+          '净流入 ' + o.pos_days + '/' + o.n_days + ' 个交易日') +
+      kp('当日涨跌家数', '<span style="color:' + RED + '">' + (o.last_up == null ? '—' : o.last_up) + '</span>' +
+          ' / <span style="color:' + GREEN + '">' + (o.last_down == null ? '—' : o.last_down) + '</span>',
+          '个股等权平均 ' + pct(o.last_pct) + ' · 纳入 ' + o.last_n + ' 只');
+  }
+  function kp(lb, vl, dt) {
+    return '<div class="kp"><div class="lb">' + lb + '</div><div class="vl" style="font-size:22px">' + vl +
+           '</div><div class="dt">' + dt + '</div></div>';
+  }
+
+  function renderMarket(d) {
+    MKT = d;
+    renderKpi(d);
+    var S = (d.series || []).slice(-MKT_RANGE);
+    el('mf-mkt-bar').innerHTML = [30, 60, 120, 250, 0].map(function (n) {
+      return '<button class="mf-chip' + (n === MKT_RANGE ? ' on' : '') + '" data-rng="' + n + '">' +
+             (n === 0 ? '全部' : '近' + n + '日') + '</button>';
+    }).join('');
+    el('mf-mkt-tag').textContent = '全A 每日主力净额（亿元）· ' + (S[0] ? S[0].d : '') + ' ~ ' +
+                                   (S.length ? S[S.length - 1].d : '');
+    el('mf-mkt-legend').innerHTML =
+      '<span><i style="background:' + RED + '"></i>主力净流入</span>' +
+      '<span><i style="background:' + GREEN + '"></i>主力净流出</span>' +
+      '<span><i style="background:' + PURPLE + '"></i>累计主力净额（右轴）</span>' +
+      '<span class="mf-mut">主力净额 = 超大单 + 大单（主动买 − 主动卖）</span>';
+    drawMarket(S);
+    bindBar('mf-mkt-bar', function (n) { MKT_RANGE = n; renderMarket(MKT); });
+  }
+
+  function drawMarket(S) {
+    var box = el('mf-mkt-chart');
+    if (!S || !S.length) { box.innerHTML = '<div class="mf-empty">暂无数据</div>'; return; }
+    var W = 1240, H = 400, PL = 8, PR = 74, PT = 26, PB = 30;
+    var plotW = W - PL - PR, plotH = H - PT - PB;
+    var n = S.length;
+    var mx = 0;
+    S.forEach(function (x) { mx = Math.max(mx, Math.abs(x.main || 0)); });
+    if (mx <= 0) mx = 1;
+    var cum = [], acc = 0;
+    S.forEach(function (x) { acc += (x.main || 0); cum.push(acc); });
+    var cmin = Math.min.apply(null, cum), cmax = Math.max.apply(null, cum);
+    if (cmax === cmin) { cmax = cmin + 1; }
+    var cpad = (cmax - cmin) * 0.08; cmin -= cpad; cmax += cpad;
+    function X(i) { return PL + (n <= 1 ? plotW / 2 : (i * plotW / (n - 1))); }
+    function Yb(v) { return PT + (1 - (v + mx) / (2 * mx)) * plotH; }
+    function Yc(v) { return PT + (1 - (v - cmin) / (cmax - cmin)) * plotH; }
+    var zeroY = Yb(0).toFixed(1);
+    var h = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '">';
+    // 横向网格 + 左轴（亿元）
+    [-1, -0.5, 0, 0.5, 1].forEach(function (f) {
+      var y = Yb(f * mx);
+      h += '<line x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (PL + plotW) + '" y2="' + y.toFixed(1) +
+           '" stroke="rgba(255,255,255,' + (f === 0 ? '.18' : '.06') + ')" stroke-width="1"/>';
+      h += '<text x="' + (PL + plotW + 6) + '" y="' + (y + 4).toFixed(1) +
+           '" font-size="10" fill="#71717a">' + (f * mx / 1e8).toFixed(0) + '</text>';
+    });
+    // 柱
+    var bw = Math.max(1, plotW / n * 0.72);
+    S.forEach(function (x, i) {
+      var v = x.main || 0;
+      var y0 = Yb(0), y1 = Yb(v);
+      var top = Math.min(y0, y1), hh = Math.max(1, Math.abs(y1 - y0));
+      h += '<rect x="' + (X(i) - bw / 2).toFixed(1) + '" y="' + top.toFixed(1) + '" width="' + bw.toFixed(1) +
+           '" height="' + hh.toFixed(1) + '" fill="' + (v >= 0 ? RED : GREEN) + '" opacity=".78"/>';
+    });
+    // 累计线
+    var pts = cum.map(function (v, i) { return X(i).toFixed(1) + ',' + Yc(v).toFixed(1); }).join(' ');
+    h += '<polyline points="' + pts + '" fill="none" stroke="' + PURPLE + '" stroke-width="1.6"/>';
+    // 0 轴标签
+    h += '<text x="' + (PL + plotW + 6) + '" y="' + (Yb(mx) - 6).toFixed(1) +
+         '" font-size="10" fill="' + MUT + '">亿</text>';
+    // 底部月份轴
+    var last = null;
+    S.forEach(function (x, i) {
+      var ym = x.d.slice(0, 7);
+      if (ym !== last) {
+        last = ym;
+        h += '<text x="' + X(i).toFixed(1) + '" y="' + (PT + plotH + 18) + '" font-size="10" ' +
+             'fill="#71717a" text-anchor="middle">' + ym + '</text>';
+      }
+    });
+    h += '<g id="mf-mkt-cross"></g></svg>';
+    box.innerHTML = h;
+    // 悬停读数
+    var svg = box.querySelector('svg');
+    var tip = el('mf-mkt-tip');
+    svg.addEventListener('mousemove', function (ev) {
+      var r = svg.getBoundingClientRect();
+      var px = (ev.clientX - r.left) / r.width * W;
+      var i = Math.round((px - PL) / (plotW / Math.max(1, n - 1)));
+      if (i < 0 || i >= n) { tip.style.display = 'none'; return; }
+      var x = S[i];
+      tip.style.display = 'block';
+      tip.style.left = Math.min(r.width - 210, (ev.clientX - r.left) + 14) + 'px';
+      tip.style.top = Math.max(6, (ev.clientY - r.top) - 10) + 'px';
+      tip.innerHTML = '<b>' + esc(x.d) + '</b><br>主力净额 <span style="color:' + col(x.main) + '">' +
+        yi(x.main) + ' 亿</span><br>主力净占比 <span style="color:' + col(x.ratio) + '">' + pct(x.ratio) +
+        '</span><br>成交额 ' + bn((x.amt || 0) / 1e8) + '<br>涨跌家数 <span style="color:' + RED + '">' +
+        x.up + '</span>/<span style="color:' + GREEN + '">' + x.down + '</span><br>个股等权 ' + pct(x.pct) +
+        '<br>累计 <span style="color:' + PURPLE + '">' + yi(cum[i], 0) + ' 亿</span>';
+      var g = box.querySelector('#mf-mkt-cross');
+      if (g) {
+        g.innerHTML = '<line x1="' + X(i).toFixed(1) + '" y1="' + PT + '" x2="' + X(i).toFixed(1) +
+          '" y2="' + (PT + plotH) + '" stroke="#5e6ad2" stroke-width="1" stroke-dasharray="4,4"/>';
+      }
+    });
+    svg.addEventListener('mouseleave', function () {
+      tip.style.display = 'none';
+      var g = box.querySelector('#mf-mkt-cross'); if (g) g.innerHTML = '';
+    });
+  }
+
+  function bindBar(id, fn) {
+    var box = el(id);
+    if (!box) return;
+    // ★属性名必须与各按钮的 data-* 一一对应：漏一个，那类按钮点了就没反应（踩过：
+    //   漏了 data-fl / data-so → 「仅净流入/仅净流出」与排序按钮全部失效；
+    //   ★2026-10-04 再踩一次：ETF量化看板用了 data-er/data-ei/data-es 却没登记进本表
+    //   ⇒ 区间切换/指数叠加/排序三类按钮全哑——新增按钮属性必须同时加到这里）。
+    var ATTRS = ['data-rng', 'data-lv', 'data-pd', 'data-ord', 'data-bt', 'data-fl', 'data-so',
+                 'data-er', 'data-ei', 'data-es'];
+    box.querySelectorAll(ATTRS.map(function (a) { return '[' + a + ']'; }).join(',')).forEach(function (b) {
+      b.addEventListener('click', function () {
+        var v = null;
+        for (var i = 0; i < ATTRS.length; i++) {
+          var x = b.getAttribute(ATTRS[i]);
+          if (x !== null) { v = x; break; }
+        }
+        fn(v, b);
+      });
+    });
+  }
+
+  /* ══════════ 行业（全量 + 滑块拖拉浏览） ══════════ */
+  var SEC_SORT = 'in';        // in=净流入降序 / out=净流出降序 / chg=涨跌幅降序 / ratio=净占比降序
+  var SEC_FILT = 'all';       // all / pos(仅净流入) / neg(仅净流出)
+  var SEC_Q = '';             // 行业名/父层/代码 关键词筛选
+
+  function secRowsAll() {
+    var rows = (SEC.list || []).slice();
+    if (SEC_FILT === 'pos') rows = rows.filter(function (x) { return (x.main_net || 0) > 0; });
+    else if (SEC_FILT === 'neg') rows = rows.filter(function (x) { return (x.main_net || 0) < 0; });
+    var q = SEC_Q.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter(function (x) {
+        return String(x.name || '').toLowerCase().indexOf(q) >= 0 ||
+               String(x.parent || '').toLowerCase().indexOf(q) >= 0 ||
+               String(x.sector || '').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    var key = { in: function (x) { return -(x.main_net || 0); },
+                out: function (x) { return (x.main_net || 0); },
+                chg: function (x) { return -(x.pct || 0); },
+                ratio: function (x) { return -(x.net_ratio || 0); } }[SEC_SORT];
+    rows.sort(key);
+    return rows;
+  }
+
+  function secTableAll(rows) {
+    // ★展示**全部**行业（不再只取前 12/后 12），配合下方滑块拖拉浏览
+    return rowsHtml([
+      { n: '#', l: 1 }, { n: '行业', l: 1 }, { n: '主力净额(亿)' }, { n: '净占比' },
+      { n: '涨跌' }, { n: '连续', t: '连续净流入/流出天数' }, { n: '成分' }
+    ], rows.map(function (x, i) {
+      return { cls: 'clk' + (SEC.detail === x.sector ? ' on' : ''), data: 'data-sec="' + esc(x.sector) + '"',
+        cells: [
+          { v: i + 1, l: 1 },
+          { v: nameCell(x.name, x.level === 'l2' ? x.parent : ''), l: 1 },
+          { v: '<span style="color:' + col(x.main_net) + '">' + yi(x.main_net) + '</span>' },
+          { v: '<span style="color:' + col(x.net_ratio) + '">' + pct(x.net_ratio) + '</span>' },
+          { v: '<span style="color:' + col(x.pct) + '">' + pct(x.pct) + '</span>' },
+          { v: '<span style="color:' + col(x.streak) + '">' + (x.streak ? (x.streak > 0 ? '+' : '') + x.streak + ' 日' : '—') + '</span>' },
+          { v: '<span class="mf-mut">' + (x.n_stocks == null ? '—' : x.n_stocks) + '</span>' }
+        ] };
+    }));
+  }
+
+  /* ── 滑块 ↔ 表格滚动 双向联动（拖滑块浏览，滚表格滑块跟随） ── */
+  var SEC_SCROLL_BOUND = false;
+  function bindSecScroll() {
+    var box = el('mf-sec-scroll'), sl = el('mf-sec-slider'), pos = el('mf-sec-pos');
+    if (!box || !sl) return;
+    function maxTop() { return Math.max(0, box.scrollHeight - box.clientHeight); }
+    function rowH() {
+      var tr = box.querySelector('tbody tr');
+      return tr ? Math.max(1, tr.offsetHeight) : 30;
+    }
+    function label() {
+      var n = box.querySelectorAll('tbody tr').length;
+      if (!pos) return;
+      if (maxTop() <= 0) { pos.textContent = '全部 ' + n + ' 个行业已一屏显示'; return; }
+      var first = Math.min(n, Math.floor(box.scrollTop / rowH()) + 1);
+      var vis = Math.max(1, Math.floor(box.clientHeight / rowH()));
+      pos.textContent = '第 ' + first + '–' + Math.min(n, first + vis - 1) + ' 名';
+    }
+    sl.value = String(Math.round((maxTop() ? box.scrollTop / maxTop() : 0) * 1000));
+    label();
+    sl.oninput = function () {
+      box.scrollTop = (parseInt(sl.value, 10) / 1000) * maxTop();
+      label();
+    };
+    box.onscroll = function () {
+      if (maxTop() > 0) sl.value = String(Math.round(box.scrollTop / maxTop() * 1000));
+      label();
+    };
+    // 滚轮在滑块上也生效（拖动更顺手）
+    sl.onwheel = function (e) {
+      box.scrollTop += (e.deltaY > 0 ? 1 : -1) * rowH() * 3;
+      e.preventDefault();
+    };
+  }
+
+  function renderSector(d) {
+    SEC.list = d.rows || [];
+    el('mf-sec-tag').textContent = (d.level === 'l2' ? LL.l2 : LL.l1) +
+      ' · ' + d.period + '日累计（' + (d.days ? d.days[0] : '') + ' ~ ' + d.date + '）';
+    el('mf-sec-bar').innerHTML =
+      [['l1', LL.l1], ['l2', LL.l2]].map(function (x) {
+        return '<button class="mf-chip' + (SEC.level === x[0] ? ' on' : '') + '" data-lv="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '<span class="sep">｜</span>' +
+      [[1, '今日'], [3, '3日'], [5, '5日'], [10, '10日'], [20, '20日']].map(function (x) {
+        return '<button class="mf-chip' + (SEC.period === x[0] ? ' on' : '') + '" data-pd="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '<span class="sep">｜</span>' +
+      [['all', '全部'], ['pos', '仅净流入'], ['neg', '仅净流出']].map(function (x) {
+        return '<button class="mf-chip' + (SEC_FILT === x[0] ? ' on' : '') + '" data-fl="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '<span class="sep">｜</span>' +
+      [['in', '净流入↓'], ['out', '净流出↓'], ['ratio', '净占比↓'], ['chg', '涨跌幅↓']].map(function (x) {
+        return '<button class="mf-chip' + (SEC_SORT === x[0] ? ' on' : '') + '" data-so="' + x[0] + '">' + x[1] + '</button>';
+      }).join('');
+    var rows = secRowsAll();
+    el('mf-sec-body').innerHTML = secTableAll(rows);
+    el('mf-sec-cnt').textContent = (rows.length === SEC.list.length
+        ? '共 ' + SEC.list.length + ' 个行业'
+        : '筛选后 ' + rows.length + ' / ' + SEC.list.length + ' 个') + ' · 点行进看走势';
+    bindSecScroll();
+    el('mf-p-sector').querySelectorAll('tr[data-sec]').forEach(function (tr) {
+      tr.addEventListener('click', function () { openDetail(tr.getAttribute('data-sec')); });
+    });
+    bindBar('mf-sec-bar', function (v, b) {
+      if (b.hasAttribute('data-lv')) { SEC.level = v; SEC.detail = null; reloadSector(); }
+      else if (b.hasAttribute('data-fl')) { SEC_FILT = v; renderSector(SEC.raw || d); }
+      else if (b.hasAttribute('data-so')) { SEC_SORT = v; renderSector(SEC.raw || d); }
+      else { SEC.period = parseInt(v, 10); reloadSector(); }
+    });
+    SEC.raw = d;
+  }
+
+  function reloadSector() {
+    load('sector').then(function (r) {
+      if (r.err) { el('mf-sec-body').innerHTML = errBox(r.err); return; }
+      renderSector(r.d);
+      var box = el('mf-sec-scroll'); if (box) box.scrollTop = 0;
+    });
+  }
+
+  function errBox(msg) {
+    return '<div class="mf-empty">' + esc(msg) + '</div>';
+  }
+
+  function openDetail(sector) {
+    SEC.detail = sector;
+    el('mf-p-sector').querySelectorAll('tr[data-sec]').forEach(function (tr) {
+      tr.classList.toggle('on', tr.getAttribute('data-sec') === sector);
+    });
+    load('detail').then(function (r) {
+      if (r.err) { el('mf-sec-detail-h').style.display = 'block'; el('mf-sec-detail-h').textContent = r.err; return; }
+      drawDetail(r.d);
+      var w = el('mf-sec-wrap');
+      if (w && w.scrollIntoView) w.scrollIntoView({ block: 'nearest' });
+    });
+  }
+
+  function drawDetail(d) {
+    el('mf-sec-detail-h').style.display = 'block';
+    el('mf-sec-detail-h').innerHTML = esc(d.name) + ' <span class="tag">' +
+      esc(d.parent || (d.level === 'l1' ? LL.l1 : LL.l2)) +
+      ' · ' + (d.n_stocks || '—') + ' 只成分 · 近 ' + d.series.length + ' 个交易日</span>';
+    el('mf-sec-wrap').style.display = 'block';
+    var S = d.series;
+    if (!S || !S.length) { el('mf-sec-chart').innerHTML = errBox('无数据'); return; }
+    var W = 1240, H = 260, PL = 8, PR = 74, PT = 20, PB = 26;
+    var plotW = W - PL - PR, plotH = H - PT - PB, n = S.length;
+    var mx = 0, acc = 0, cum = [];
+    S.forEach(function (x) { mx = Math.max(mx, Math.abs(x.main || 0)); acc += (x.main || 0); cum.push(acc); });
+    if (mx <= 0) mx = 1;
+    var cmin = Math.min.apply(null, cum), cmax = Math.max.apply(null, cum);
+    if (cmax === cmin) cmax = cmin + 1;
+    function X(i) { return PL + i * plotW / Math.max(1, n - 1); }
+    function Yb(v) { return PT + (1 - (v + mx) / (2 * mx)) * plotH; }
+    function Yc(v) { return PT + (1 - (v - cmin) / (cmax - cmin)) * plotH; }
+    var h = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '">';
+    [-1, 0, 1].forEach(function (f) {
+      var y = Yb(f * mx);
+      h += '<line x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (PL + plotW) + '" y2="' + y.toFixed(1) +
+           '" stroke="rgba(255,255,255,' + (f === 0 ? '.18' : '.06') + ')"/>';
+      h += '<text x="' + (PL + plotW + 6) + '" y="' + (y + 4).toFixed(1) +
+           '" font-size="10" fill="#71717a">' + (f * mx / 1e8).toFixed(1) + '</text>';
+    });
+    var bw = Math.max(1, plotW / n * 0.72);
+    S.forEach(function (x, i) {
+      var v = x.main || 0, y0 = Yb(0), y1 = Yb(v);
+      h += '<rect x="' + (X(i) - bw / 2).toFixed(1) + '" y="' + Math.min(y0, y1).toFixed(1) + '" width="' +
+           bw.toFixed(1) + '" height="' + Math.max(1, Math.abs(y1 - y0)).toFixed(1) + '" fill="' +
+           (v >= 0 ? RED : GREEN) + '" opacity=".78"/>';
+    });
+    h += '<polyline points="' + cum.map(function (v, i) { return X(i).toFixed(1) + ',' + Yc(v).toFixed(1); }).join(' ') +
+         '" fill="none" stroke="' + PURPLE + '" stroke-width="1.5"/>';
+    var last = null;
+    S.forEach(function (x, i) {
+      var ym = x.d.slice(0, 7);
+      if (ym !== last) { last = ym;
+        h += '<text x="' + X(i).toFixed(1) + '" y="' + (PT + plotH + 16) + '" font-size="10" fill="#71717a" text-anchor="middle">' + ym + '</text>'; }
+    });
+    h += '<text x="' + (PL + plotW + 6) + '" y="' + (Yb(mx) - 5).toFixed(1) + '" font-size="10" fill="' + MUT + '">亿</text>';
+    h += '</svg>';
+    el('mf-sec-chart').innerHTML = h;
+  }
+
+  /* ══════════ 个股 ══════════ */
+  function stkTable(rows, up) {
+    var list = up ? rows.slice(0, 15) : rows.slice(-15).reverse();
+    return rowsHtml([
+      { n: '#', l: 1 }, { n: '个股', l: 1 }, { n: '主力净额(亿)' }, { n: '净占比' },
+      { n: '涨跌' }, { n: '收盘' }, { n: '所属' + LL.l1, l: 1 }
+    ], list.map(function (x) {
+      return { cells: [
+        { v: x.rank, l: 1 },
+        { v: nameCell(x.name || x.code, x.code), l: 1 },
+        { v: '<span style="color:' + col(x.main_net) + '">' + yi(x.main_net) + '</span>' },
+        { v: '<span style="color:' + col(x.net_ratio) + '">' + pct(x.net_ratio) + '</span>' },
+        { v: '<span style="color:' + col(x.pct) + '">' + pct(x.pct) + '</span>' },
+        { v: '<span class="mf-mut">' + (x.close == null ? '—' : x.close.toFixed(2)) + '</span>' },
+        { v: '<span class="mf-sub">' + esc(x.l2_name || x.l1_name || '—') + '</span>', l: 1 }
+      ] };
+    }));
+  }
+
+  function renderStock(d) {
+    var all = d.rows || [];
+    STK.all = all;
+    el('mf-stk-tag').textContent = d.period + '日累计主力净额排行 · 截至 ' + d.date + ' · 共 ' + all.length + ' 只';
+    el('mf-stk-bar').innerHTML =
+      [[1, '今日'], [3, '3日'], [5, '5日'], [10, '10日'], [20, '20日']].map(function (x) {
+        return '<button class="mf-chip' + (STK.period === x[0] ? ' on' : '') + '" data-pd="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '<span class="sep">｜</span><span class="mf-mut">净占比 = 主力净额 ÷ 区间成交额</span>';
+    el('mf-stk-in').innerHTML = stkTable(all, true);
+    el('mf-stk-out').innerHTML = stkTable(all, false);
+    bindBar('mf-stk-bar', function (v) {
+      STK.period = parseInt(v, 10);
+      load('stock').then(function (r) { if (r.err) { el('mf-stk-in').innerHTML = errBox(r.err); } else { renderStock(r.d); } });
+    });
+  }
+
+  /* ══════════ 板块五档 ══════════ */
+  function renderBoard(d) {
+    el('mf-bd-tag').textContent = '东财板块 · 超大/大/中/小单 · 抓取于 ' + (d.ts || '—');
+    var types = d.board_types || [], pds = d.periods || [];
+    el('mf-bd-bar').innerHTML =
+      types.map(function (x) {
+        return '<button class="mf-chip' + (BD.board_type === x.id ? ' on' : '') + '" data-bt="' + x.id + '">' + esc(x.name) + '</button>';
+      }).join('') + '<span class="sep">｜</span>' +
+      pds.map(function (x) {
+        return '<button class="mf-chip' + (BD.period === x.id ? ' on' : '') + '" data-pd="' + x.id + '">' + esc(x.name) + '</button>';
+      }).join('');
+    var body = el('mf-bd-body');
+    var all = d.rows || [];
+    var up = all.slice(0, 20);
+    var dn = d.has_outflow ? all.slice(-20).reverse() : [];
+    function tb(list) {
+      var four = (d.period === 'today');
+      var cols = [{ n: '#', l: 1 }, { n: '板块', l: 1 }, { n: '涨跌' }, { n: '主力净额(亿)' }, { n: '净占比' }];
+      if (four) cols = cols.concat([{ n: '超大单' }, { n: '大单' }, { n: '中单' }, { n: '小单' }]);
+      cols.push({ n: '领涨股', l: 1 });
+      return rowsHtml(cols, list.map(function (x) {
+        var c = [{ v: x.rank, l: 1 }, { v: '<span class="mf-nm">' + esc(x.name) + '</span>', l: 1 },
+                 { v: '<span style="color:' + col(x.chg) + '">' + pct(x.chg) + '</span>' },
+                 { v: '<span style="color:' + col(x.main_net) + '">' + yi(x.main_net) + '</span>' },
+                 { v: '<span style="color:' + col(x.main_pct) + '">' + (x.main_pct == null ? '—' : x.main_pct.toFixed(2) + '%') + '</span>' }];
+        if (four) {
+          ['super_net', 'large_net', 'mid_net', 'small_net'].forEach(function (k) {
+            c.push({ v: '<span style="color:' + col(x[k]) + '">' + yi(x[k]) + '</span>' });
+          });
+        }
+        c.push({ v: '<span class="mf-sub">' + esc(x.leader || '—') + '</span>', l: 1 });
+        return { cells: c };
+      }));
+    }
+    body.innerHTML =
+      '<div class="mf-h3">净流入榜 <span class="tag">' + esc(d.trade_date) + ' · 抓到 ' + d.total +
+      ' 个板块（' + (d.has_outflow ? '含流出端' : '仅流入端') + '）</span></div>' +
+      '<div class="mf-wrap">' + tb(up) + '</div>' +
+      (dn.length ? '<div class="mf-h3">净流出榜</div><div class="mf-wrap">' + tb(dn) + '</div>'
+                 : '<div class="mf-empty">流出榜本次未抓到（东财该端点为尽力而为的数据源，' +
+                   '抓取时常被限流）。可稍后重跑 <code>python data/build_moneyflow.py --snapshot</code>。</div>');
+    bindBar('mf-bd-bar', function (v, b) {
+      if (b.hasAttribute('data-bt')) { BD.board_type = v; } else { BD.period = v; }
+      load('board').then(function (r) {
+        if (r.err) { el('mf-bd-body').innerHTML = errBox(r.err + '（该端点为尽力而为，非核心依赖）'); }
+        else { renderBoard(r.d); }
+      });
+    });
+  }
+
+  /* ══════════ 口径说明 ══════════ */
+  function renderNote(d) {
+    d = d || CACHE._last || {};
+    el('mf-note').innerHTML =
+      '<div><b>主力净额</b>＝超大单 + 大单（主动买 − 主动卖），单位亿元。' +
+      '<b>主力净占比</b>＝Σ主力净额 ÷ Σ成交额 × 100%，<b>本页自算</b>，与源无关——' +
+      '新浪 <code>ratioamount</code> 是小数(−0.1755=−17.55%)、东财是百分数(4.53)，两源单位不同，混用必错。</div>' +
+      '<div><b>成交额</b>取自 <code>bars.db::daily_bar(adjust=\'none\').amount</code>；' +
+      '<b>行业分类</b>取自 <code>' + esc(d.sector_source || '—') + '</code>，' +
+      '层级：<b>' + esc(LL.l1) + '</b>（父层）→ <b>' + esc(LL.l2) + '</b>（子层）。</div>' +
+      '<div><b>档位边界（不伪造）</b>：个股与' + esc(LL.l1) + '维度<b>只有「主力 + 特大单」两档</b>——' +
+      '数据源新浪 MoneyFlow 只返回 <code>netamount</code>(主力) 与 <code>r0_net</code>(特大单)，无大/中/小单；' +
+      '东财 push2his 个股五档在本机被 IP 级风控。' +
+      '<b>板块维度有四档</b>（超大/大/中/小 + 领涨股），来自东财 push2 clist，但该端点时通时不通，属尽力而为。</div>' +
+      '<div><b>涨跌幅</b>为板块内个股<b>等权平均</b>（非市值加权指数）；数据区间 ' +
+      esc(d.market_start || '—') + ' ~ ' + esc(d.market_end || '—') + '，共 ' + (d.n_days || '—') + ' 个交易日。' +
+      '起点由覆盖率规则自动决定：当日纳入股票数低于参考中位数的 30% 即整日丢弃（覆盖爬坡期 / 抓取半途中断）。</div>' +
+      /* ★2026-10-01 个股明细层窗口随数据下发（recent=0 → 与大盘/行业层同起点），前端不编造区间 */
+      '<div><b>个股明细层窗口</b>：' +
+      (d.stock_start ? esc(d.stock_start) + ' ~ ' + esc(d.stock_end || '—') + '，' +
+        (d.stock_recent_days || '—') + ' 个交易日' +
+        (String(d.stock_start) === String(d.market_start)
+          ? '（已扩到与大盘/行业层<b>同起点</b>）'
+          : '（仅最近 ' + (d.stock_recent_days || '—') + ' 日）') : '—') +
+      '；行业维度仅覆盖有资金流数据的个股。</div>' +
+      '<div><b>数据来源</b>：' + esc(d.price_source || '—') + '。生成命令：<code>python data/build_moneyflow.py</code>' +
+      '｜板块快照：<code>python data/build_moneyflow.py --snapshot</code></div>';
+  }
+
+  /* ══════════ ETF量化看板（★2026-10-04；参照 GitHub kitaki-Ciallo/etf-national-tracker）══════════
+     数据全部来自 /api/live/etf_nt（view=overview/list/detail）——页面零硬编码：
+     国家队关键词、基准指数清单、来源与口径边界都由接口下发。                              */
+  var ET = { rng: 250, d: null, sort: 'nt_ratio', dir: -1, q: '', on: {}, exact: null };
+  var ET_RANGES = [[22, '1月'], [66, '3月'], [250, '1年'], [0, '全部']];
+
+  function loadEtf() {
+    if (ET.d) { renderEtf(ET.d); return; }
+    el('mf-etf-chart').innerHTML = '<div class="mf-empty">加载中…</div>';
+    el('mf-etf-bar').innerHTML = '<span class="mf-mut">加载中…</span>';
+    LW.api.get('/api/live/etf_nt?view=overview&range=' + (ET.rng || 2500)).then(function (d) {
+      if (!d || d.ok === false) {
+        var msg = (d && (d.error || d.hint)) || '数据不可用';
+        el('mf-etf-chart').innerHTML = errBox(msg);
+        el('mf-etf-bar').innerHTML = '';
+        el('mf-etf-body').innerHTML = '';
+        el('mf-etf-kpi').innerHTML = '';
+        el('mf-etf-legend').innerHTML = '';
+        return;
+      }
+      ET.d = d;
+      renderEtf(d);
+    }).catch(function (e) {
+      el('mf-etf-chart').innerHTML = errBox(String(e));
+    });
+  }
+
+  /* ── 区间裁剪（日频按交易日数；季频按同一起点日期裁）──
+     ★「全部」时**不裁季频**：日频只有 250 日，而季频可回溯到 2004 年，
+       若一律按日频起点裁，长历史会被白白切掉（踩过）。 */
+  function etfSliced() {
+    var d = ET.d || {};
+    var all = (d.daily_series || []).slice();
+    var ds = all, cut = null;
+    if (ET.rng > 0 && all.length > ET.rng) { ds = all.slice(-ET.rng); cut = ds[0].d; }
+    var qs = (d.quarter_series || []).slice();
+    if (cut) qs = qs.filter(function (x) { return x.d >= cut; });
+    return { ds: ds, qs: qs };
+  }
+
+  function renderEtf(d) {
+    var k = d.kpi || {};
+    el('mf-etf-tag').textContent = '国家队 ETF · 份额与持有人 · 构建于 ' + (d.built_at || '—');
+    /* KPI */
+    var km = '亿份';
+    el('mf-etf-kpi').innerHTML =
+      kp('国家队 ETF', String(k.n_nt == null ? '—' : k.n_nt),
+         '沪市 ' + (k.n_sh == null ? '—' : k.n_sh) + ' · 深市 ' + (k.n_sz == null ? '—' : k.n_sz)) +
+      kp('国家队合计持有', '<span style="color:' + RED + '">' + numf(k.nt_shares_yi) + '</span>' +
+         ' <span style="font-size:13px;color:#a1a1aa">' + km + '</span>',
+         '按最新报告期十大持有人合计 · 平均占比 ' + (k.nt_ratio_avg == null ? '—'
+           : k.nt_ratio_avg.toFixed(2) + '%')) +
+      kp('最新报告期', esc(k.report_latest_std || k.report_mode || '—'),
+         '标准披露期（06-30 / 12-31）· 另有 ' + (k.n_nonstd_report || 0) +
+         ' 只为上市首期等非标期') +
+      kp('本期新进', '<span style="color:' + RED + '">' + (k.n_new == null ? '—' : k.n_new) +
+         '</span> <span style="font-size:13px;color:#a1a1aa">只 ETF</span>',
+         '本期国家队持有人中，上一报告期未出现过的') +
+      kp('份额序列覆盖', esc(k.daily_start || '—') + ' ~ ' + esc(k.daily_end || '—'),
+         '沪市日频 ' + (k.daily_n == null ? '—' : k.daily_n) + ' 个交易日 · 季频自 ' +
+         esc(k.quarter_start || '—'));
+
+    /* 工具条：区间 + 指数叠加开关 + 视图切换 */
+    var idxs = d.index_overlay || [];
+    idxs.forEach(function (x) { if (ET.on[x.code] === undefined) ET.on[x.code] = (x === idxs[0]); });
+    el('mf-etf-bar').innerHTML =
+      ET_RANGES.map(function (x) {
+        return '<button class="mf-chip' + (ET.rng === x[0] ? ' on' : '') +
+               '" data-er="' + x[0] + '">' + x[1] + '</button>';
+      }).join('') + '<span class="sep">｜叠加</span>' +
+      idxs.map(function (x) {
+        return '<button class="mf-chip' + (ET.on[x.code] ? ' on' : '') +
+               '" data-ei="' + esc(x.code) + '">' + esc(x.name) + '</button>';
+      }).join('') + '<span class="sep">｜</span>' +
+      [['none', '不排序'], ['chg_d', '日'], ['chg_w', '周'], ['chg_m', '月'], ['chg_q', '季'],
+       ['chg_y', '年'], ['nt_ratio', '国家队占比'], ['nt_shares_yi', '国家队份额'],
+       ['shares_yi', '最新份额']].map(function (x) {
+        return '<button class="mf-chip' + (ET.sort === x[0] ? ' on' : '') +
+               '" data-es="' + x[0] + '">' + x[1] + '</button>';
+      }).join('');
+    bindBar('mf-etf-bar', function (v, b) {
+      if (b.hasAttribute('data-er')) { ET.rng = parseInt(v, 10); renderEtf(ET.d); }
+      else if (b.hasAttribute('data-ei')) { ET.on[v] = !ET.on[v]; renderEtf(ET.d); }
+      else { ET.sort = v; ET.dir = -1; renderEtfTable(); }
+    });
+
+    var S = etfSliced();
+    el('mf-etf-share-h').textContent =
+      '季频（沪深全覆盖·东财 F10 期末总份额·仅标准季末）' +
+      (S.qs.length ? ' · ' + S.qs[0].d + ' ~ ' + S.qs[S.qs.length - 1].d + ' 共 ' +
+        S.qs.length + ' 期（末期 ' + (S.qs[S.qs.length - 1].n || '—') + '/共 ' +
+        (ET.d.kpi || {}).n_nt + ' 只）' : '') +
+      '｜日频（仅沪市·上交所）' + (S.ds.length ? ' · ' + S.ds[0].d + ' ~ ' +
+      S.ds[S.ds.length - 1].d + ' 共 ' + S.ds.length + ' 个交易日' : '');
+    /* ★口径警示必须显示（接口下发，页面不省略） */
+    var cv = d.caveats || [];
+    el('mf-etf-note').innerHTML = cv.length
+      ? cv.map(function (x) { return '<div>⚠ ' + esc(String(x).replace(/\*\*/g, '')) + '</div>'; }).join('')
+      : '';
+    drawEtfChart(S);
+    renderEtfTable();
+    el('mf-etf-lh').textContent = '点行进详情（价格/份额双轴 + 十大持有人对比）';
+    bindEtfScroll();
+    var q = el('mf-etf-q');
+    if (q && !q._bound) {
+      q._bound = true;
+      q.addEventListener('input', function () { ET.q = q.value || ''; renderEtfTable();
+        var b = el('mf-etf-scroll'); if (b) b.scrollTop = 0; });
+    }
+  }
+
+  function numf(v, d) {
+    if (v == null || isNaN(v)) return '—';
+    var x = Number(v);
+    var a = Math.abs(x);
+    if (a >= 1e4) return (x / 1e4).toFixed(2) + ' 万';
+    return x.toFixed(d == null ? 2 : d);
+  }
+
+  /* ── 合计份额曲线：左轴=份额(亿份)，右轴=指数点位 ── */
+  function drawEtfChart(S) {
+    var box = el('mf-etf-chart'), tip = el('mf-etf-tip');
+    var d = ET.d || {};
+    var qs = S.qs, ds = S.ds;
+    var idxs = (d.index_overlay || []).filter(function (x) { return ET.on[x.code]; });
+    if (!qs.length && !ds.length && !idxs.length) {
+      box.innerHTML = '<div class="mf-empty">暂无数据</div>';
+      el('mf-etf-legend').innerHTML = '';
+      return;
+    }
+    /* 统一横轴：以「日」为刻度序号（季频点映射到它所属的日序号，找不到就用日期序） */
+    var dates = [];
+    ds.forEach(function (x) { dates.push(x.d); });
+    qs.forEach(function (x) { if (dates.indexOf(x.d) < 0) dates.push(x.d); });
+    idxs.forEach(function (ix) { (ix.series || []).forEach(function (p) {
+      if (dates.indexOf(p.d) < 0) dates.push(p.d); }); });
+    dates.sort();
+    var X0 = dates[0], X1 = dates[dates.length - 1];
+    /* 区间裁剪：以日频起点为界 */
+    var cut = ds.length ? ds[0].d : (qs.length ? qs[0].d : X0);
+    dates = dates.filter(function (x) { return x >= cut; });
+    if (dates.length < 2) dates = [X0, X1];
+    function XI(dateStr) {
+      var i = dates.indexOf(dateStr);
+      return i < 0 ? null : i;
+    }
+    var W = 1240, H = 380, PL = 8, PR = 78, PT = 22, PB = 30;
+    var plotW = W - PL - PR, plotH = H - PT - PB, n = dates.length;
+    function X(i) { return PL + (n <= 1 ? plotW / 2 : i * plotW / (n - 1)); }
+    var vmax = 0, vmin = 0;
+    qs.concat(ds).forEach(function (x) {
+      vmax = Math.max(vmax, x.v || 0); vmin = Math.min(vmin, x.v || 0);
+    });
+    if (vmax === vmin) { vmax = vmin + 1; }
+    var pad = (vmax - vmin) * 0.12; vmax += pad; vmin -= pad;
+    if (vmin > 0) vmin = 0;
+    function YL(v) { return PT + (1 - (v - vmin) / (vmax - vmin)) * plotH; }
+    var imax = 0, imin = 0, hasIdx = false;
+    idxs.forEach(function (ix) {
+      (ix.series || []).forEach(function (p) {
+        if (p.d < cut) return;
+        hasIdx = true;
+        imax = Math.max(imax, p.c || 0); imin = Math.min(imin, p.c || 0);
+      });
+    });
+    if (hasIdx && imax === imin) imax = imin + 1;
+    function YR(v) { return PT + (1 - (v - imin) / ((imax - imin) || 1)) * plotH; }
+
+    var h = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '">';
+    [-1, -0.5, 0, 0.5, 1].forEach(function (f) {
+      var v = vmin + (vmax - vmin) * (f + 1) / 2;
+      var y = YL(v);
+      h += '<line x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (PL + plotW) + '" y2="' +
+           y.toFixed(1) + '" stroke="rgba(255,255,255,' + (Math.abs(f) < 0.01 ? '.18' : '.06') +
+           ')" stroke-width="1"/>';
+      h += '<text x="' + (PL + plotW + 6) + '" y="' + (y + 4).toFixed(1) +
+           '" font-size="10" fill="#71717a">' + v.toFixed(0) + '</text>';
+    });
+    /* 份额线：季频（粗、紫）+ 日频（细、青） */
+    if (qs.length > 1) {
+      h += '<polyline points="' + qs.map(function (x, i) {
+        var xi = XI(x.d); return (xi == null ? null : X(xi).toFixed(1) + ',' + YL(x.v).toFixed(1));
+      }).filter(Boolean).join(' ') + '" fill="none" stroke="' + PURPLE + '" stroke-width="2.2"/>';
+    }
+    if (ds.length > 1) {
+      h += '<polyline points="' + ds.map(function (x, i) {
+        var xi = XI(x.d); return (xi == null ? null : X(xi).toFixed(1) + ',' + YL(x.v).toFixed(1));
+      }).filter(Boolean).join(' ') + '" fill="none" stroke="#22d3ee" stroke-width="1.7"/>';
+    }
+    /* 指数线（右轴） */
+    ['#f59e0b', '#60a5fa', '#f472b6', '#34d399'].forEach(function (cc, k) {
+      var ix = idxs[k];
+      if (!ix) return;
+      var pts = (ix.series || []).filter(function (p) { return p.d >= cut; }).map(function (p) {
+        var xi = XI(p.d); return xi == null ? null : X(xi).toFixed(1) + ',' + YR(p.c).toFixed(1);
+      }).filter(Boolean);
+      if (pts.length > 1) {
+        h += '<polyline points="' + pts.join(' ') + '" fill="none" stroke="' + cc +
+             '" stroke-width="1.3" stroke-dasharray="5,3" opacity=".9"/>';
+      }
+    });
+    if (hasIdx) {
+      h += '<text x="' + (PL + plotW + 6) + '" y="' + (YL(vmax) - 8).toFixed(1) +
+           '" font-size="10" fill="' + MUT + '" opacity="0">.</text>';
+    }
+    /* 底部月份轴 */
+    var last = null;
+    dates.forEach(function (dd, i) {
+      var ym = dd.slice(0, 7);
+      if (ym !== last) {
+        last = ym;
+        h += '<text x="' + X(i).toFixed(1) + '" y="' + (PT + plotH + 18) +
+             '" font-size="10" fill="#71717a" text-anchor="middle">' + ym + '</text>';
+      }
+    });
+    h += '<g id="mf-etf-cross"></g></svg>';
+    box.innerHTML = h;
+
+    /* 图例 */
+    var lg = [];
+    if (qs.length) lg.push('<span><i style="background:' + PURPLE +
+                           '"></i>季频合计份额（沪深·东财 F10·亿份）</span>');
+    if (ds.length) lg.push('<span><i style="background:#22d3ee"></i>日频合计份额（沪市·上交所·亿份）</span>');
+    idxs.forEach(function (ix, k) {
+      lg.push('<span><i style="background:' + ['#f59e0b', '#60a5fa', '#f472b6', '#34d399'][k] +
+              '"></i>' + esc(ix.name) + '（右轴·点位）</span>');
+    });
+    lg.push('<span class="mf-mut">★深市无日频历史（深交所只给当日快照）⇒ 日频线只含沪市；季频线才是沪深全覆盖</span>');
+    el('mf-etf-legend').innerHTML = lg.join('');
+
+    /* 悬停读数 */
+    var svg = box.querySelector('svg');
+    svg.addEventListener('mousemove', function (ev) {
+      var r = svg.getBoundingClientRect();
+      var px = (ev.clientX - r.left) / r.width * W;
+      var i = Math.round((px - PL) / (plotW / Math.max(1, n - 1)));
+      if (i < 0 || i >= n) { tip.style.display = 'none'; return; }
+      var dd = dates[i];
+      var row = ['<b>' + esc(dd) + '</b>'];
+      var q = qs.filter(function (x) { return x.d === dd; })[0];
+      if (q) row.push('季频合计份额 <b style="color:' + PURPLE + '">' + q.v.toFixed(2) +
+                      ' 亿份</b>（' + q.n + ' 只）');
+      var d1 = ds.filter(function (x) { return x.d === dd; })[0];
+      if (d1) row.push('沪市日频合计 <b style="color:#22d3ee">' + d1.v.toFixed(2) +
+                       ' 亿份</b>（' + d1.n + ' 只）');
+      idxs.forEach(function (ix) {
+        var p = (ix.series || []).filter(function (y) { return y.d === dd; })[0];
+        if (p) row.push(esc(ix.name) + ' ' + (p.c == null ? '—' : p.c.toFixed(2)));
+      });
+      tip.style.display = 'block';
+      tip.style.left = Math.min(r.width - 260, (ev.clientX - r.left) + 14) + 'px';
+      tip.style.top = Math.max(6, (ev.clientY - r.top) - 10) + 'px';
+      tip.innerHTML = row.join('<br>');
+      var g = box.querySelector('#mf-etf-cross');
+      if (g) g.innerHTML = '<line x1="' + X(i).toFixed(1) + '" y1="' + PT + '" x2="' +
+        X(i).toFixed(1) + '" y2="' + (PT + plotH) +
+        '" stroke="#5e6ad2" stroke-width="1" stroke-dasharray="4,4"/>';
+    });
+    svg.addEventListener('mouseleave', function () {
+      tip.style.display = 'none';
+      var g = box.querySelector('#mf-etf-cross'); if (g) g.innerHTML = '';
+    });
+  }
+
+  /* ── 持仓明细表 ── */
+  function etfRows() {
+    var d = ET.d || {};
+    var rows = (d.rows || []).slice();
+    var q = ET.q.trim().toLowerCase();
+    if (q) {
+      rows = rows.filter(function (x) {
+        return [x.code, x.name, x.manager, (x.nt_holders || []).join(' ')].join(' ')
+          .toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    if (ET.sort !== 'none') {
+      var k = ET.sort;
+      rows.sort(function (a, b) {
+        var av = a[k], bv = b[k];
+        if (av == null && bv == null) return 0;
+        if (av == null) return 1;            /* 缺值恒排最后，不参与方向翻转 */
+        if (bv == null) return -1;
+        if (typeof av === 'string') return av.localeCompare(bv) * ET.dir;
+        return (av - bv) * ET.dir;
+      });
+    }
+    return rows;
+  }
+
+  function etfTable(rows) {
+    var cols = [{ n: '#', l: 1 }, { n: 'ETF', l: 1 }, { n: '市', l: 1 },
+                { n: '最新份额(亿)', t: '沪市取上交所日频最新，深市取深交所当日快照，缺失时回退季频期末总份额' },
+                { n: '日', t: '份额变化%（1 个交易日·仅沪市日频）' },
+                { n: '周', t: '份额变化%（5 个交易日·仅沪市日频）' },
+                { n: '月', t: '份额变化%（20 个交易日·仅沪市日频）' },
+                { n: '季', t: '份额变化%（对上一报告期·东财 F10 期末总份额）' },
+                { n: '年', t: '份额变化%（对去年同报告期）' },
+                { n: '国家队占比', t: '最新报告期十大持有人中，国家队机构合计占比（%）' },
+                { n: '国家队份额(亿)' }, { n: '持有人', t: '最新报告期国家队持有人家数' },
+                { n: '新进', t: '本期国家队持有人中，上期未出现的（— ＝ 无上一期数据，不下结论）' },
+                { n: '报告期' }];
+    return rowsHtml(cols, rows.map(function (x, i) {
+      function pc(v) {
+        return v == null ? '<span class="mf-mut">—</span>'
+          : '<span style="color:' + col(v) + '">' + (v > 0 ? '+' : '') + v.toFixed(2) + '%</span>';
+      }
+      return { cls: 'clk' + (ET.exact === x.code ? ' on' : ''),
+        data: 'data-etf="' + esc(x.code) + '"',
+        cells: [
+          { v: i + 1, l: 1 },
+          { v: nameCell(x.name || x.code, x.code), l: 1 },
+          { v: '<span class="mf-sub">' + esc(x.exchange) + '</span>', l: 1 },
+          { v: '<span style="color:' + (x.shares_yi == null ? MUT : '#f4f4f5') + '">' +
+               numf(x.shares_yi) + '</span>' },
+          { v: pc(x.chg_d) }, { v: pc(x.chg_w) }, { v: pc(x.chg_m) },
+          { v: pc(x.chg_q) }, { v: pc(x.chg_y) },
+          { v: x.nt_ratio == null ? '<span class="mf-mut">—</span>'
+               : '<span style="color:' + RED + '">' + x.nt_ratio.toFixed(2) + '%</span>' },
+          { v: numf(x.nt_shares_yi) },
+          { v: '<span class="mf-sub">' + (x.n_nt_holders || 0) + ' 家</span>' },
+          { v: x.is_new === true ? '<span style="color:' + RED + ';font-weight:600">新进</span>'
+               : (x.is_new === false ? '<span class="mf-mut">—</span>'
+                  : '<span class="mf-mut" title="无上一期数据，不下结论">?</span>') },
+          { v: '<span class="mf-mut">' + esc(x.report_date || '—') + '</span>' }
+        ] };
+    }));
+  }
+
+  function renderEtfTable() {
+    var rows = etfRows();
+    var all = (ET.d && ET.d.rows) || [];
+    el('mf-etf-body').innerHTML = etfTable(rows);
+    el('mf-etf-cnt').textContent =
+      (rows.length === all.length ? '共 ' + all.length + ' 只' : '筛选后 ' + rows.length + ' / ' +
+       all.length + ' 只') + ' · 点行进详情';
+    el('mf-p-etf').querySelectorAll('tr[data-etf]').forEach(function (tr) {
+      tr.addEventListener('click', function () { openEtfDetail(tr.getAttribute('data-etf')); });
+    });
+    bindEtfScroll();
+  }
+
+  var ET_SCROLL_BOUND = false;
+  function bindEtfScroll() {
+    var box = el('mf-etf-scroll'), sl = el('mf-etf-slider'), pos = el('mf-etf-pos');
+    if (!box || !sl) return;
+    function maxTop() { return Math.max(0, box.scrollHeight - box.clientHeight); }
+    function rowH() { var tr = box.querySelector('tbody tr'); return tr ? Math.max(1, tr.offsetHeight) : 30; }
+    function label() {
+      var n = box.querySelectorAll('tbody tr').length;
+      if (!pos) return;
+      if (maxTop() <= 0) { pos.textContent = '全部 ' + n + ' 只已一屏显示'; return; }
+      var first = Math.min(n, Math.floor(box.scrollTop / rowH()) + 1);
+      var vis = Math.max(1, Math.floor(box.clientHeight / rowH()));
+      pos.textContent = '第 ' + first + '–' + Math.min(n, first + vis - 1) + ' 名';
+    }
+    sl.value = String(Math.round((maxTop() ? box.scrollTop / maxTop() : 0) * 1000));
+    label();
+    sl.oninput = function () { box.scrollTop = (parseInt(sl.value, 10) / 1000) * maxTop(); label(); };
+    box.onscroll = function () {
+      if (maxTop() > 0) sl.value = String(Math.round(box.scrollTop / maxTop() * 1000));
+      label();
+    };
+    sl.onwheel = function (e) {
+      box.scrollTop += (e.deltaY > 0 ? 1 : -1) * rowH() * 3;
+      e.preventDefault();
+    };
+  }
+
+  /* ── ETF 详情：价格+份额双轴 / 十大持有人对比 ── */
+  function openEtfDetail(code) {
+    ET.exact = code;
+    el('mf-p-etf').querySelectorAll('tr[data-etf]').forEach(function (tr) {
+      tr.classList.toggle('on', tr.getAttribute('data-etf') === code);
+    });
+    var h = el('mf-etf-det-h');
+    h.style.display = 'block';
+    h.textContent = '加载中…';
+    el('mf-etf-det').style.display = 'block';
+    LW.api.get('/api/live/etf_nt?view=detail&code=' + encodeURIComponent(code))
+      .then(function (d) {
+        if (!d || d.ok === false) { h.textContent = (d && (d.error || d.hint)) || '读取失败'; return; }
+        drawEtfDetail(d);
+        var w = el('mf-etf-det');
+        if (w && w.scrollIntoView) w.scrollIntoView({ block: 'nearest' });
+      }).catch(function (e) { h.textContent = String(e); });
+  }
+
+  function drawEtfDetail(d) {
+    var info = d.info || {}, s = d.stats || {};
+    el('mf-etf-det-h').innerHTML = esc(info.name || info.code) + ' <span class="tag">' +
+      esc(info.code) + ' · ' + esc(info.exchange) + ' · ' + esc(info.manager || '—') +
+      ' · 最新报告期 ' + esc(info.latest_report || '—') +
+      ' · 国家队占比 ' + (info.nt_ratio == null ? '—' : info.nt_ratio.toFixed(2) + '%') + '</span>';
+    var box = el('mf-etf-det');
+    /* 概览行 */
+    function kv(a, b) {
+      return '<div class="kp"><div class="lb">' + a + '</div><div class="vl" style="font-size:18px">' +
+             b + '</div></div>';
+    }
+    function pc2(v) {
+      return v == null ? '—' : '<span style="color:' + col(v) + '">' + (v > 0 ? '+' : '') +
+             v.toFixed(2) + '%</span>';
+    }
+    var html = '<div class="mf-top v2-kpi" style="margin:10px 0 4px">' +
+      kv('最新份额', numf(s.shares_yi) + ' <span style="font-size:12px;color:#a1a1aa">亿份</span>' +
+         '<div class="dt" style="font-size:11px;color:#71717a">来源 ' +
+         esc(s.shares_src === 'sse_daily' ? '上交所日频' : (s.shares_src === 'em_quarter'
+             ? '东财季频' : '—')) + '</div>') +
+      kv('日 / 周 / 月', pc2(s.chg_d) + ' / ' + pc2(s.chg_w) + ' / ' + pc2(s.chg_m) +
+         '<div class="dt" style="font-size:11px;color:#71717a">仅沪市有日频</div>') +
+      kv('季 / 年', pc2(s.chg_q) + ' / ' + pc2(s.chg_y) +
+         '<div class="dt" style="font-size:11px;color:#71717a">季度报告期口径</div>') +
+      kv('国家队份额', numf(info.nt_shares_yi) +
+         ' <span style="font-size:12px;color:#a1a1aa">亿份</span>' +
+         '<div class="dt" style="font-size:11px;color:#71717a">最新报告期</div>') +
+      kv('份额历史', (s.quarter_n || 0) + ' 期季频 / ' + ((d.daily_shares || []).length) +
+         ' 个日频<div class="dt" style="font-size:11px;color:#71717a">' +
+         esc(d.daily_shares && d.daily_shares.length ? d.daily_shares[0].d + ' 起'
+             : (d.quarter_shares && d.quarter_shares.length ? d.quarter_shares[0].d + ' 起' : '—')) +
+         '</div>') +
+      '</div>';
+    /* 价格 + 份额 双轴图 */
+    html += '<div class="mf-chartwrap" id="mf-etf-det-chart"><div class="mf-empty">' +
+      ((d.price || []).length ? '' : '无价格数据') + '</div></div>';
+    /* 十大持有人对比 */
+    var cur = (d.holder_latest || {}), prv = (d.holder_prev || {});
+    html += '<div class="mf-two" style="margin-top:12px">' +
+      '<div><div class="mf-h3">十大持有人 · 最新期 <span class="tag">' +
+      esc(cur.period || '—') + '</span></div><div class="mf-wrap">' +
+      rowsHtml([{ n: '#', l: 1 }, { n: '持有人', l: 1 }, { n: '持有份额(亿)' }, { n: '占比' },
+                { n: '较上期' }, { n: '标记', l: 1 }],
+        (cur.rows || []).map(function (x) {
+          return { cells: [
+            { v: x.rank == null ? '—' : x.rank, l: 1 },
+            { v: nameCell(x.holder_name, x.is_nt ? '★国家队' : ''), l: 1 },
+            { v: numf((x.hold_amount || 0) / 1e8) },
+            { v: x.hold_ratio == null ? '—' : x.hold_ratio.toFixed(2) + '%' },
+            { v: x.amount_chg == null ? '<span class="mf-mut">—</span>' : pc2(x.amount_chg) },
+            { v: x.is_new === true ? '<span style="color:' + RED + ';font-weight:600">新进</span>'
+                 : (x.is_new === false ? '<span class="mf-mut">—</span>'
+                    : '<span class="mf-mut">?</span>'), l: 1 }] };
+        })) + '</div></div>' +
+      '<div><div class="mf-h3">上一期对比 <span class="tag">' + esc(prv.period || '无上一期') +
+      '</span></div><div class="mf-wrap">' +
+      (prv.period ? rowsHtml([{ n: '#', l: 1 }, { n: '持有人', l: 1 }, { n: '持有份额(亿)' },
+                              { n: '占比' }, { n: '本期' , l: 1 }],
+        (prv.rows || []).map(function (x) {
+          var inNow = (cur.rows || []).some(function (y) { return y.holder_name === x.holder_name; });
+          return { cells: [
+            { v: x.rank == null ? '—' : x.rank, l: 1 },
+            { v: nameCell(x.holder_name, x.is_nt ? '★国家队' : ''), l: 1 },
+            { v: numf((x.hold_amount || 0) / 1e8) },
+            { v: x.hold_ratio == null ? '—' : x.hold_ratio.toFixed(2) + '%' },
+            { v: inNow ? '<span class="mf-mut">仍在榜</span>'
+                 : '<span style="color:' + GREEN + '">已退出</span>', l: 1 }] };
+        })) : '<div class="mf-empty">该 ETF 只有一期报告期数据，无法做对比。</div>') +
+      '</div>' +
+      ((d.holder_exited || []).length ? '<div class="mf-h3">本期退出前十大 <span class="tag">' +
+        esc(prv.period || '') + '</span></div><div class="mf-wrap">' +
+        rowsHtml([{ n: '持有人', l: 1 }, { n: '上期份额(亿)' }, { n: '上期占比' }],
+          d.holder_exited.map(function (x) {
+            return { cells: [{ v: nameCell(x.holder_name, x.is_nt ? '★国家队' : ''), l: 1 },
+              { v: numf((x.hold_amount || 0) / 1e8) },
+              { v: x.hold_ratio == null ? '—' : x.hold_ratio.toFixed(2) + '%' }] };
+          })) + '</div>' : '') +
+      '</div></div>';
+    html += '<div class="mf-note" style="margin-top:10px">' + esc(d.note || '') + '</div>';
+    box.innerHTML = html;
+    drawEtfDetailChart(d);
+  }
+
+  function drawEtfDetailChart(d) {
+    var host = el('mf-etf-det-chart');
+    if (!host) return;
+    var px = d.price || [];
+    var ds = d.daily_shares || [];
+    var qs = d.quarter_shares || [];
+    if (!px.length && !ds.length && !qs.length) {
+      host.innerHTML = '<div class="mf-empty">无价格/份额数据</div>';
+      return;
+    }
+    var dates = {};
+    px.forEach(function (x) { dates[x.d] = 1; });
+    ds.forEach(function (x) { dates[x.d] = 1; });
+    qs.forEach(function (x) { dates[x.d] = 1; });
+    var dl = Object.keys(dates).sort();
+    if (dl.length < 2) { host.innerHTML = '<div class="mf-empty">数据点不足</div>'; return; }
+    var W = 1240, H = 300, PL = 8, PR = 78, PT = 20, PB = 26;
+    var plotW = W - PL - PR, plotH = H - PT - PB;
+    var xi = {}; dl.forEach(function (x, i) { xi[x] = i; });
+    function X(i) { return PL + i * plotW / (dl.length - 1); }
+    var pmin = Infinity, pmax = -Infinity;
+    px.forEach(function (x) { if (x.c != null) { pmin = Math.min(pmin, x.c); pmax = Math.max(pmax, x.c); } });
+    if (!isFinite(pmin)) { pmin = 0; pmax = 1; }
+    if (pmax === pmin) pmax = pmin + 1;
+    var smin = Infinity, smax = -Infinity;
+    ds.forEach(function (x) { smin = Math.min(smin, x.v); smax = Math.max(smax, x.v); });
+    qs.forEach(function (x) { smin = Math.min(smin, x.v); smax = Math.max(smax, x.v); });
+    if (!isFinite(smin)) { smin = 0; smax = 1; }
+    if (smax === smin) smax = smin + 1;
+    function YP(v) { return PT + (1 - (v - pmin) / (pmax - pmin)) * plotH; }
+    function YS(v) { return PT + (1 - (v - smin) / (smax - smin)) * plotH; }
+    var h = '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '">';
+    [-1, 0, 1].forEach(function (f) {
+      var y = PT + (1 - (f + 1) / 2) * plotH;
+      h += '<line x1="' + PL + '" y1="' + y.toFixed(1) + '" x2="' + (PL + plotW) + '" y2="' +
+           y.toFixed(1) + '" stroke="rgba(255,255,255,' + (f === 0 ? '.18' : '.06') + ')"/>';
+      h += '<text x="' + (PL + plotW + 6) + '" y="' + (y + 4).toFixed(1) +
+           '" font-size="10" fill="#71717a">' + (pmin + (pmax - pmin) * (f + 1) / 2).toFixed(2) + '</text>';
+      h += '<text x="' + PL + '" y="' + (y - 4).toFixed(1) + '" font-size="10" fill="#22d3ee" ' +
+           'text-anchor="start">' + (smin + (smax - smin) * (f + 1) / 2).toFixed(1) + '</text>';
+    });
+    if (px.length > 1) {
+      h += '<polyline points="' + px.filter(function (x) { return x.c != null; }).map(function (x) {
+        return X(xi[x.d]).toFixed(1) + ',' + YP(x.c).toFixed(1); }).join(' ') +
+        '" fill="none" stroke="' + RED + '" stroke-width="1.5"/>';
+    }
+    if (ds.length > 1) {
+      h += '<polyline points="' + ds.map(function (x) {
+        return X(xi[x.d]).toFixed(1) + ',' + YS(x.v).toFixed(1); }).join(' ') +
+        '" fill="none" stroke="#22d3ee" stroke-width="1.6"/>';
+    }
+    if (qs.length) {
+      h += qs.map(function (x) {
+        return '<circle cx="' + X(xi[x.d]).toFixed(1) + '" cy="' + YS(x.v).toFixed(1) +
+               '" r="2.6" fill="' + PURPLE + '"/>'; }).join('');
+    }
+    var last = null;
+    dl.forEach(function (dd, i) {
+      var ym = dd.slice(0, 7);
+      if (ym !== last) { last = ym;
+        h += '<text x="' + X(i).toFixed(1) + '" y="' + (PT + plotH + 16) +
+             '" font-size="10" fill="#71717a" text-anchor="middle">' + ym + '</text>'; }
+    });
+    h += '</svg>';
+    host.innerHTML = h + '<div class="mf-legend">' +
+      '<span><i style="background:' + RED + '"></i>收盘价（左轴·元）</span>' +
+      '<span><i style="background:#22d3ee"></i>日频份额（右轴·亿份，仅沪市）</span>' +
+      '<span><i style="background:' + PURPLE + '"></i>季频期末总份额（右轴·亿份）</span></div>';
+  }
+
+  /* ══════════ Tab ══════════ */
+  var TABS = [['market', '大盘资金流'], ['sector', '行业资金流'], ['stock', '个股资金流'],
+              ['board', '板块五档（东财）'], ['etf', 'ETF量化看板']];
+  function showTab(id) {
+    TAB = id;
+    ['market', 'sector', 'stock', 'board', 'etf'].forEach(function (k) {
+      var p = el('mf-p-' + k);
+      if (p) p.style.display = (k === id ? '' : 'none');
+    });
+    el('mf-tabs').querySelectorAll('.mf-tab').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-tab') === id);
+    });
+    if (id === 'market' && MKT) { renderMarket(MKT); return; }
+    if (id === 'etf') { loadEtf(); return; }
+    var box = el('mf-p-' + id);
+    load(id).then(function (r) {
+      if (r.err) {
+        if (id === 'market') { el('mf-mkt-chart').innerHTML = errBox(r.err); }
+        else if (id === 'sector') { el('mf-sec-body').innerHTML = errBox(r.err); }
+        else if (id === 'stock') { el('mf-stk-in').innerHTML = errBox(r.err); }
+        else { el('mf-bd-body').innerHTML = errBox(r.err); }
+        return;
+      }
+      CACHE._last = r.d;
+      renderNote(r.d);
+      if (id === 'market') renderMarket(r.d);
+      else if (id === 'sector') renderSector(r.d);
+      else if (id === 'stock') renderStock(r.d);
+      else renderBoard(r.d);
+    });
+  }
+
+  el('mf-tabs').innerHTML = TABS.map(function (t) {
+    return '<button class="mf-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
+  }).join('');
+  el('mf-tabs').querySelectorAll('.mf-tab').forEach(function (b) {
+    b.addEventListener('click', function () { showTab(b.getAttribute('data-tab')); });
+  });
+  // ★搜索框只绑定一次（列在滑块行里，不随表头重绘而销毁，避免打字时丢焦点）
+  (function () {
+    var q = el('mf-sec-q');
+    if (!q) return;
+    q.addEventListener('input', function () {
+      SEC_Q = q.value || '';
+      if (SEC.raw) renderSector(SEC.raw);
+      var box = el('mf-sec-scroll'); if (box) box.scrollTop = 0;
+    });
+  })();
+  showTab('market');
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,51 @@
+# 侧边栏菜单 · 唯一真源
+#
+# 用途：UI v2 侧边栏（ui_v2/components/sidebar.js）通过 /api/ui/menu 读取本文件渲染；
+#   接口不可用时前端自动回退内置默认菜单（同一份内容），因此「缺文件/接口挂了」都不会白屏。
+#
+# 动态化铁律：**菜单项（id/名称/图标/链接/顺序/开关）全在这里，页面零硬编码**。
+#   · enabled: false → 该菜单项不显示（配置保留，便于恢复）
+#   · order: 数字 → 排序（越小越靠前）；★2026-10-03 起一级菜单统一排序
+#   · icon: 见 ui_v2/components/icons.js（home/target/bar/molecule/calendar/gauge/doc/db/help/
+#           chart/funnel/cpu/etf/bolt/market/flow/users/alert/factory）
+#           ★2026-10-04 补 factory：icons.js:39 已实现且下方「工厂」项在用，原清单漏列（LOW-11）
+#
+# ★2026-10-03 菜单扁平化（二级 → 一级）+ 两列：
+#   原「更多」二级分组取消，组内 4 项（大佬/日报/数据/说明）全部提升为一级菜单 → 当时一级共 15 项。
+#   ★2026-10-04 第十六批：补入 `factory`（工厂）后**一级共 16 项**（orders 10..140）。
+#   15/16 项单列在 768px 高窗口下都会溢出（底部的项被截断）→ 侧栏用**两列网格**（app.css `.sb-grid`）。
+#   ⚠️增减菜单项时，`validation/test_ui_menu_flat.py` 的 FLAT_IDS 契约快照要同步改（配置是真源）。
+#   `more` 分组保留为空列表：接口契约不变（旧前端不读缺字段即不白屏）；
+#   若往 `more` 里填项，deck_server 会以 order+1000 并入 main（排在一级菜单之后），前端同样按一级渲染。
+#   `more_label` / `more_default_open` 已弃用（不再生效，仅接口回显）。
+version: 1
+
+menu:
+  main:
+    - {id: portal,     label: 门户, icon: home,     url: /,           order: 10, enabled: true}
+    - {id: market,     label: 大盘, icon: market,   url: /market,     order: 20, enabled: true}
+    - {id: moneyflow,  label: 资金, icon: flow,     url: /moneyflow,  order: 30, enabled: true}
+    - {id: control,    label: 控制, icon: cpu,      url: /control,    order: 40, enabled: true}
+    - {id: pitch,      label: 决策, icon: target,   url: /pitch,      order: 50, enabled: true}
+    - {id: holdings,   label: 持仓, icon: bar,      url: /holdings,   order: 60, enabled: true}
+    - {id: execution,  label: 执行, icon: bolt,     url: /execution,  order: 70, enabled: true}
+    # ★R731d 通达信桥接页（只读命令组；交易命令不在此页）
+    - {id: tdx,       label: 通达信, icon: bolt,     url: /tdx,        order: 78, enabled: true}
+    # ★R732 东方财富桥接页（终端/HTTP/掘金三通道 + 只读命令组）
+    - {id: em,        label: 东方财富, icon: chart,  url: /em,         order: 79, enabled: true}
+    # ★2026-10-03 新增「监控」：盘中操作计划（多情景预案）+ 全市场异动 + 预警流水（/monitor）
+    #   放在「执行」之后——决策 → 持仓 → 执行 → 监控 是同一条操作动线（先有计划，再盯触发）
+    - {id: monitor,    label: 监控, icon: alert,    url: /monitor,    order: 75, enabled: true}
+    - {id: factors,    label: 因子, icon: molecule, url: /factors,    order: 80, enabled: true}
+    # ★2026-10-04 新增「工厂」：因子工厂（AlphaGPT 蒸馏的公式挖掘产线）
+    #   紧挨「因子」——因子页看池子（拥挤度/健康/推荐质量），工厂页看产线（词表/海选/组合层裁决）
+    - {id: factory,    label: 工厂, icon: factory,  url: /factory,    order: 85, enabled: true}
+    - {id: backtest,   label: 回测, icon: chart,    url: /backtest,   order: 90, enabled: true}
+    - {id: pitchtrack, label: 远期, icon: funnel,   url: /pitchtrack, order: 100, enabled: true}
+    # ★2026-10-03 原「更多」二级分组项 → 一级菜单（紧随「远期」之后，order 续排 110~140）
+    - {id: panel,  label: 大佬, icon: users, url: /panel,  order: 110, enabled: true}
+    - {id: report, label: 日报, icon: doc,   url: /report, order: 120, enabled: true}
+    - {id: data,   label: 数据, icon: db,    url: /data,   order: 130, enabled: true}
+    - {id: help,   label: 说明, icon: help,  url: /help,   order: 140, enabled: true}
+  # ★2026-10-03 空分组（保留字段，向后兼容）：一级菜单已扁平化，此处填项也会被并入 main。
+  more: []

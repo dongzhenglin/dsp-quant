@@ -13,10 +13,14 @@ import glob
 import os
 import json
 import urllib.request
+from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro  # noqa: E402  ★D1：只读连接统一走守卫过的入口
 
 HOST = "http://127.0.0.1:8787"
 
@@ -42,8 +46,19 @@ def _api(path: str) -> dict:
 def check() -> int:
     fails = 0
 
-    def _row(name, ok, detail=""):
+    def _row(name, ok, detail="", lag=False):
+        """
+        一致性一行。
+
+        ·★2026-10-07 R3 新增 lag 状态：**「数据源滞后」不等于「系统不一致」** ——
+        这是本仓既有纪律（见下方第 5 条决策链：note 含「内容滞后/供应商」的环节不计故障）。
+        没有这个状态时，表达「滞后」只剩两条路：判它通过（掩盖）或判它失败（假红）——
+        实测踩了后者：止盈引擎 5 vs 真实持仓 4 被当**硬失败**报了一整天，真因是快照早于组合变更 3h49m。
+        """
         nonlocal fails
+        if lag:
+            print("  ⏳ " + name + " " + detail)
+            return
         if not ok:
             fails += 1
         print(f"  {'✅' if ok else '⚠️'} {name} {detail}")
@@ -88,17 +103,44 @@ def check() -> int:
     # 5) 决策链（★2026-08-12 百轮后#123：允许"数据源滞后"环节——note 含 内容滞后/供应商 非故障）
     ch = _api("/api/live/chain")
     chain = ch.get("chain", [])
-    bad = [n["name"] for n in chain if not n.get("ok")
+    # ★ optional 节点（如可选的“分钟数据”）未接入不算断链
+    bad = [n["name"] for n in chain if not n.get("ok") and not n.get("optional")
            and not ("内容滞后" in (n.get("note") or "") or "供应商" in (n.get("note") or ""))]
     lag = [n["name"] for n in chain if not n.get("ok")
-           and ("内容滞后" in (n.get("note") or "") or "供应商" in (n.get("note") or ""))]
+           and (n.get("optional") or "内容滞后" in (n.get("note") or "")
+                or "供应商" in (n.get("note") or ""))]
     _row("决策链", not bad and len(chain) >= 10,
          f"{len(chain)} 环节" + (f" 异常: {bad}" if bad else "") + (f"（{len(lag)} 数据源滞后）" if lag else ""))
     # 6) 止盈引擎 vs 真实持仓
+    #    ★2026-10-07 R3 修复（实测坐实）：本判据原来只有「一致 / 不一致」两态，于是把
+    #    **快照滞后**错报成**硬失败**。实测（2026-10-06）：止盈产物 …165124.json（16:51:24）含 5 只，
+    #    而组合 portfolio_…204034.json（20:40:34）只剩 4 只 holding —— 差异全部来自「产物早于组合变更」，
+    #    不是引擎算错。**判据必须能表达「滞后」**（同第 5 条决策链既有的「数据源滞后」纪律），
+    #    否则用户每天看到一个假红，久了就会**忽略真红**。
+    _tps_files = sorted(glob.glob(str(BASE / "logs" / "take_profit_signals_*.json")), key=os.path.getmtime)
+    _pf_files = sorted(glob.glob(str(BASE / "logs" / "portfolio_*.json")), key=os.path.getmtime)
     tps = _latest("take_profit_signals_*.json")
     n_tp_pos = len(tps.get("positions", []))
-    _row("止盈引擎覆盖", n_tp_pos == n_hold or n_hold <= 0,
-         f"止盈引擎 {n_tp_pos} vs 真实持仓 {n_hold}")
+    _tp_stale, _tp_lag_detail = False, ""
+    if _tps_files and _pf_files:
+        try:
+            _mt_tp, _mt_pf = os.path.getmtime(_tps_files[-1]), os.path.getmtime(_pf_files[-1])
+            if _mt_tp < _mt_pf:
+                _tp_stale = True
+                _tp_lag_detail = ("产物 %s（%s）早于组合 %s（%s）%.0f 分钟 ⇒ 按滞后处理"
+                                  % (Path(_tps_files[-1]).name,
+                                     datetime.fromtimestamp(_mt_tp).strftime("%H:%M:%S"),
+                                     Path(_pf_files[-1]).name,
+                                     datetime.fromtimestamp(_mt_pf).strftime("%H:%M:%S"),
+                                     (_mt_pf - _mt_tp) / 60.0))
+        except Exception:
+            pass
+    if _tp_stale:
+        _row("止盈引擎覆盖", True,
+             f"止盈引擎 {n_tp_pos} vs 真实持仓 {n_hold}（{_tp_lag_detail}）", lag=True)
+    else:
+        _row("止盈引擎覆盖", n_tp_pos == n_hold or n_hold <= 0,
+             f"止盈引擎 {n_tp_pos} vs 真实持仓 {n_hold}")
     # 7) ★in_pitch 标记一致性（百轮#74 修复后）：机会池"✅ 审批"标记数 ≤ Pitch 候选数
     #   ★#381 放宽：pitch 候选可能不在机会池——value 类型普通扫描触发稀少（仅 --pitch 模式产出），
     #   且 opp_pool（DevDriver 22:00 重生成）与 pitch_v2（18:30 管道）有时序错位，缺口自愈；
@@ -109,16 +151,33 @@ def check() -> int:
          f"live_opp in_pitch={n_inp} vs pitch_v2={n_pv}"
          + (f"（缺口 {_gap} 只：value类不在机会池，Pitch tab 可见）" if _gap > 0 else ""))
     # 8) ★强因子直通一致性（百轮#67-68）：跨家族命中 >0；机会池内标注 ≤ 命中
+    #    ·★2026-10-07 R4：**本条的题面与它实际能测的东西不一致，必须说清**。
+    #    「跨家族命中 ≥2」要有 ≥2 个强因子同时有 `_rank` 列；实测**强因子清单 28 条，
+    #    daily_*.csv 只有 12 个 `_rank` 列、交集仅 `open_prem_20` 1 条** ⇒ 家族数恒 ≤1
+    #    ⇒ 命中数**结构性恒为 0**，与「今天没有强因子共识」是两件完全不同的事。
+    #    旧判据把后者当失败报（`n_sh > 0` 才会 ✅）⇒ 天天假红、且**归因错误**（读者会去查因子，
+    #    真因是外包侧没给 rank 列）。现改为：**覆盖率先披露**，不可判时才判滞后。
     try:
         sys.path.insert(0, str(BASE))
-        from factors.opportunities.scan import load_strong_hits
+        from factors.opportunities.scan import load_strong_hits, latest_strong_factors, strong_rank_coverage
         _sh = load_strong_hits()
         n_sh = len(_sh)
         n_sh_pool = sum(1 for o in lo.get("opportunities", []) if o.get("strong_hit"))
+        _cov = strong_rank_coverage()
+        _strong_n = len(latest_strong_factors())
     except Exception:
-        n_sh, n_sh_pool = -1, -1
-    _row("强因子直通", n_sh > 0 and n_sh_pool <= n_sh,
-         f"跨家族 {n_sh} 只 ≥ 机会池内标注 {n_sh_pool}")
+        n_sh, n_sh_pool, _cov, _strong_n = -1, -1, {}, 0
+    _cov_n, _cov_tot = len(_cov.get("visible") or []), int(_cov.get("total") or 0)
+    _cov_ok = _cov_tot > 0 and _cov_n >= 2
+    _cov_txt = (f"强因子 {_cov_tot} 条中 {_cov_n} 条有 rank 列" if _cov_tot else "强因子清单不可读")
+    if not _cov_ok:
+        _row("强因子直通", False,
+             f"**rank 覆盖不足，无法判定跨家族共识**（{_cov_txt}）⇒ 命中数 0 属**构造性**结果，"
+             f"不代表「今天没有强因子」；缺列{_cov.get('missing_n', 0)} 条（外包侧 daily_scores 缺口）",
+             lag=True)
+    else:
+        _row("强因子直通", n_sh > 0 and n_sh_pool <= n_sh,
+             f"跨家族 {n_sh} 只 ≥ 机会池内标注 {n_sh_pool}（{_cov_txt}）")
     # 9) ★择时系统 v4（百轮#66/#91/#105）：文件可读 + 四维齐全（政策=四因子评分，宏观=regime+社融/利率修正）
     _tm = _latest("timing_system_*.json", "output")
     _dims = _tm.get("dims", {})
@@ -128,7 +187,8 @@ def check() -> int:
     #     ★#268 与消费端同口径：外包 --only 增量可能覆盖主文件（08-13 5 因子覆盖 83 因子）——
     #     检测「所有文件里因子数最多」而非「最新文件」，与 load_risk_multiplier（取最全）一致
     try:
-        _rmfs = sorted(glob.glob("data/factorpool/risk/risk_multiplier_*.json"),
+        _rmfs = sorted(glob.glob(str(BASE / "data" / "factorpool" / "risk"
+                                      / "risk_multiplier_*.json")),
                        key=os.path.getmtime)
         _rm_n = 0
         _rm_best = None
@@ -141,7 +201,16 @@ def check() -> int:
                 continue
     except Exception:
         _rm_n, _rm_best = 0, None
-    _row("FRC 系数", _rm_n > 30, f"{_rm_n} 因子" + (f"（{Path(_rm_best).name if _rm_best else '缺失'}）"))
+    #    ·★2026-10-07 R4：缺失时要说清**缺的是什么、谁该给** —— 实测 `data/factorpool/risk/`
+    #    **目录本身不存在**，而消费端 `scan.load_risk_multiplier()` 读的是**同一路径**且同样返回 0 个
+    #    ⇒ 两侧口径一致，这是**上游产物缺口**，不是本机代码/路径错误。
+    if _rm_n == 0:
+        _row("FRC 系数", False,
+             "**上游产物缺口**：data/factorpool/risk/risk_multiplier_*.json 不存在（目录本身缺失）；"
+             "消费端 scan.load_risk_multiplier() 读同一路径亦为 0 ⇒ 两侧一致，非本机路径问题",
+             lag=True)
+    else:
+        _row("FRC 系数", _rm_n > 30, f"{_rm_n} 因子" + (f"（{Path(_rm_best).name if _rm_best else '缺失'}）"))
     # 11) ★日历层（百轮#65）：get_window 可调用（当前窗口零副作用）
     try:
         from data.calendar_hook import get_window
@@ -151,10 +220,14 @@ def check() -> int:
     _row("日历层", _w is None or "bonus" in _w, f"当前窗口: {_w.get('label','无') if _w else '无'}")
     # 12) ★沪深300 基准（百轮#69）：portfolio_perf 基准数据可用
     try:
-        import sqlite3
-        _con = sqlite3.connect("file:data/cache/bars.db?mode=ro&immutable=1", uri=True)
-        _n_idx = _con.execute("SELECT COUNT(*) FROM daily_bar WHERE code='SH.000300'").fetchone()[0]
-        _con.close()
+        # ★2026-10-04 D1/B1：原为硬写 `?mode=ro&immutable=1` ⇒ 写入窗口内会**静默漏读**
+        #   未 checkpoint 的 WAL 里的已提交行（受控实验：-wal 32,992 B / 1500 行 → 读 0 行）。
+        #   改走 connect_ro（唯一判据来源：mode=ro 优先，immutable 须过守卫）。
+        _con = connect_ro(CACHE_DIR / "bars.db", timeout=10)
+        try:
+            _n_idx = _con.execute("SELECT COUNT(*) FROM daily_bar WHERE code='SH.000300'").fetchone()[0]
+        finally:
+            _con.close()
     except Exception:
         _n_idx = 0
     _row("基准数据", _n_idx > 1000, f"SH.000300 {_n_idx} 行（2019-2026）")
@@ -197,18 +270,21 @@ def check() -> int:
     # 17) ★is_st 覆盖率（百轮#137，#136 ST 丢列防御制度化）：最新交易日 is_st=1 数量
     #    正常 ~200 只/日；<50 = is_st 列异常（Tushare 增量丢列）→ 报警（load_st_codes 已自动回溯）
     try:
-        import sqlite3 as _s17
         from pathlib import Path as _P17
-        _B17 = r"data/cache/bars.db"
-        _conns17 = [_s17.connect(f"file:{_B17}?mode=ro&immutable=1", uri=True, timeout=3)]
-        try:
-            for _p17 in sorted(_P17(_B17).parent.glob("bars_incr_*.db"))[-3:]:
-                try:
-                    _conns17.append(_s17.connect(f"file:{_p17}?mode=ro&immutable=1", uri=True, timeout=3))
-                except Exception:
-                    pass
-        except Exception:
-            pass
+        _B17 = (CACHE_DIR / "bars.db")
+        # ★2026-10-04 D1/B1：两条连接原为硬写 `?mode=ro&immutable=1`（静默漏读未 checkpoint 的 WAL）
+        #   → 改走 connect_ro（守卫过的 mode=ro 优先）。
+        # ★同时修 glob 漏名（同 health_check D4 一类）：`bars_incr_*.db` 匹配不到规范名
+        #   `bars_incr.db`（无下划线），而它正是日常增量写入的库 → 必须显式纳入。
+        _d17 = _B17.parent
+        _incs17 = ([_d17 / "bars_incr.db"] if (_d17 / "bars_incr.db").exists() else []) \
+            + sorted(_d17.glob("bars_incr_*.db"))
+        _conns17 = [connect_ro(_B17, timeout=3)]
+        for _p17 in _incs17[-3:]:
+            try:
+                _conns17.append(connect_ro(_p17, timeout=3))
+            except Exception:
+                pass
         _mx17, _n17 = None, 0
         for _c17 in _conns17:
             try:
@@ -239,7 +315,7 @@ def check() -> int:
     #     避免每晚假红；但必须显式打印，让巡检时能看到"因子可靠性缺口"而非静默。
     try:
         import pandas as _pd
-        _dsd = r"data/factorpool/output/daily_scores"
+        _dsd = str(BASE / "data" / "factorpool" / "output" / "daily_scores")
         _dsfs = sorted(glob.glob(_dsd + "/daily_*.csv"), key=lambda p: os.path.getmtime(p))
         if _dsfs:
             _cols = ["kline_5m_std_rank", "intraday_range_rank", "open_vol_share_rank"]
@@ -261,7 +337,7 @@ def check() -> int:
     #     rank 全低/常数 = 方向或数据问题。
     try:
         import pandas as _pd
-        _dsd = r"data/factorpool/output/daily_scores"
+        _dsd = str(BASE / "data" / "factorpool" / "output" / "daily_scores")
         _dsfs = sorted(glob.glob(_dsd + "/daily_*.csv"), key=lambda p: os.path.getmtime(p))
         if _dsfs:
             # 取因子数最多的文件（#250 铁律）
@@ -280,9 +356,12 @@ def check() -> int:
                            "lhb_jg_cnt_20", "turnover"]:
                     _rc = f"{_c}_rank"
                     if _rc in _df.columns:
+                        # ★2026-09-17 覆盖率必须在 dropna **之前**算：dropna 后 notna().mean() 恒为 1.0，
+                        #   判据实际只剩 max>0.75 → rank 列只有 1 个非空值也判「方向正常」（覆盖率校验没牙）。
+                        _cov = _df[_rc].notna().mean()
                         _v = _df[_rc].dropna()
                         # rank 区分度：非空率>0.5 且 max>0.75（rank 大=信号强）
-                        if len(_v) and _v.notna().mean() > 0.5 and _v.max() > 0.75:
+                        if _cov > 0.5 and len(_v) and _v.max() > 0.75:
                             continue
                         _flat.append(_c)
                 if _flat:

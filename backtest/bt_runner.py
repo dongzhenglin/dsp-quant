@@ -12,7 +12,6 @@
 
 性能：价格面板 + 财务/市值数据按 key 缓存，重复跑不重载（首次 ~5-15s → 后续 ~1-2s）。
 """
-import sqlite3
 import subprocess
 import sys
 import time
@@ -24,11 +23,35 @@ import pandas as pd
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
+# ★2026-10-04 G-a（task-7 / D1 同款）：`_q()`（:119）读 hist_mv.db / bars.db 原硬写
+#   `?mode=ro&immutable=1` ⇒ 完全不读未 checkpoint 的 `-wal`：回测选池会在写入窗口内
+#   静默用到陈旧/撕裂数据（bars.db 是 WAL 库；rank_live.py:89 记录过并发 immutable 读
+#   报 `database disk image is malformed`）。改走 data/ro_connect.connect_ro：
+#   `load_panel` 的价格面板走 DailyCache（早已 mode=ro 优先），本处口径与它对齐。
+from data.ro_connect import connect_ro as _connect_ro
+from data.price_basis import panel_basis as _panel_basis    # noqa: E402
+from data import fee_schedule as _fee                      # noqa: E402 ★R397
 
-CACHE = r"data\cache"
+_PANEL_BASIS = _panel_basis()   # ★R393：回测面板口径
+def _cost_model_name() -> str:
+    """读 config/params.yaml::backtest.cost_model（缺省 by_date；读失败也回退 by_date）"""
+    try:
+        import yaml as _y
+        _c = _y.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+        return str((_c.get("backtest") or {}).get("cost_model") or "by_date").lower()
+    except Exception:                                        # noqa: BLE001
+        return "by_date"
+
+
+_COST_MODEL_RUNNER = _cost_model_name()
+CACHE = str(CACHE_DIR)   # 走规范解析器（env LWQUANT_CACHE_DIR > params.yaml > <repo>/data/cache）
+
+#: 涨跌停不可成交判据的容差——买入侧既有写法是内联 `1e-9`（`bo < bh - 1e-9`），本常量与它同值；
+#: 卖出侧（跌停封死）用同一常量，以便与 execution/paper_broker.py:LIMIT_BOARD_EPS 逐字对应。
+LIMIT_BOARD_EPS = 1e-9
 # 缓存（动态回测重复跑用）
-_PANEL = {"key": None, "closes": None}
+_PANEL = {"key": None, "data": None}
 _FIN = None
 _MV = None
 
@@ -113,7 +136,7 @@ def _compose_score(closes, factor_list):
 
 
 def _q(sql, db, params=()):
-    con = sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True)
+    con = _connect_ro(db)
     try:
         return con.execute(sql, params).fetchall()
     finally:
@@ -132,11 +155,12 @@ def _load_pool(stocks):
 
 
 def _load_prices(codes, start, end):
-    """加载 close/open/high 面板（T+1 open 执行 + 涨停过滤用）"""
+    """加载 close/open/high/low 面板（T+1 open 执行 + 涨停过滤 + 跌停封死不可卖用）"""
     cache = DailyCache()
     batch = cache.get_daily_batch(codes, start="2020-06-01", end=end, adjust="qfq",
-                                  fields=["close", "open", "high"])
-    close_s, open_s, high_s = {}, {}, {}
+                                  fields=["close", "open", "high", "low", "preclose"],
+                                  basis=_PANEL_BASIS)
+    close_s, open_s, high_s, low_s = {}, {}, {}, {}
     for c, df in batch.items():
         if len(df) < 250:
             continue
@@ -144,6 +168,7 @@ def _load_prices(codes, start, end):
         close_s[c] = df["close"]
         open_s[c] = df["open"]
         high_s[c] = df["high"]
+        low_s[c] = df["low"]
     calendar = [r[0] for r in _q(
         "SELECT DISTINCT date FROM daily_bar WHERE date>='2020-06-01' AND date<=? ORDER BY date",
         f"{CACHE}/bars.db", (end,))]
@@ -151,6 +176,7 @@ def _load_prices(codes, start, end):
         "close": pd.DataFrame({c: close_s[c].reindex(calendar) for c in close_s}).ffill(),
         "open": pd.DataFrame({c: open_s[c].reindex(calendar) for c in open_s}).ffill(),
         "high": pd.DataFrame({c: high_s[c].reindex(calendar) for c in high_s}).ffill(),
+        "low": pd.DataFrame({c: low_s[c].reindex(calendar) for c in low_s}).ffill(),
     }
 
 
@@ -252,20 +278,75 @@ def _turn_low_score(closes):
     return -r                                      # 取反 → 低换手高分（score 越大越好）
 
 
-def _monthly_backtest(closes, opens, highs, score, topn):
-    """月度调仓 Top N 等权（score 越大越好），★T+1 open 买入 + 一字板涨停过滤，返回日收益序列"""
-    return _period_backtest(closes, opens, highs, score, topn, rebalance="M")
+def _limit_down_locked(opens, lows):
+    """开盘即跌停封死（open≈low）→ 当日卖不出（不可成交）掩码（True=封死）。
+
+    ★2026-09-25 补卖出侧不可成交判定：与买入侧**镜像对称**、同一常量、同一写法——
+      买入侧（本文件 `buyable = bo[(bo < bh - 1e-9)]`）：open≈high 买不进；
+      卖出侧：可卖 ⇔ `open > low + LIMIT_BOARD_EPS` ⇔ 本掩码为 False。
+      口径与 execution/paper_broker.py:unsellable_reason **逐字对应**（同一常量同一表达式，
+      改一处必须同步改另一处，防两侧漂移出「模拟盘比回测更严/更松」的新偏差）。
+    NaN（缺 open/low）→ 判定不适用 → 不阻断（不算封死），与 paper_broker「价格源不提供
+    OHLC 就不判定」一致。
+    """
+    return (opens <= lows + LIMIT_BOARD_EPS) & opens.notna() & lows.notna()
 
 
-def _period_backtest(closes, opens, highs, score, topn, rebalance="M"):
+def _mark_holds(hold, entry, locked_arr, cols_pos, buyable, buy_pos, nxt_pos, last_pos):
+    """登记一期选股的持有区间（hold=1）与买入日（entry=True）。
+
+    卖出侧：计划卖出日（nxt_pos，按本引擎口径在收盘卖出）若 open≈low（跌停封死卖不出），
+    则**顺延到之后首个可卖日**，顺延期间继续持有（收益照计、等权权重照算）。
+    这与 paper_broker 的「拒单（REJECTED 终态）」是同一价量事实在两种引擎里的自然落地：
+    模拟盘即时成交、无挂单生命周期 → 拒单；回测无挂单概念、持仓必须有着落 → 持有顺延。
+    locked_arr=None → 不做卖出侧判定（无 low 面板的调用方）。
+    """
+    for col in buyable:
+        j = cols_pos[col]
+        if not hold.iat[buy_pos, j]:
+            entry.iat[buy_pos, j] = True           # 新买入 → 该日按 T+1 开盘价成交
+        exit_pos = nxt_pos
+        if locked_arr is not None:
+            while exit_pos < last_pos and locked_arr[exit_pos, j]:
+                exit_pos += 1                      # 跌停封死卖不出 → 顺延持有
+        hold.iloc[buy_pos: exit_pos + 1, j] = 1.0
+
+
+def _holds_to_returns(closes, opens, hold, entry):
+    """持有矩阵 → 日收益序列（当日持有标的等权，与旧实现 `seg.mean(axis=1)` 同口径）。
+
+    买入日（entry）按 T+1 开盘价成交 → 当日收益 = close/open - 1；
+    其余交易日 = 收盘/前收 - 1；无持仓日 = 0（旧实现 ret 初值 0.0 同）。
+    """
+    contrib = closes.pct_change().where(hold > 0)
+    # NaN 收益按 0 计并计入等权分母（与旧实现 `pct_change().fillna(0)` 的均值为同口径）
+    contrib = contrib.mask(entry, closes / opens - 1).fillna(0.0)
+    n = hold.sum(axis=1)
+    return (contrib.sum(axis=1) / n.replace(0, np.nan)).fillna(0.0)
+
+
+def _monthly_backtest(closes, opens, highs, score, topn, lows=None):
+    """月度调仓 Top N 等权（score 越大越好），★T+1 open 买入 + 一字板涨停过滤，
+    ★跌停封死（open≈low）不可卖 → 出场顺延，返回日收益序列"""
+    return _period_backtest(closes, opens, highs, score, topn, rebalance="M", lows=lows)
+
+
+def _period_backtest(closes, opens, highs, score, topn, rebalance="M", lows=None):
     """泛化调仓回测：rebalance='M' 月频 / 40 等交易日数 / 'Q' 季度。
-    ★T+1 open 买入 + 一字板涨停过滤（open≈high 买不进），返回日收益序列。"""
+    ★T+1 open 买入 + 一字板涨停过滤（open≈high 买不进）
+    ★卖出侧跌停封死过滤（open≈low 卖不出 → 出场顺延，口径同 paper_broker），返回日收益序列。
+    lows=None → 不做卖出侧判定（仅无 low 面板的内部/外部调用）。"""
+    cols_pos = {c: i for i, c in enumerate(closes.columns)}
+    last_pos = len(closes.index) - 1
+    locked_arr = (_limit_down_locked(opens, lows).to_numpy()
+                  if lows is not None else None)
+    hold = pd.DataFrame(0.0, index=closes.index, columns=closes.columns)
+    entry = pd.DataFrame(False, index=closes.index, columns=closes.columns)
     if isinstance(rebalance, int):
         # 固定交易日调仓：每 rebalance 个交易日选一次（跳过前 60 日热身）
         positions = list(range(60, len(closes.index), rebalance))
         if positions and positions[-1] < len(closes.index) - 1:
             positions.append(len(closes.index) - 1)
-        ret = pd.Series(0.0, index=closes.index)
         for i, pos in enumerate(positions[:-1]):
             nxt_pos = positions[i + 1]
             sc = score.iloc[pos].dropna()
@@ -280,18 +361,14 @@ def _period_backtest(closes, opens, highs, score, topn, rebalance="M"):
             buyable = bo[(bo < bh - 1e-9)].index
             if len(buyable) < 1:
                 continue
-            seg = closes[buyable].iloc[buy_pos: nxt_pos + 1].pct_change().fillna(0)
-            seg.iloc[0] = (closes.iloc[buy_pos][buyable] / opens.iloc[buy_pos][buyable] - 1).values
-            if len(seg):
-                ret.loc[seg.index] = seg.mean(axis=1)
-        return ret
+            _mark_holds(hold, entry, locked_arr, cols_pos, buyable, buy_pos, nxt_pos, last_pos)
+        return _holds_to_returns(closes, opens, hold, entry)
     ym = closes.index.astype(str).str[:7]
     if rebalance == "Q":
         qm = pd.Series(closes.index).dt.to_period("Q").astype(str)
         period_ends = pd.Series(closes.index).groupby(qm.values).max().tolist()
     else:
         period_ends = pd.Series(closes.index).groupby(ym).max().tolist()
-    ret = pd.Series(0.0, index=closes.index)
     for i, me in enumerate(period_ends):
         pos = closes.index.get_loc(me)
         if pos < 60:
@@ -311,19 +388,35 @@ def _period_backtest(closes, opens, highs, score, topn, rebalance="M"):
         buyable = bo[(bo < bh - 1e-9)].index
         if len(buyable) < 1:
             continue
-        seg = closes[buyable].iloc[buy_pos: nxt_pos + 1].pct_change().fillna(0)
-        # 首日收益 = close[buy_pos]/open[buy_pos] - 1（open 买入）
-        seg.iloc[0] = (closes.iloc[buy_pos][buyable] / opens.iloc[buy_pos][buyable] - 1).values
-        if len(seg):
-            ret.loc[seg.index] = seg.mean(axis=1)
-    return ret
+        _mark_holds(hold, entry, locked_arr, cols_pos, buyable, buy_pos, nxt_pos, last_pos)
+    return _holds_to_returns(closes, opens, hold, entry)
 
 
-def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="2025-12-31"):
+def _scheduled_rebalance_dates(index, rebalance, warmup=60):
+    """按实际 rebalance 参数推导调仓日（与 _period_backtest 的调仓日选择保持一致）。
+    rebalance='M' 月频 / 'Q' 季度 / N=每 N 个交易日。成本摊销必须按此计数（不得硬编码）。"""
+    n = len(index)
+    if n == 0:
+        return []
+    if isinstance(rebalance, int):
+        positions = list(range(warmup, n, rebalance))
+        if positions and positions[-1] < n - 1:
+            positions.append(n - 1)
+        return [index[p] for p in positions[:-1]]     # 每个持仓区间 = 一次调仓
+    if str(rebalance).upper() == "Q":
+        key = pd.Series(index).dt.to_period("Q").astype(str)
+    else:
+        key = pd.Series(index).astype(str).str[:7]
+    ends = pd.Series(index).groupby(key.values).max().tolist()
+    return [e for e in ends if index.get_loc(e) >= warmup]
+
+
+def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="2025-12-31",
+                 tearsheet: bool = False, manifest=None, model_scores=None):
     """运行回测 → {metrics, dates, nav, bench_nav, params, elapsed_s}。
     ★每次运行自动存档：历史 JSON（时间戳）+ 当前最新（latest_{key}，同参数覆盖）。
     ★2026-08-16：按 STRATEGIES 注册表分发（tech3/script1/turn_low 即时；factor_all 批处理）。"""
-    from backtest.bt_report import archive, compute_metrics, save_latest
+    from backtest.bt_report import archive, compute_metrics, save_latest, grade_verdict
     _load_external_strategies()   # ★动态化：合并外部策略注册（config/strategies.yaml）
     meta = STRATEGIES.get(strategy) or STRATEGIES["tech3"]
 
@@ -350,6 +443,12 @@ def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="
     # ★动态化：外部策略评分分发（factor_list 声明式组合 / scorer 内置函数 / 内置策略）
     if meta.get("factor_list"):
         score = _compose_score(closes, meta["factor_list"])
+        # ★2026-11-28 P1-1：允许外部模型分数直接驱动同一套回测（date×code 面板）
+        if model_scores is not None:
+            _ms = pd.DataFrame(model_scores).reindex(index=closes.index, columns=closes.columns)
+            if _ms.notna().sum().sum() == 0:
+                raise ValueError("model_scores 与行情日期/代码无交集")
+            score = _ms
     elif meta.get("scorer") == "script1":
         score = _script1_score(closes)
     elif meta.get("scorer") == "turn_low" or (meta.get("external") and meta.get("factors") == ["turn_20d"]):
@@ -360,10 +459,27 @@ def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="
         score = _turn_low_score(closes)
     else:
         score = _tech3_score(closes)
-    ret = _period_backtest(closes, opens, highs, score, topn, rebalance=meta.get("rebalance", "M"))
+    rb = meta.get("rebalance", "M")
+    # ★2026-11-27 P1-1：策略清单 + 就绪检查（可选；manifest 为 dict/Manifest）
+    if manifest is not None:
+        from strategy.manifest import validate as _mf_validate
+        from strategy.readiness import ensure_warmup as _ensure_warmup
+        _mf = _mf_validate(manifest) if isinstance(manifest, dict) else manifest
+        _ensure_warmup(closes.index, start, _mf)
+    ret = _period_backtest(closes, opens, highs, score, topn, rebalance=rb, lows=panel["low"])
+    # ★成本摊销调仓次数由实际 rebalance 参数推导（旧写法硬编码 60 次：turn_low 实为 40 交易日调仓，
+    #   5 年约 30 次 → 成本被高估一倍）。只统计落在回测窗口（start 之后）内的调仓。
+    _rb_dates = _scheduled_rebalance_dates(closes.index, rb)
+    n_reb = sum(1 for d in _rb_dates if str(d)[:10] >= start)
     ret = ret.loc[ret.index.astype(str) >= start]
-    cost = 0.00026 + 0.0005 + 0.001   # 佣金+印花税+滑点，每月全换仓摊到日
-    ret = ret - cost * 2 * 60 / max(len(ret), 1)
+    # ★R397：成本按**成交日**分段（印花税 2023-08-28 前 0.1%/后 0.05%；过户费按时段），
+    #   不再用一个常数覆盖全历史（旧口径把 2019-2023 的卖出印花税低估 0.05pp、又把买入也计了印花税）。
+    if _COST_MODEL_RUNNER == "flat":
+        cost_total = (0.00026 + 0.0005 + 0.001) * 2 * n_reb
+    else:
+        cost_total = sum(_fee.round_trip_cost(str(d)[:10], "MIX")
+                         for d in _rb_dates if str(d)[:10] >= start)
+    ret = ret - cost_total / max(len(ret), 1)
     bench = closes.pct_change().fillna(0).mean(axis=1).loc[ret.index]
     nav = (1 + ret).cumprod()
     bench_nav = (1 + bench).cumprod()
@@ -377,7 +493,8 @@ def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="
     key = f"{strategy}_t{topn}_s{n_stocks}_{start}_{end}".replace("-", "")
     title = f"{meta['name']}Top{topn}"
     category = meta["category"]
-    verdict = "有效" if metrics["annual_return"] >= 0 else "无效"
+    # ★结论分级按 backtest-acceptance §4：有效 = 年化>0 且 夏普>0.5；观察 = 年化>0 但夏普≤0.5；无效 = 年化≤0
+    verdict = grade_verdict(metrics)
     pfull = {"name": title, "strategy": strategy, "topn": topn, "stocks": n_stocks,
              "start": start, "end": end}
     slug = f"{strategy}_t{topn}_s{n_stocks}"
@@ -386,7 +503,7 @@ def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="
     save_latest(key, ret, params=pfull, benchmark=bench, category=category,
                 factors=meta.get("factors", []), verdict=verdict)                 # 当前最新（覆盖）
 
-    return {
+    out = {
         "metrics": metrics,
         "bench_metrics": {"annual_return": bench_metrics["annual_return"],
                           "sharpe": bench_metrics["sharpe"],
@@ -401,6 +518,17 @@ def run_backtest(strategy="tech3", topn=5, stocks=300, start="2021-01-01", end="
         "elapsed_s": round(time.time() - t0, 2),
         "archived": True, "key": key,
     }
+    if tearsheet:
+        try:
+            import backtest.bt_report as _btr
+            _p = _btr.tearsheet(ret, benchmark=bench, out_path=None,
+                                title=f"{title} · {start}~{end}")
+            out["tearsheet"] = str(_p)
+            print(f"[tearsheet] {_p}")
+        except Exception as _e:                                  # noqa: BLE001
+            out["tearsheet_error"] = str(_e)[:160]
+            print(f"[tearsheet] 失败：{_e}")
+    return out
 
 
 if __name__ == "__main__":

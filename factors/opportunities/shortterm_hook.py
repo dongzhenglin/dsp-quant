@@ -23,7 +23,20 @@ BASE = Path(__file__).resolve().parent.parent.parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-EXT_POOL_DIR = Path(r"data/factorpool/output/daily_scores")
+# ★2026 审计修复：外部因子池目录按项目既有惯例绝对锚定（同 scan.py:679 / risk/factor_risk.py:28
+#   「BASE/data/factorpool/output」），原相对路径 r"data/factorpool/output/daily_scores" 依赖 CWD。
+EXT_POOL_DIR = BASE / "data" / "factorpool" / "output" / "daily_scores"
+# ★2026 审计修复：行情库走 data.cache 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接统一走 data/ro_connect.py::connect_ro（唯一判据来源，
+#   守卫 ro_connect.py:71）：`-wal`/`-journal` 非空或库文件头第 18/19 字节=2 ⇒ 拒绝 immutable、
+#   回落 mode=ro。理由：`immutable=1` **完全不读 `-wal`** ⇒ 有未 checkpoint 的 WAL 时**静默少读
+#   已提交行**（受控实验 1000+500 行只读到 1000 行且不报错；证据 fixes_D.md §D1）。本文件原 1 处
+#   硬写 immutable（bars.db/bars_incr_*.db）⇒ 改 connect_ro。
+from data.ro_connect import connect_ro
+
+BARS_DB = _CACHE_DIR / "bars.db"
 
 _cache = {"ts": 0.0, "data": None}
 
@@ -159,8 +172,8 @@ def one_word_disclosure(entries: list) -> int:
         import sqlite3
         import glob as _glob
         from pathlib import Path as _P
-        _db_paths = ["data/cache/bars.db"] + [
-            str(p) for p in sorted(_P("data/cache").glob("bars_incr_*.db"))[-3:]]
+        _db_paths = [str(BARS_DB)] + [
+            str(p) for p in sorted(_CACHE_DIR.glob("bars_incr_*.db"))[-3:]]
         n = 0
         for e in entries:
             code, d = e.get("code"), e.get("add_date") or e.get("entry_date")
@@ -169,8 +182,7 @@ def one_word_disclosure(entries: list) -> int:
             row = None
             for _p in _db_paths:
                 try:
-                    con = sqlite3.connect(_P(_p).as_uri() + "?mode=ro&immutable=1",
-                                          uri=True, timeout=3)
+                    con = connect_ro(_p, timeout=3)      # ★D1/B1：见文件头（-wal 守卫）
                     row = con.execute(
                         "SELECT open, high, low, close FROM daily_bar WHERE code=? AND date=?",
                         (code, d)).fetchone()
@@ -191,11 +203,13 @@ def one_word_disclosure(entries: list) -> int:
 if __name__ == "__main__":
     st = load_shortterm()
     print(f"短线因子命中 {len(st)} 只")
-    # 排雷扫描
-    mines = [(c, r["consec_down"]) for c, r in st.items() if (r.get("consec_down") or 0) >= 2]
+    # 排雷扫描（★2026 审计修复：面板方向约定=负数触发（consec_limit_down=-1/-2 实测），
+    #   生产路径 apply_limitdown_mine 已用 abs(cd)>=2；此处自检原仍写 `>=2` → 面板负值下恒报 0 只，
+    #   诊断失真（掩盖真实排雷命中）。对齐为 abs()>=2。）
+    mines = [(c, r["consec_down"]) for c, r in st.items() if abs(r.get("consec_down") or 0) >= 2]
     print(f"连续跌停≥2 排雷: {len(mines)} 只")
     for c, v in mines[:5]:
-        print(f"  🔴 {c}: 连续跌停 {int(v)} 天")
+        print(f"  🔴 {c}: 连续跌停 {int(abs(v))} 天")
     # event 加分样本（★#141：consec_up_rank 连板加分已移除 → 只统计 premium/cnt5d + 首板）
     ev = [(c, r["premium_rank"], r.get("consec_up"), r["cnt5d_rank"]) for c, r in st.items()
           if (r.get("premium_rank") or 0) >= 0.85 or (r.get("cnt5d_rank") or 0) >= 0.85

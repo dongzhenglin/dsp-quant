@@ -1,0 +1,542 @@
+# 数据覆盖审计注册表（data/coverage_audit.py 读取；缺失时脚本用内置缺省，不会崩）
+#
+# 用途：把「系统需要哪些数据、各自要补到哪一年」写成配置，代码只读取与判定
+#       新增数据集只改本文件，不改代码。
+# target_start : 总目标起点（总指挥要求补全 2000-01-01 至今）
+# physical_start: 该数据集**物理可用起点**（制度/市场开闸、上游接口最早覆盖）。
+#                 晚于 target_start 时审计标为「制度边界」，不会误报缺口。
+# by_year      : true  报告附带按年覆盖（行数 + 股票数），用于定位缺口年份
+#
+# 2026-09-15 扩充：把用户点名的数据集全部登记（日线/1分钟/5分钟/财务/资金流/龙虎榜/
+#   股东户数/两融/分红/指数/宏观/事件），并区分「落历史库」「实时验证类」「快照类」。
+datasets:
+  #  行情 
+  - key: daily_bar
+    cn: 日线行情（前复权 qfq）
+    db: bars.db
+    table: daily_bar
+    date_col: date
+    where: "adjust='qfq'"
+    physical_start: "1990-12-19"
+    by_year: true
+    note: 回测/因子/择时主数据；2000-2009 已由 data/backfill_pre2010.py 回补（同源新浪 qfq）
+
+  - key: index_daily
+    cn: 指数日线（沪深300/上证等 14 条）
+    db: bars.db
+    table: daily_bar
+    date_col: date
+    where: "adjust='none'"
+    physical_start: "2002-01-04"
+    note: 清单见 config/params.yaml data.index_codes；各指数上市日不同（制度边界）
+
+  - key: minute_1m
+    cn: 1 分钟线
+    db: minute.db
+    table: minute_1m
+    date_col: trade_time
+    # ★2026-10-03 更正：原写 "2024-01-02"，与三方证据矛盾（AGENTS.md 2020-01-02、
+    #   实物 zip 有 2020.zip、minute.db 实测 MIN(trade_time)=2020-01-02 09:31）。
+    #   实测复算：python -c "…SELECT MIN(trade_time) FROM minute_1m"
+    row_count: skip
+    physical_start: "2020-01-02"
+    note: 公开源（TDX/腾讯/东财/THS）不提供 2000 年代分钟历史制度/技术边界；滚动缓存
+
+  - key: minute_5m
+    cn: 5 分钟线
+    db: minute.db
+    table: minute_5m
+    date_col: trade_time
+    row_count: skip
+    physical_start: "2020-01-02"   # ★2026-10-03 同上更正
+    note: 同上；近端全市场 5200+ 只（mootdx 分时聚合 + 腾讯 m5 双源）
+
+  #  财务 
+  - key: finance_report
+    cn: 财报（单季净利润/营收）
+    db: finance.db
+    table: finance_report
+    date_col: period
+    physical_start: "1990-12-31"
+    note: PIT 对齐；上游 baostock/同花顺（真实 ann_date 由 finance_ts 提供）
+
+  - key: finance_ts
+    cn: 财务三表 PIT（含公告日）
+    db: finance_ts.db
+    table: financials_ts
+    date_col: end_date
+    physical_start: "1998-12-31"
+    note: 东财 datacenter-web 回补（data/backfill_finance_ts_em.py）；含 NOTICE_DATEann_date，单位＝元
+
+  - key: quality
+    cn: 质量表（ROE/毛利/现金流）
+    db: finance_quality.db
+    table: quality
+    date_col: period
+    physical_start: "2007-03-31"
+    note: baostock/同花顺质量接口最早 2007（上游边界）
+
+  #  资金 / 事件 
+  - key: hist_mv
+    cn: 历史市值（月末流通市值）
+    db: hist_mv.db
+    table: hist_mv
+    date_col: month
+    physical_start: "2000-01-31"
+    note: 由 amount/turn 反推（data/build_hist_mv.py），零网络；单位＝亿元
+
+  - key: lhb
+    cn: 龙虎榜
+    db: lhb_full.db
+    table: lhb_detail
+    date_col: date
+    physical_start: "2005-01-04"
+    note: 交易所公开披露起点 2005（制度边界）；2005-2009 由 data/backfill_lhb_pre2010.py 回补
+
+  - key: gdhs
+    cn: 股东户数
+    db: gdhs_full.db
+    table: gdhs
+    date_col: period
+    physical_start: "2013-06-30"
+    note: 东财接口最早 2013（上游边界）
+
+  - key: margin_market
+    cn: 两融（市场级）
+    db: rzrq_full.db
+    table: margin_market
+    date_col: date
+    physical_start: "20100331"
+    note: 两融业务 2010-03-31 开闸（制度边界）；东财逐票明细聚合（data/build_margin_market.py）补齐 2016-2017
+
+  - key: dividend
+    cn: 分红送转
+    db: stock_dividend.db
+    table: dividend
+    date_col: date
+    physical_start: "1990-03-01"
+    note: 含 1990 年代；另有 dividend_cash 现金分红表
+
+  #  宏观 
+  - key: social_finance
+    cn: 社融增量（月）
+    db: macro.db
+    table: social_finance
+    date_col: month
+    physical_start: "2015-01"   # ★R431：上游（东财 macro_china_shrzgm）仅覆盖 2015+，官方口径 2002 起但无免费全历史源 ⇒ 按"物理可用起点"定义更正
+    note: 官方社融口径 2002 起，免费上游（东财）仅 2015+  上游源边界；替代序列见 macro_series.new_credit / rmb_loan（2008+）
+
+  - key: macro_series
+    cn: 宏观扩展序列（新增信贷/人民币贷款/社融）
+    db: macro.db
+    table: macro_series
+    date_col: period
+    physical_start: "2008-01"
+    note: data/extend_macro_series.py；单位＝亿元；信贷脉冲长序列（2008+）
+
+  - key: bond_yield
+    cn: 国债收益率（10Y/2Y）
+    db: macro.db
+    table: bond_yield
+    date_col: date
+    physical_start: "2002-01-04"
+    note: 中债收益率曲线 2002 起
+
+  #  基础 / 快照 
+  - key: stock_basic
+    cn: 股票列表（含退市标记）
+    db: stock_basic.db
+    table: stock_basic
+    date_col: ipo_date
+    physical_start: "1990-12-19"
+    note: 现存票；退市/暂停上市清单见 data/cache/delisted_list.csv
+
+  - key: consensus_snap
+    cn: 一致预期快照
+    db: consensus_snap.db
+    table: consensus_snap
+    date_col: snap_date
+    physical_start: "2026-09-01"
+    note: 快照类（按日刷新，不保留长历史）
+
+  # ★2026-11-22 R420 补登记（业主批准）：以下 5 张表此前不在覆盖审计 ⇒ 缺口看不见。
+  #   ★只补"归属明确"的：每条都在 refill 里指向真实存在的任务/脚本，不猜。
+  - key: valuation_daily_ext
+    cn: 估值日表（PE/PB/PS/PCF + 换手）
+    db: valuation.db
+    table: valuation_daily
+    date_col: date
+    physical_start: "2006-01-04"
+    row_count: skip
+    note: ★R420 补登记；★R708 实测 15,957,899 行 / 2006-01-04~2026-11-27（COUNT(*) 0.86s）
+
+  - key: tick_snapshot
+    cn: 逐笔快照
+    db: tick.db
+    table: tick
+    date_col: trade_time
+    physical_start: "2026-11-17"
+    row_count: skip
+    note: ★R420 补登记；★R708 实测 402,032 行 / 2026-11-17~2026-11-27；快照域（本地只留最近几日），漏一天不可回补
+
+  - key: index_valuation_daily_ext
+    cn: 指数估值日表
+    db: index_valuation.db
+    table: index_valuation_daily
+    date_col: date
+    physical_start: "2026-01-15"
+    note: ★R420 补登记；★R703：快照域（danjuan 只给当日）—— 20260121~20260929 共 169 个交易日
+      **上游无历史、不可回补**（`data/raw_archive` 只覆盖 2026-10-02 起；11-05/11-11 已由中证官方备用源补上，10-19 仍缺），
+      故热力按 snapshot_by_date 画灰而不是画红；缺口上限见 validation/test_snapshot_gap_registry.py
+
+  - key: moneyflow_daily_reg
+    cn: 个股资金流日表
+    db: moneyflow.db
+    table: moneyflow_daily
+    date_col: date
+    physical_start: "2010-03-01"
+    row_count: skip
+    note: ★R420 补登记；★R708 实测 15,016,966 行（与 fund_flow 同一张表，行数复用同一次 COUNT(*)）
+
+  - key: sector_calendar_reg
+    cn: 交易日历（本地派生，含 is_trading_day）
+    db: sector.db
+    table: trading_calendar
+    date_col: date
+    physical_start: "1990-12-19"
+    note: ★R420 补登记；全仓多处依赖它判是否交易日
+
+
+  # ★2026-11-22 R433 补登记：用「任务级通道」绕过 B14 限制 —— `LWQuant-AstockSync` 的脚本
+  #   `data/sync_astock_data.py` **已是登记 writer**，且确实写 holders.db ⇒ task 通道合格。
+  - key: free_holders_ext
+    cn: 十大流通股东（披露驱动）
+    db: holders.db
+    table: free_holders
+    date_col: end_date
+    physical_start: "2003-12-31"
+    row_count: skip
+    note: ★R433 补登记；按定期报告披露，非日频；★R708 实测 2,689,922 行
+
+  - key: gbbq_ext
+    cn: 股本变迁（事件驱动）
+    db: gbbq.db
+    table: gbbq
+    date_col: date
+    physical_start: "1990-03-01"
+    note: ★R434 补登记；★2026-11-26 已由 data/refresh_gbbq_eltdx.py（eltdx 在线）刷新到 20261208（203,306 行）
+
+  - key: mf_stock_daily_ext
+    cn: 板块资金流日表
+    db: moneyflow_board.db
+    table: mf_stock_daily
+    date_col: date
+    physical_start: "2015-01-05"
+    row_count: skip
+    note: ★R434 补登记；★R708 实测 12,305,806 行 / 2015-01-05~2026-11-27（此前 asset_inventory 的库级 rows=2,887 是过期值）
+event_series:
+  # ★2026-11-22 R423 重建：本段原内容在我误删中丢失（备份里没有，它是 R414 之后新增的）。
+  #   按 build_lake_matrix.py 契约（dict + key）与幸存 display 补**最小可用集**，待人工核对补全。
+  key: lhb_gdhs_margin_dividend
+  cn: 事件序列（龙虎榜 / 股东户数 / 两融 / 分红）
+  note: ★R423 重建；取数位置由 display 提供（优先级 display > 本条）
+
+live_api:
+  # ★2026-11-22 R423 重建：同上，按 builder 契约（list + key）补最小集，待人工核对。
+  - key: announcements
+    cn: 公告索引（实时通道）
+    note: ★R423 重建；display 已给出 announcement.db::announcement_index/ann_date
+  - key: fund_flow
+    cn: 资金流（实时通道）
+    note: ★R423 重建；待人工核对原 api 字段
+
+semantics_vocab:
+  append:   历史追加 · 可回补
+  envelope: 滚动窗口 · 上游只给近端
+  snapshot: 快照式 · 漏一天即永久缺口
+  derived:  派生 · 可重算
+  static:   静态表 · 无日期序列
+
+# 热力模式（决定这一行在覆盖热力图上怎么画，"缺一格"算不算缺口）
+
+heat_modes:
+  by_date:  逐日实查（缺口 = 当日库里真的没有行）
+  cadence:  按节奏包络（不逐日校验；空档按该数据集自身的发布节奏解释，**不是**缺口）
+  snapshot: 仅水位日可见（快照域；窗口内其余日不算缺口）
+  snapshot_by_date: 逐日实查 + 快照域（逐日显示有没有行，但缺失日按「漏采即不可回补」画灰、不报红缺口）
+  none:     不参与热力（静态表 / 实时通道 / 无日期序列）——整行画"无分区"
+
+# 分层（下发给页面动态分组；页面不硬编码任何层名/顺序）
+
+layers:
+  - {id: market,      label: 行情与估值, note: 日线 / 指数 / 分钟 / 历史市值 —— 回测与因子的输入底座}
+  - {id: fundamental, label: 财务基本面, note: 财报 / 三表 PIT / 质量指标}
+  - {id: capital,     label: 资金与事件, note: 龙虎榜 / 两融 / 分红 / 股东户数 / 事件索引}
+  - {id: macro,       label: 宏观,       note: 社融 / 信贷脉冲 / 国债收益率}
+  - {id: base,        label: 基础与快照, note: 股票列表 / 一致预期快照}
+  - {id: live,        label: 实时通道,   note: "实时通道与事件流（资金流 / 公告）—— ★2026-10-09 更正：两者均已落长历史库，本层只是保留其原分组，不代表'不落库'"}
+
+lake_overview:
+  matrix: data/cache/lake_matrix.json
+  max_days: 400            # 矩阵保留的交易日数上限（页面可在此范围内再切片/缩放）
+  default_days: 90         # 页面默认缩放窗口（参照 CNEquity 概览页 days=90）
+  stale_grace_days: 2      # 全局宽限：水位与 anchor 相差 <= 该值不算滞后
+  heavy_row_count: false   # 对 row_count: skip 的大表是否做整表 COUNT(*)（minute.db 51.2 GB 级，默认关）
+  # ★2026-10-15 修正（R347）：过去 budget_s=150 时，一次 NAS 争用让 daily_bar 单行实查吃掉 751s ⇒
+  #   其余 19 行全部"未实查"，却被记成 status=error ⇒ 页面报「存在错误 · 18 个需要处理」。
+  #   现在两层限额 + 一个诚实状态：
+  #     row_cap_s  每个数据集自己的实查硬顶（到点只中断该行，不动别人；正常耗时 1~7s/行）
+  #     budget_s   整轮构建的总兜底（≈ 20 行 × row_cap_s，正常一轮实测 ≈20s，用不到）
+  #   两层都用尽的行记 status=unknown「本次未实查」：灰点、不计入「需处理」、不把 hero 拉成 error。
+  budget_s: 900
+  row_cap_s: 45
+  # ★anchor 补齐（2026-10-08 实测得到）：交易日历表 sector.db::trading_calendar 只到 20260930
+  #   （13,070 行），而 bars.db 已有 2026-10-08 的行情 ⇒ 只按日历走，"最新交易日"会凭空少一天。
+  #   下面这项指定用哪个数据集**自己的日期**把轴尾部补齐（有行情 = 当日开市，是最强的证据）；
+  #   补齐的每一天都写进输出的 anchor_boost.extra_days，不静默。设成 none 即关闭。
+  anchor_dataset: index_daily
+  # 热力单元格取值协议（builder 写、页面读；★与 heat_modes 对应，未列入此处即非法）
+  #   0 早于该数据集 physical_start（区间外）
+  #   1 该日在库里真的有行
+  #   2 缺口 —— 仅 by_date 模式且交易日历说该日应开市
+  #   3 属其自身节奏的间隔（cadence 模式；快照域窗口内其余日也走这里，不谎报缺口）
+  #   4 不参与热力（heat_mode: none，或该数据集本次未实查 —— 未实查一律全灰，绝不用没测到的数字画红格）
+  legend:
+    - {code: 0, label: 覆盖区间外}
+    - {code: 1, label: 有覆盖}
+    - {code: 2, label: 缺口（该交易日真的没有行）}
+    - {code: 3, label: 属其节奏的间隔（非日更 / 快照）}
+    - {code: 4, label: 不参与热力（按设计不适用 / 本次未实查）}
+
+# 逐数据集展示元数据（key 必须与上面 datasets[] / event_series / live_api 的 key 对齐）
+#   layer        分层 id（同上 layers[].id）
+#   granularity  粒度（日 / 分钟 / 季 / 月 / 事件 / 静态 / 实时）—— 展示用
+#   semantics    语义 id（同上 semantics_vocab）
+#   cadence_days 该数据集"多久没动才算滞后"的容忍天数（已含周末/长假余量）
+#   heat_mode    热力模式 id（同上 heat_modes）
+#   row_count    auto = 正常 COUNT(*)；skip = 跳过（大表整表计数成本高，页面显示"—"而不是猜一个数）
+#   report_lag_days 可选：「正常披露延迟」覆盖（天），缺省按 expectation.report_lag_days 的
+#                granularity 取值 —— 决定 status=fresh 的门槛（见上方 expectation 段）
+#   db/table/date_col  可选**显式覆盖**：仅当该 key 不在 datasets[]/event_series 里、
+#                      或需要指向另一张表时使用；优先级 display > datasets[] > event_series。
+#   carriers     可选「多载体」声明（★2026-10-09 新增）：一个数据集的真实覆盖常常是**多份
+#                物理文件**的并集（分钟数据 = minute.db ∪ 回填库 ∪ 供应商 zip）。每项：
+#                  kind: sqlite（db/table/date_col 必填；count_rows 默认 true；rows_expr 可换 SQL
+#                        表达式；dates=false 表示该载体没有日期语义，只计数）+ 可选 where
+#                  kind: parquet_dir（dir 必填，相对仓根；文件名 = <YYYYMMDD>.parquet；
+#                        count_rows 默认 true ⇒ 行数走 pyarrow 页脚，182 文件约 1.5s）
+#                  kind: zip_dir（dir 必填；只列成员名取日期，**不解压**；count_rows 默认 true ⇒
+#                        本仓一律显式关掉，读页脚要全量解压、成本不可接受 ⇒ 不估算）
+#                可选 label（展示名）。声明后：覆盖/水位 = 各载体日期**并集**、行数 = 可计数载体
+#                之和（存在未计数载体时该行标 `partial`、页面显示 ≈）、体积 = 各载体文件字节之和。
+#                ★未声明 carriers 的数据集行为完全不变（向后兼容）。
+# ★2026-10-17 R355：低频数据集的「正常披露延迟」（fresh 判据的唯一旋钮）
+#   为什么需要：旧判据只认「水位 == anchor（最近已收盘交易日）」为 fresh，而季报的
+#   `cadence_days` 是 130 天、正常披露延迟本来就有 1~4 个月 ⇒ quality / finance_report /
+#   gdhs 这些行**永远**显示「滞后」，用户点多少轮「一键补下载」都看不到状态变化（数据其实已到位）。
+#   现判据：水位 >= 「已到期应披露的最后一个期次边界」⇒ fresh；只在 cadence 内落后 ⇒ lag；超出 ⇒ stale。
+#   report_lag_days = 该粒度数据在期次结束后多久**要求**已披露（天）：
+#     · 季：A股季报法定 1 个月内披露（年报 4 个月）⇒ 取 45 天宽限（够覆盖跨年/长假）
+#     · 月：社融/宏观月度数据一般次月 15~20 日发布 ⇒ 20 天
+#     · 日/分钟/事件/静态：无披露延迟概念 ⇒ 0（水位必须等于 anchor）
+#   overrides 可按数据集 key 逐行调整（如 {quality: 45}）。display.<key>.report_lag_days 也可覆盖。
+
+expectation:
+  report_lag_days:
+    季: 45
+    月: 20
+    日: 0
+    分钟: 0
+    事件: 0
+    静态: 0
+  overrides:
+    # ★2026-11-26：两融 T 日数据由交易所/东财于 T+1 才可取（实测 2026-11-26 21:06 重取 5 天只到 11-25：
+    #   11-20/23/24/25 有、11-26 无）。没有这条 ⇒ 矩阵把"今天的两融"画成红缺口，非交易日/每天晚间都假红。
+    margin_market: 1
+
+display:
+  daily_bar:         {layer: market,      granularity: 日,   semantics: append,   cadence_days: 5,   heat_mode: by_date,  row_count: auto}
+  index_daily:       {layer: market,      granularity: 日,   semantics: append,   cadence_days: 5,   heat_mode: by_date,  row_count: auto}
+  # ★2026-10-09 更正（用户「缺漏的数据请补全」）：minute_1m/5m 的**近期权威载体不是 minute.db**，
+  #   而是 data/minute/backfill/{1m,5m}/<YYYYMMDD>.parquet（写入器 data/minute_backfill_astock.py 的
+  #   BF_1M/BF_5M；消费者 data/ingest_ths_local_minute.py、data/data_contract.py、
+  #   factors/opportunities/auction_strength.py、data/build_minute_factors.py 等），
+  #   再叠加供应商年度 zip（data/minute/download/{1m,5m}_price_zip，2020-01-02 起）。
+  #   只登记 minute.db ⇒ 水位 2026-09-16、滞后 22 天、窗口内 10 个红格 = **假缺口**
+  #   （实测：回填库 182 个日文件到 2026-10-08，zip 1,625 个日成员到 2026-09-14）。
+  #   ⇒ 本行声明 3 个载体，builder 按**并集**算覆盖/水位/体积；zip 按设计不计数 ⇒ 行数标 partial。
+  minute_1m:
+    layer: market
+    granularity: 分钟
+    semantics: envelope
+    cadence_days: 15
+    heat_mode: cadence
+    row_count: skip
+    carriers:
+      - kind: sqlite
+        db: minute.db
+        table: minute_1m
+        date_col: trade_time
+        # ★2026-11-28 R708：库上早已有 idx_minute_1m_tt / idx_minute_5m_tt。
+        #   原 `dates: false` + label 里的「trade_time 无索引 ⇒ 26 GB 全扫」是索引建好**之前**
+        #   的旧判断（且 26 GB 也与实测 51.2 GB 不符）。实测拆开写 `SELECT MIN(...)` /
+        #   `SELECT MAX(...)` 各 0.00s（合成一条 MIN,MAX 才会退化成 47s 全索引扫描）⇒ 恢复日期探测。
+        #   COUNT(*) 仍很贵（1m 实测 224.75s / 2.37 亿行）⇒ 行数走 --refresh-counts 预热缓存。
+        count_rows: cached
+        label: "minute.db::minute_1m（供应商近端窄面板 · 整库体积）"
+      - kind: parquet_dir
+        dir: data/minute/backfill/1m
+        label: "data/minute/backfill/1m（回填库 · 近期权威载体）"
+      - kind: zip_dir
+        dir: data/minute/download/1m_price_zip
+        count_rows: false
+        label: "data/minute/download/1m_price_zip（供应商年度 zip）"
+  minute_5m:
+    layer: market
+    granularity: 分钟
+    semantics: envelope
+    cadence_days: 15
+    heat_mode: cadence
+    row_count: skip
+    carriers:
+      - kind: sqlite
+        db: minute.db
+        table: minute_5m
+        date_col: trade_time
+        count_rows: cached          # ★R708：COUNT(*) 实测 31.9s / 6078 万行 ⇒ 同样走缓存
+        label: "minute.db::minute_5m（供应商近端窄面板 · 整库体积）"
+      - kind: parquet_dir
+        dir: data/minute/backfill/5m
+        label: "data/minute/backfill/5m（回填库 · 近期权威载体）"
+      - kind: zip_dir
+        dir: data/minute/download/5m_price_zip
+        count_rows: false
+        label: "data/minute/download/5m_price_zip（供应商年度 zip）"
+  hist_mv:           {layer: market,      granularity: 月,   semantics: derived,  cadence_days: 60,  heat_mode: cadence,  row_count: auto}
+  finance_report:    {layer: fundamental, granularity: 季,   semantics: append,   cadence_days: 130, heat_mode: cadence,  row_count: auto}
+  finance_ts:        {layer: fundamental, granularity: 季,   semantics: append,   cadence_days: 130, heat_mode: cadence,  row_count: auto}
+  quality:           {layer: fundamental, granularity: 季,   semantics: append,   cadence_days: 130, heat_mode: cadence,  row_count: auto}
+  lhb:               {layer: capital,     granularity: 日,   semantics: append,   cadence_days: 10,  heat_mode: cadence,  row_count: auto}
+  margin_market:     {layer: capital,     granularity: 日,   semantics: append,   cadence_days: 10,  heat_mode: by_date,  row_count: auto}
+  dividend:          {layer: capital,     granularity: 事件, semantics: append,   cadence_days: 30,  heat_mode: cadence,  row_count: auto}
+  gdhs:              {layer: capital,     granularity: 季,   semantics: append,   cadence_days: 130, heat_mode: cadence,  row_count: auto}
+  # ★2026-10-09：事件索引行 = 上面四行（lhb/gdhs/margin_market/dividend）的**并集**。
+  #   载体声明成那四张源表 ⇒ 覆盖/水位取四源并集（1990-03-01~2026-11-27）。
+  #   ★2026-11-28 R708：这四张都是小表，实查行数（合计 0.05s）并显示为本行行数；
+  #   同时 `counts_in_total: false` ⇒ 汇总行不重复计入页面「行数」总计。
+  lhb_gdhs_margin_dividend:
+    layer: capital
+    granularity: 事件
+    semantics: derived
+    cadence_days: 30
+    heat_mode: none
+    row_count: auto
+    # ★2026-11-28 R708：这四张表都是**小表**（合计 COUNT(*) 实测 0.05s）⇒ 不再留空。
+    #   本行是四源并集的**汇总视图**，其行数已由 lhb / gdhs / margin_market / dividend
+    #   四行各自计数 ⇒ `counts_in_total: false`，避免页面「行数」总计把同一批行算两遍。
+    counts_in_total: false
+    carriers:
+      - {kind: sqlite, db: lhb_full.db, table: lhb_detail, date_col: date, count_rows: true,
+         label: "龙虎榜 lhb_full.db::lhb_detail"}
+      - {kind: sqlite, db: gdhs_full.db, table: gdhs, date_col: period, count_rows: true,
+         label: "股东户数 gdhs_full.db::gdhs"}
+      - {kind: sqlite, db: rzrq_full.db, table: margin_market, date_col: date, count_rows: true,
+         label: "两融 rzrq_full.db::margin_market"}
+      - {kind: sqlite, db: stock_dividend.db, table: dividend, date_col: date, count_rows: true,
+         label: "分红 stock_dividend.db::dividend"}
+  social_finance:    {layer: macro,       granularity: 月,   semantics: append,   cadence_days: 75,  heat_mode: cadence,  row_count: auto}
+  macro_series:      {layer: macro,       granularity: 月,   semantics: append,   cadence_days: 75,  heat_mode: cadence,  row_count: auto}
+  bond_yield:        {layer: macro,       granularity: 日,   semantics: append,   cadence_days: 10,  heat_mode: by_date,  row_count: auto}
+  stock_basic:       {layer: base,        granularity: 静态, semantics: static,   cadence_days: 30,  heat_mode: none,     row_count: auto}
+  consensus_snap:    {layer: base,        granularity: 日,   semantics: snapshot, cadence_days: 30,  heat_mode: snapshot, row_count: auto}
+  # ★2026-10-09 更正：资金流的**真实落库载体**是 data/cache/moneyflow.db::moneyflow_daily
+  #   （实测 14,816,259 行 / 2010-03-01~2026-10-08 / PK(date,code) / 2.91 GB / 5,268 只·最新窗口）。
+  #   实测成本（2026-10-09）：COUNT(*) 0.73s、MIN/MAX 2.13s、窗口内 DISTINCT 日期 3.38s
+  #   ⇒ 完全可以走 by_date 逐日实查（此前的 `heat_mode: none` = 整行不参与热力，属过度保守）。
+  #   live_api.fund_flow 的「实时验证通道」仍存在，仅用于当日对拍（见该条 note）。
+  fund_flow:
+    layer: live
+    granularity: 日
+    semantics: append
+    cadence_days: 30
+    heat_mode: by_date
+    row_count: auto
+    carriers:
+      - kind: sqlite
+        db: moneyflow.db
+        table: moneyflow_daily
+        date_col: date
+        label: "moneyflow.db::moneyflow_daily（个股资金流长历史库，写入器 data/build_moneyflow.py + data/sync_astock_data.py）"
+  # ★announcements 在 datasets[]/live_api 里只登记了「通道」、没有 db/table（它是后来才落长历史库的）；
+  #   下面三行是 display 对取数位置的**显式覆盖**，优先于 datasets[]（见 builder 的 resolve 顺序）。
+  #   若哪天它进了 datasets[]，删掉这三行即可，其余不变。
+  announcements:     {layer: live,        granularity: 事件, semantics: append,   cadence_days: 30,  heat_mode: cadence,  row_count: auto,
+                      db: announcement.db, table: announcement_index, date_col: ann_date}
+
+# ══════════════════════════════════════════════════════════════════════
+# refill —— 数据层「补下载」按钮的唯一真源（★2026-10-15 R347 新增，用户需求）
+#   数据层每一行右侧都有「补下载」：点它把该数据集的**权威写入器**跑一遍。为什么写在配置里
+#   而不是写死在页面：写入器是"会变的东西"（铁律 2），且必须先建数据通道再建 UI（铁律 6）
+#   —— 页面只渲染接口下发的 refill 元数据，一个脚本名都不硬编码。
+#   三种通道之一（task 优先于 cmd；unavailable = **已知没有**补数通道 ⇒ 按钮置灰并显示原因，
+#   绝不假装能补）：
+#     task: <config/tasks.yaml 的任务名>  ⇒ 复用既有 POST /api/task_trigger
+#                                            （台账 / 单飞锁 / 输出日志 / 任务页可见，全部复用）
+#     cmd:  [脚本相对仓根, 参数...]        ⇒ POST /api/live/lake_refill {key}：按 start_task
+#                                            同款约定经 data/task_run.py 拉起（脚本必须在仓根内
+#                                            且存在 / 单飞锁 / logs/lake_refill_<key>_<ts>.log 落盘）
+#   label = 按钮 tooltip 的人话说明；eta = 预期耗时量级（给量级，不是承诺）。
+#   ★为什么不把这些补数脚本塞进 tasks.yaml 再用统一通道：tasks.yaml 是**计划任务的单一真源**，
+#     没有 schedule 的条目会被调度器 / 一键修复当成"该注册的系统任务"；补下载是按需能力。
+#   ★`--since` 一律给"只补近期"的起点：这些脚本都幂等（INSERT OR REPLACE / 只增不改），重跑无害；
+#     全历史重跑（两融自 2010、财务三表 ≈4.6 小时）对"补最近几格"没有意义。
+#   ★耗时只写脚本 docstring **自己标注过**的，其余标"未标注"，不编数字。
+# ══════════════════════════════════════════════════════════════════════
+  # ★2026-11-28 R708：这五行原来 `row_count: skip`，页面上只能显示「库级」甚至「—」，
+  #   但实测 COUNT(*) 都不贵（valuation 0.86s / tick 0.28s / moneyflow_daily_reg 与 fund_flow
+  #   同表命中本轮复用 / free_holders 3.33s / mf_stock_daily 12.36s）⇒ 全部改为实查。
+  valuation_daily_ext: {layer: market, granularity: 日, semantics: append, cadence_days: 5, heat_mode: by_date, row_count: auto}
+  tick_snapshot: {layer: market, granularity: 分钟, semantics: snapshot, cadence_days: 5, heat_mode: snapshot, row_count: auto}
+  index_valuation_daily_ext: {layer: market, granularity: 日, semantics: snapshot, cadence_days: 5, heat_mode: snapshot_by_date, row_count: auto}
+  moneyflow_daily_reg: {layer: live, granularity: 日, semantics: append, cadence_days: 5, heat_mode: by_date, row_count: auto}
+  sector_calendar_reg: {layer: base, granularity: 日, semantics: append, cadence_days: 5, heat_mode: by_date, row_count: auto}
+  free_holders_ext: {layer: capital, granularity: 季, semantics: append, cadence_days: 120, heat_mode: cadence, row_count: auto}
+  gbbq_ext: {layer: base, granularity: 日, semantics: append, cadence_days: 5, heat_mode: by_date, row_count: auto}
+  mf_stock_daily_ext: {layer: capital, granularity: 日, semantics: append, cadence_days: 5, heat_mode: by_date, row_count: auto}
+refill:
+  daily_bar:      {cmd: [data/incremental_daily_astock.py, --workers, "2"], label: "日线增量 → bars.db::daily_bar（腾讯批量，一次写 qfq+不复权）：data/incremental_daily_astock.py --workers 2（当日快照式，幂等；Tushare 版为计划任务 LWQuant-TushareInc 的回退路径）", eta: "5~15 分钟（未标注）"}
+  index_daily:    {cmd: [data/fetch_index_daily.py], label: "指数日线增量 → bars.db 指数行：data/fetch_index_daily.py（默认回看 15 个交易日；--days 60 补更长，--all 全历史；指数清单来自 config/params.yaml::data.index_codes）", eta: "1~3 分钟（未标注）"}
+  minute_1m:      {task: LWQuant-MinuteBackfill, label: "分钟线回填：data/minute_backfill_astock.py --workers 12（默认回看最近 3 个交易日，已有文件跳过，--force 重算）", eta: "3~20 分钟（未标注）"}
+  minute_5m:      {task: LWQuant-MinuteBackfill, label: "同上 —— 该任务一次同时补 1m 与 5m，两个数据集共用这一个入口", eta: "3~20 分钟（未标注）"}
+  hist_mv:        {cmd: [data/build_hist_mv.py], label: "月末流通市值（本地派生，零网络）：data/build_hist_mv.py（主键 (month,code)，断点续拉；--start 2023-01 从某月续）", eta: "1~3 分钟（未标注）"}
+  finance_report: {cmd: [data/fetch_finance_em.py, --table, report], label: "财务摘要全市场（★R354 起改走东财 datacenter 批量端点）：data/fetch_finance_em.py --table report（一期 27 页 ≈5,384 行 ≈5 秒；元→亿元、roe 小数口径与历史 akshare 行逐字一致；--quarters-back N 拉最近 N 个已结束季度，默认 1；退出码 0=全部成功 / 6=部分完成 / 7=一票未成。旧的 data/fetcher_finance.py 保留但上游已死 —— akshare 同花顺接口报 'NoneType' object has no attribute 'string'）", eta: "约 5~20 秒（1 期 27 页；--quarters-back 6 约 35 秒）；对比旧通道全量 40 分钟"}
+  finance_ts:     {cmd: [data/fetch_finance_em.py, --table, ts], label: "财务三表 PIT（东财 datacenter 批量，含公告日）：data/fetch_finance_em.py --table ts（★R356 起按报告期全市场批量；PIT 保护：更晚公告日不覆盖最早可得版本，重述另写 financials_ts_revision；旧的 data/backfill_finance_ts_em.py 保留但逐票太慢）", eta: "约 20~40 秒（1 期：三表 + 股本共 ~30 页）；对比旧通道逐票约 4.6 小时"}
+  quality:        {cmd: [data/fetch_finance_em.py, --table, quality], label: "财务质量细节（F-Score 基础，★R354 起改走东财 datacenter 批量端点）：data/fetch_finance_em.py --table quality（RPT_F10_FINANCE_MAINFINADATA，一期 27 页 ≈5,384 行 ≈5 秒；roe_avg/gp_margin/np_margin/liability_to_asset 百分数、current_ratio/cfo_* 倍率，与 data_contract.py::unit_contract 一致；code 裸 6 位与 finance.db 同口径；--quarters-back N 拉最近 N 个已结束季度，默认 1；退出码 0=全部成功 / 6=部分完成 / 7=一票未成。旧的 data/fetch_quality.py 上游 baostock 已黑名单（10001011）、data/fetch_quality_tushare.py 需 token，均保留但不可用）", eta: "约 5~20 秒（1 期 27 页；--quarters-back 6 约 35 秒）；对比旧通道 4~5 小时"}
+  lhb:            {cmd: [data/fetch_events_akshare.py, --which, lhb, --since, "2026-09-01"], label: "龙虎榜（东财）：data/fetch_events_akshare.py --which lhb --since 2026-09-01（主键幂等 INSERT OR REPLACE；脚本内按 120 天分段，段内已齐则跳过）", eta: "2~10 分钟（未标注）"}
+  margin_market:  {cmd: [data/backfill_margin_recent.py, --since, "2026-01-01", --workers, "6"], label: "两融市场级（东财）：data/backfill_margin_recent.py --since 2026-01-01 --workers 6（幂等 PK(date,market)；专治 build_margin_market.py 被「单查询 100 页 = 50000 行」静默截断的缺口）", eta: "1~5 分钟（未标注）"}
+  dividend:       {cmd: [data/build_dividend_mootdx.py, --workers, "16", --max-seconds, "1200"], label: "分红送转事件表 → stock_dividend.db::dividend（通达信除权除息，TCP 不封 IP）：data/build_dividend_mootdx.py --workers 8（★只增不改 upsert：ON CONFLICT DO UPDATE SET col=COALESCE(excluded.col, 旧值)，绝不 DELETE、绝不写空 ⇒ 不会回退 quant_data 迁移快照的既有行；默认丢弃未来已公告事件日防前视，--include-future 可放开；--verify 只体检；退出码 6＝触到时限、已处理部分已落盘可重跑 / 7＝失败票过多）", eta: "约 3~5 分钟（脚本自报：实测 60 只 2.3 s ⇒ 全市场 5,905 只约 4 分钟）"}
+  gdhs:           {cmd: [data/fetch_events_akshare.py, --which, gdhs, --since, "2019-06-30"], label: "股东户数（东财）：data/fetch_events_akshare.py --which gdhs --since 2019-06-30（幂等）", eta: "2~10 分钟（未标注）"}
+  lhb_gdhs_margin_dividend: {cmd: [data/build_unified_db.py], label: "统一查询库重建（本地，零网络）：data/build_unified_db.py —— event_series 是四源并集索引，源库补完后**必须重建它**才会跟着更新", eta: "1~5 分钟（未标注）"}
+  social_finance: {cmd: [data/fetch_macro_cache.py], label: "社融（东财 + 人行近端通道）：data/fetch_macro_cache.py（幂等 REPLACE；近两年走人行官方通道）", eta: "1~3 分钟（未标注）"}
+  macro_series:   {cmd: [data/extend_macro_series.py], label: "宏观信用序列（社融 / 新增信贷 / 人民币贷款）：data/extend_macro_series.py（--verify 只读数不联网）", eta: "1~3 分钟（未标注）"}
+  bond_yield:     {cmd: [data/fetch_macro_cache.py], label: "国债收益率 10Y/2Y（自 2002-01-01 全历史重取后 REPLACE）：data/fetch_macro_cache.py", eta: "1~3 分钟（未标注）"}
+  stock_basic:    {task: LWQuant-StockBasic, label: "基础标的 + 申万行业：data/migration/p10_stock_basic_sw.py --step basic（申万单独一条计划任务 LWQuant-SwIndustry；含申万可用 --step all）", eta: "1~3 分钟（未标注）"}
+  consensus_snap: {cmd: [data/fetch_consensus_snap.py], label: "一致预期快照（同花顺）：data/fetch_consensus_snap.py（不传 --date ⇒ 最近已收盘交易日；非交易日/日历 unknown 一律拒绝落库；重取同日加 --force）", eta: "1~5 分钟（未标注）"}
+  fund_flow:      {task: LWQuant-Moneyflow, label: "个股资金流 → moneyflow.db::moneyflow_daily（新浪）：data/migration/p11_moneyflow.py（自报时限 --max-seconds 5100；退出码 6=到时限部分完成 / 7=网络熔断）", eta: "全市场约 59 分钟（脚本自报）"}
+  announcements:  {cmd: [data/fetch_announcement_index.py], label: "巨潮公告索引增量：data/fetch_announcement_index.py（窗口自动最多 10 个日历日；补历史用 --start/--end，全量 --full）", eta: "约 20 秒/日历日（脚本自报）"}
+
+# ★heat_mode 取舍（写清楚，免得下一个人以为是漏配）：
+#   by_date 只给"**每个交易日都必须有行**"的五个域 —— daily_bar / index_daily / bond_yield /
+#   margin_market / fund_flow（★2026-10-09 加入：moneyflow_daily 日更、可回补，实测逐日实查仅 3.4s）。
+#   它们缺一格就是**真缺口**，值得红。
+#   lhb / dividend / announcements 虽然带日期，但**发布本身按事件**（龙虎榜可能某交易日无票、
+#   分红/公告在非交易日也会发生）⇒ 一律 cadence：逐日比对只会造出**假缺口**。
+#   （★口径来源：R158/R159 —— 登记/报警只记真缺口，判缺口要按"应有天数"算，不能只看"天数少"。）
+  valuation_daily_ext: {task: LWQuant-AstockValuation, label: "估值日更 → valuation.db::valuation_daily（baostock PE/PB/PS/PCF + 换手；800 只 × 15 天）", eta: "5~15 分钟（未标注）"}
+  tick_snapshot: {task: LWQuant-TickCollect, label: "逐笔快照 → tick.db::tick（当日采集；快照域不可回补）", eta: "1~5 分钟（未标注）"}
+  index_valuation_daily_ext: {task: LWQuant-IndexValuation, label: "指数估值 → index_valuation.db::index_valuation_daily（每日 18:10）", eta: "1~3 分钟（未标注）"}
+  moneyflow_daily_reg: {task: LWQuant-Moneyflow, label: "个股资金流 → moneyflow.db::moneyflow_daily（每日 17:25）", eta: "3~10 分钟（未标注）"}
+  sector_calendar_reg: {cmd: [data/backfill_trading_calendar.py], label: "交易日历回补 → sector.db::trading_calendar（本地派生 + 官方对账）", eta: "1~2 分钟（未标注）"}
+  free_holders_ext: {task: LWQuant-AstockSync, label: "十大流通股东 → holders.db::free_holders（sync_astock_data.py --steps holders；随 16:20 同步任务）", eta: "随任务（5~20 分钟）"}
+  gbbq_ext: {cmd: [data/refresh_gbbq_eltdx.py], label: "股本变迁 → gbbq.db::gbbq（eltdx 在线拉 1990 年起全量，upsert 幂等；不再依赖本地通达信 gbbq 文件）", eta: "10~30 秒（实测 6,669 只 / 8.4s）"}
+  mf_stock_daily_ext: {cmd: [data/build_moneyflow.py], label: "板块资金流 → moneyflow_board.db::mf_stock_daily（moneyflow 域 writer）", eta: "3~10 分钟（未标注）"}

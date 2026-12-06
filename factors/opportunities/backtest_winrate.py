@@ -27,23 +27,31 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(BASE))
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接统一走 data/ro_connect.py::connect_ro（唯一判据来源，
+#   守卫 ro_connect.py:71）：`-wal`/`-journal` 非空或库文件头第 18/19 字节=2 ⇒ 拒绝 immutable、
+#   回落 mode=ro。理由：`immutable=1` **完全不读 `-wal`** ⇒ 有未 checkpoint 的 WAL 时**静默少读
+#   已提交行**（受控实验 1000+500 行只读到 1000 行且不报错；证据 fixes_D.md §D1）。本文件原 2 处
+#   硬写 immutable（finance.db / finance_quality.db）⇒ 改 connect_ro（回测口径读旧财报=结论失真）。
+from data.ro_connect import connect_ro
 
 import numpy as np
 import pandas as pd
 
 from factors.opportunities.scan import triggers
 
-BARS_DB = r"data\cache\bars.db"
-FIN_DB = r"data\cache\finance.db"
-QD_DB = r"data\cache\finance_quality.db"
-BASIC_DB = r"data\cache\stock_basic.db"
+BARS_DB = str(_CACHE_DIR / "bars.db")
+FIN_DB = str(_CACHE_DIR / "finance.db")
+QD_DB = str(_CACHE_DIR / "finance_quality.db")
+BASIC_DB = str(_CACHE_DIR / "stock_basic.db")
 OUT = BASE / "logs" / "opportunity_winrates.json"
 
 HORIZONS = {1: 1, 3: 3, 6: 6}          # 持有月数
-WIN_HARDCODED = {                       # 原硬编码（对比基准）
-    "reversal": 0.62, "value": 0.65, "breakout": 0.58,
-    "revalue": 0.60, "event": 0.55, "quality_gap": 0.63,
-}
+# ★2026-09-13：改为引用 registry 唯一真源（原 06-08 旧乐观值 reversal0.62/value0.65
+#   与实盘评分用的 17 年实证值（reversal0.39/value0.625）冲突 → 回测与实盘不同源）。
+from factors.opportunities.registry import DEFAULT_WINRATES as WIN_HARDCODED
 ORDER = ["reversal", "value", "breakout", "revalue", "event", "quality_gap"]
 
 
@@ -74,19 +82,29 @@ def _load_all() -> tuple:
     bars["date"] = pd.to_datetime(bars["date"])
     bars["code"] = bars["code"].astype("category")
 
-    con = sqlite3.connect(FIN_DB)
+    con = connect_ro(FIN_DB, timeout=5)     # ★D1/B1：见文件头（finance.db）
     fin = pd.read_sql(
-        "SELECT code, period, roe, sq_net_yoy, sq_rev_yoy FROM finance_report", con)
+        "SELECT code, period, roe, sq_net_yoy, sq_rev_yoy, source FROM finance_report", con)
     con.close()
+    # ★2026-09-13 口径归一（见 data/finance_units.py）：finance_report 的 `roe`/负债率实测为**百分数**
+    #   （roe 22.23=22.23%），而 triggers() 阈值按比率编写（value roe>0.02）
+    #   → 不归一则 value/quality_gap 恒 0 命中，PIT 回测触发分布与实盘不一致。
+    #   ★2026-09-17 更正：`sq_net_yoy` 实测是**比率**（8.35=+835%，非 8.35%），
+    #   `sq_nyoy>0.50` 本就是"+50% 增速"语义；此前的虚高源于 tdx-gpcw 同比被误 ÷100
+    #   （已在唯一真源修掉）。
+    from data.finance_units import normalize_finance_frame, normalize_quality_frame
+    fin = normalize_finance_frame(fin)
     fin["disclose"] = fin["period"].map(_disclose_date)
     fin["period"] = pd.to_datetime(fin["period"])
     fin["disclose"] = pd.to_datetime(fin["disclose"])
 
-    con = sqlite3.connect(QD_DB)
+    con = connect_ro(QD_DB, timeout=5)      # ★D1/B1：见文件头（finance_quality.db）
     q = pd.read_sql(
         "SELECT code, period, pub_date, roe_avg, gp_margin, liability_to_asset, cfo_to_np "
         "FROM quality", con)
     con.close()
+    # ★同款口径归一（quality 全为百分数：roe_avg 62.9=62.9%、负债率 42.99=42.99%）
+    q = normalize_quality_frame(q)
     pub = q["pub_date"].fillna(q["period"])
     q["pub"] = pd.to_datetime(pub, errors="coerce").fillna(pd.to_datetime(q["period"]))
     q["period"] = pd.to_datetime(q["period"])
@@ -201,6 +219,10 @@ def panel_from_pre(t: pd.Timestamp, pre: dict, fin_pit: dict, q_pit: dict,
     f["roe"] = pd.to_numeric(f["roe"], errors="coerce")
     f["sq_nyoy"] = pd.to_numeric(f["sq_nyoy"], errors="coerce")
     f["non_st"] = (~f.index.isin(st_codes)).astype(int)
+    # 2026-09-13 补齐 scan.triggers() 依赖的 non_lowprice（与 scan.compute_factors 的 C8
+    #   同款：仙股/1 元股硬过滤 min_price=1.5）。缺该列时 triggers() 抛
+    #   KeyError: 'non_lowprice'  sim_tracks / PIT 回测整条链失败（实测 exit=1）。
+    f["non_lowprice"] = (f["close"] >= 1.5).astype(int) if "close" in f.columns else 1
     f["pb"] = np.nan
     f["pe_ttm"] = 1.0
     f["pb_pct"] = f["close"].rank(pct=True)
@@ -261,6 +283,9 @@ def compute_factors_pit(px: pd.DataFrame, vx: pd.DataFrame,
     f["roe"] = pd.to_numeric(f["roe"], errors="coerce")
     f["sq_nyoy"] = pd.to_numeric(f["sq_nyoy"], errors="coerce")
     f["non_st"] = (~f.index.isin(st_codes)).astype(int)
+    # ★2026-09-13 补齐 scan.triggers() 依赖的 non_lowprice（同 scan 的 C8：
+    #   仙股/1 元股硬过滤 min_price=1.5）；缺该列时 triggers() 抛 KeyError → 整条链失败。
+    f["non_lowprice"] = (f["close"] >= 1.5).astype(int) if "close" in f.columns else 1
     # ★估值列（PIT 回测近似，2026-08-08 主程序 v1.1 引入真实估值后对齐）：
     #   历史 daily_basic 估值无本地缓存 → 用价格分位近似（与 scan.py 无估值数据时的
     #   降级语义一致）：pb 置 NaN（触发兜底不阻塞）、pe_ttm 置 1.0（正数满足 >0 检查）

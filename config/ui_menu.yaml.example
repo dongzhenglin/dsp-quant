@@ -1,0 +1,43 @@
+# 侧边栏菜单 · 模板文件
+#
+# ★本文件为**可编辑模板**：仓库/发布包里的同名 `ui_menu.yaml` 是本地配置；
+#   若该文件不存在，接口会自动回退读取本 `.yaml.example`，因此**缺配置也能跑**。
+#   自定义方式：复制本文件为 `config/ui_menu.yaml` 再改（不会被升级包覆盖）。
+#
+# 用途：UI v2 侧边栏（ui_v2/components/sidebar.js）通过 /api/ui/menu 读取本文件渲染；
+#   接口不可用时前端自动回退内置默认菜单（同一份内容），因此「缺文件/接口挂了」都不会白屏。
+#
+# 动态化铁律：**菜单项（id/名称/图标/链接/顺序/开关）全在这里，页面零硬编码**。
+#   · enabled: false → 该菜单项不显示（配置保留，便于恢复）
+#   · order: 数字 → 排序（越小越靠前）；★2026-10-03 起一级菜单统一排序
+#   · icon: 见 ui_v2/components/icons.js（home/target/bar/molecule/calendar/gauge/doc/db/help/
+#           chart/funnel/cpu/etf/bolt/market/flow/users/alert）
+#
+# ★2026-10-03 菜单扁平化（二级 → 一级）+ 两列：
+#   原「更多」二级分组取消，组内 4 项（大佬/日报/数据/说明）全部提升为一级菜单 → 一级共 15 项。
+#   15 项单列在 768px 高窗口下会溢出（底部的项被截断）→ 侧栏改为**两列网格**（app.css `.sb-grid`）。
+#   `more` 分组保留为空列表：接口契约不变；若往 `more` 里填项，
+#   deck_server 会以 order+1000 并入 main（排在一级菜单之后），前端同样按一级渲染。
+#   `more_label` / `more_default_open` 已弃用（不再生效，仅接口回显）。
+version: 1
+
+menu:
+  main:
+    - {id: portal,     label: 门户, icon: home,     url: /,           order: 10, enabled: true}
+    - {id: market,     label: 大盘, icon: market,   url: /market,     order: 20, enabled: true}
+    - {id: moneyflow,  label: 资金, icon: flow,     url: /moneyflow,  order: 30, enabled: true}
+    - {id: control,    label: 控制, icon: cpu,      url: /control,    order: 40, enabled: true}
+    - {id: pitch,      label: 决策, icon: target,   url: /pitch,      order: 50, enabled: true}
+    - {id: holdings,   label: 持仓, icon: bar,      url: /holdings,   order: 60, enabled: true}
+    - {id: execution,  label: 执行, icon: bolt,     url: /execution,  order: 70, enabled: true}
+    - {id: monitor,    label: 监控, icon: alert,    url: /monitor,    order: 75, enabled: true}
+    - {id: factors,    label: 因子, icon: molecule, url: /factors,    order: 80, enabled: true}
+    - {id: backtest,   label: 回测, icon: chart,    url: /backtest,   order: 90, enabled: true}
+    - {id: pitchtrack, label: 远期, icon: funnel,   url: /pitchtrack, order: 100, enabled: true}
+    # ★2026-10-03 原「更多」二级分组项 → 一级菜单（order 续排 110~140）
+    - {id: panel,  label: 大佬, icon: users, url: /panel,  order: 110, enabled: true}
+    - {id: report, label: 日报, icon: doc,   url: /report, order: 120, enabled: true}
+    - {id: data,   label: 数据, icon: db,    url: /data,   order: 130, enabled: true}
+    - {id: help,   label: 说明, icon: help,  url: /help,   order: 140, enabled: true}
+  # ★2026-10-03 空分组（保留字段，向后兼容）
+  more: []

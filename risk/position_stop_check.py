@@ -35,7 +35,13 @@ import pandas as pd
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-BARS_DB = r"data\cache\bars.db"
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data\cache\bars.db"：工作目录非仓库根时会**静默新建空库**并返回 0 行
+#   → 实盘止损检查整体降级为"无数据"，同时污染 CWD。改走 data/cache.py 规范解析器
+#   （优先 LWQUANT_CACHE_DIR，其次 params.yaml data.cache_dir）——写法同 risk/stock_risk.py:40-44。
+from data.cache import DEFAULT_DB as _DEFAULT_BARS_DB   # noqa: E402
+
+BARS_DB = str(_DEFAULT_BARS_DB)
 PORTFOLIO = BASE / "logs" / "portfolio.json"
 DECISIONS = BASE / "logs" / "deck_decisions.json"
 PITCH_V2 = BASE / "logs" / "pitch_v2.json"

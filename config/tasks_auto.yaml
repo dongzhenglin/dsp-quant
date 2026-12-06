@@ -1,0 +1,18 @@
+# 自动生成（data/autofill.py gen_tasks）· 数据下载类任务
+# 注册方式：管理员运行或并入 config/tasks.yaml
+tasks:
+  - name: LWQuant-AutoFillBars
+    desc: "盘后补全日线到本地仓（限量 500）"
+    script: data/autofill.py
+    args: ["--json", "run", "--limit", "500"]
+    schedule: {kind: daily, time: "16:50"}
+  - name: LWQuant-DatafeedProbe
+    desc: "四端数据源探测"
+    script: data/datafeed.py
+    args: ["--probe", "--json"]
+    schedule: {kind: daily, time: "08:40"}
+  - name: LWQuant-DataGapScan
+    desc: "数据缺口巡检（不下载）"
+    script: data/autofill.py
+    args: ["--json", "plan", "--limit", "800"]
+    schedule: {kind: daily, time: "08:35"}

@@ -5,6 +5,14 @@
 baostock>=0.8.9            # 行情主源（稳）
 akshare>=1.15.0            # 覆盖源（业绩快报/机构调研等）
 tushare>=1.4.0             # 财报主源（ann_date → Point-in-Time，需 token）
+#   ★2026-10-04 新增：adata 多源融合库（东财/同花顺/百度/腾讯/新浪/深交所聚合）。
+#     用途（三处，缺它会在导入处如实报错、不静默降级）：
+#       · data/adata_source.py（统一取数层，契约同 data/tdx_source.py）
+#       · data/fetch_north_flow.py（北向资金；★2024-08-19 起官方停披露净买入额，库内金额置 NULL）
+#       · data/fetch_hot_rank.py（人气热榜 + 限售解禁，快照式）
+#     边界：其东财系通道与 eastmoney 适配器**同风控面**（不是独立备胎）；14 个公开方法带
+#     `@handler_null`，会把上游限速**伪装成空表** ⇒ 取数层把「0 行」一律按失败处理。
+adata>=2.9.5               # 多源融合库（Apache-2.0；依赖 requests/pandas/beautifulsoup4/py-mini-racer）
 
 # ---- 回测与绩效 ----
 backtrader>=1.9.78         # 主回测引擎（实测通过）
@@ -18,3 +26,16 @@ pyyaml>=6.0                # 读取 config/params.yaml
 
 # ---- 可选 ----
 matplotlib>=3.8            # 图表
+
+# ---- a-stock-data skill 可选依赖 ----
+#   mootdx / stockstats 只有「1.1 通达信 K线五档」与「指标计算」用得到，其余端点纯 HTTP 不需要
+#    2026-09-12 本机实测：mootdx 连得上但 bars 恒返回空（服务端对该命令回 2 字节桩包） 不可用，K线请走 skill 内 HTTP 源
+mootdx>=0.11.7             # 通达信 TCP 行情（可选）
+stockstats>=0.6            # 技术指标（可选）
+
+# ---- parquet 引擎（分钟因子 / 择时红绿灯 / 板块研究等 parquet 读写需要）----
+pyarrow>=15.0
+
+# ---- 可选：7z 分钟增量（data/convert_7z_to_parquet.py）----
+#   仅当使用「7z 每日增量包」通道时必需；缺包时该步自动跳过（分钟数据走 *_price_zip 年度包）
+py7zr>=0.20

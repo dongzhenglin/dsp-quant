@@ -16,15 +16,22 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+# GBK 控制台下 ⚠️ 结论行会 UnicodeEncodeError（项目既有惯例，见 scripts/install_tasks.py）
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 import numpy as np
 import pandas as pd
 
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
 from validation.test_regime_classified import (
     load_index, metrics, regime_cash_at, START, END,
 )
 
-HIST_MV_DB = Path(r"data/cache\hist_mv.db")
+HIST_MV_DB = CACHE_DIR / "hist_mv.db"   # 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
 MIN_MV_YI = 50.0
 
 
@@ -86,11 +93,18 @@ def run_pt(closes, idx, mv_hist, min_mv_yi=MIN_MV_YI, use_dynamic=False):
     daily = closes.pct_change().fillna(0)
     ret = pd.Series(0.0, index=dates)
     cash_now = 1.0
+    reg_prev = 1.0           # ★T+1：**上一交易日已生效**的 `regime_cash_at` 值（RegimeDetector 分支专用）
+    reg_next = 1.0
     last_month = ""
     # 当前持仓池（季度切换）
     hold = None
 
     for d in dates:
+        # ★2026-10-06 修（同族第 17 处 T+0 应用前视）：`regime_cash_at(idx, d)` 含**当日收盘**信息，
+        #   旧写法把它乘到**当日**收益上 ⇒ 白拿当天信号。改为**次一交易日起生效**（T+1）。
+        #   ★**只改这一处应用时点**：下面 `dyn_pos`（动态择时月度表）分支是"当月排定、当月生效"的
+        #   既定设计（注释原文「月末信号下月生效」）⇒ **一行不动**；`regime_cash_at` 函数语义也不动。
+        reg_prev = reg_next
         month = str(d)[:7]
         if dyn_pos and month != last_month:
             # ★择时月度评估（T+1：月末信号下月生效）：仓位每月更新
@@ -98,7 +112,7 @@ def run_pt(closes, idx, mv_hist, min_mv_yi=MIN_MV_YI, use_dynamic=False):
             last_month = month
         if d in rdates:
             if not dyn_pos:
-                cash_now = regime_cash_at(idx, d)
+                reg_next = regime_cash_at(idx, d)
             # 'YYYY-MM'（与 build_hist_mv.py 存储一致，勿 replace 横线）
             mv_now = mv_hist.get(month, {})
             mv_now = mv_hist.get(month, {})
@@ -110,7 +124,9 @@ def run_pt(closes, idx, mv_hist, min_mv_yi=MIN_MV_YI, use_dynamic=False):
                 hold = list(closes.columns)
         if hold and d in daily.index:
             seg = daily.loc[d, hold]
-            ret.loc[d] = seg.mean() * (1 - cash_now)
+            # RegimeDetector 分支用"上一交易日收盘算出"的仓位；动态择时分支是月度表（当月生效）
+            w = (1.0 - cash_now) if dyn_pos else (1.0 - reg_prev)
+            ret.loc[d] = seg.mean() * w
     return ret
 
 

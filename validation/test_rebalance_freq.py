@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """调仓频率敏感性测试（反转+低波，含成本）"""
 import sys
-sys.path.insert(0, ".")
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent   # 项目根（不再依赖 CWD，BRIEF2 §4）
+sys.path.insert(0, str(BASE))
 
 import numpy as np
 import pandas as pd
@@ -9,13 +12,54 @@ import sqlite3
 
 from backtest.bt_engine import BtEngine
 from factors.factor_engine import FACTOR_FUNCS
+from data.cache import CACHE_DIR
 
 eng = BtEngine(topn=10)
-con = sqlite3.connect(r"data/cache\bars.db")
+con = sqlite3.connect(str(CACHE_DIR / "bars.db"))
 codes = [r[0] for r in con.execute("SELECT DISTINCT code FROM daily_bar")][:200]
 con.close()
 closes = eng.load_panel(codes)
+# ★2026-10-06 T+1 开盘口径：建仓首日按**次日开盘**成交 ⇒ 需要 open 面板（与 bt_engine/bt_runner 同源）。
+#   `load_opens` 不做 ffill：缺 bar 日的 open 保持 NaN ⇒ 该只首日记 0（不回退前视口径）。
+opens = eng.load_opens(list(closes.columns))
+if opens is not None:
+    opens = opens.reindex(index=closes.index, columns=closes.columns)
 print(f"面板: {closes.shape[0]} 天 x {closes.shape[1]} 只")
+_n_open = 0 if opens is None else int(opens.isna().sum().sum())
+print(f"执行价口径: T+1 open（建仓首日 close[entry]/open[entry]-1）；"
+      f"open 面板={'已装载' if opens is not None else '**不可得**'}，缺口 {_n_open} 格"
+      + ("（缺口格该只首日记 0，不回退前视口径）" if _n_open else ""))
+
+
+def _span_years(idx) -> float:
+    """区间年数（★2026-10-06 修既有缺陷）：按**实际交易日数** / 252。
+
+    旧写法 `annual = (1+total)**(252/len(ret)) - 1` 把**面板行数**当年数，而
+    `eng.load_panel()` 取的是**全部 code 的日期交集** ⇒ 本脚本面板只有 **760 行**，
+    却跨越 2020-11-16~2025-06-30（**实际 1,120 个交易日 / 4.44 年**）——
+    等于把缺行的日子当成 0 收益 ⇒ 年化被系统性放大（4.44/3.02 = **1.47×**）。
+    年数取**交易日历**（`data/cache/sector.db::trading_calendar`，`is_trading_day=1`，唯一权威源）；
+    日历不可用 ⇒ 退回行数并**打印标注**（不静默换口径）。
+    """
+    n_rows = max(len(idx), 1)
+    try:
+        a = str(idx[0])[:10].replace("-", "")
+        b = str(idx[-1])[:10].replace("-", "")
+        con = sqlite3.connect(f"file:{CACHE_DIR / 'sector.db'}?mode=ro", uri=True)
+        n = con.execute("SELECT COUNT(*) FROM trading_calendar WHERE is_trading_day=1 "
+                        "AND date>=? AND date<=?", (a, b)).fetchone()[0]
+        con.close()
+        if n and n >= n_rows:
+            return n / 252.0
+    except Exception as e:                                            # noqa: BLE001
+        print(f"!! 交易日历不可用（{type(e).__name__}: {e}）→ 年化退回按面板行数（口径已标注）")
+    return n_rows / 252.0
+
+
+SPAN_YEARS = _span_years(closes.index)
+print(f"年化基数: 面板 {len(closes)} 行，区间实际交易日 {SPAN_YEARS * 252:.0f} 天 "
+      f"= **{SPAN_YEARS:.3f} 年**（旧写法按 {len(closes) / 252:.3f} 年 ⇒ 年化被放大 "
+      f"{SPAN_YEARS / (len(closes) / 252):.2f}x）")
 
 
 def backtest_interval(closes, direction, interval_months=1, cost=0.00026 + 0.0005 + 0.001):
@@ -50,6 +94,18 @@ def backtest_interval(closes, direction, interval_months=1, cost=0.00026 + 0.000
         nxt = sel_ends[i + 1] if i + 1 < len(sel_ends) else "2025-12-31"
         nxt_pos = closes.index.get_loc(nxt) if nxt in closes.index else len(closes) - 1
         seg = closes.iloc[pos + 1:nxt_pos + 1].pct_change().fillna(0)
+        # ★R8 off-by-one 修复：pct_change 使区间首日收益恒为 0（丢 pos→pos+1）→ 显式补回首日
+        if len(seg) and pos + 1 < len(closes):
+            # ★2026-10-06 T+1 开盘口径（与 backtest/bt_runner.py::_holds_to_returns:300-310 同）：
+            #   建仓首日（= 信号日次一交易日 pos+1）收益 = close[pos+1]/open[pos+1]-1；
+            #   旧写法 close[pos+1]/close[pos]-1 等价"用信号日收盘价成交" ⇒ 前视。
+            #   open 缺失/≤0 ⇒ 该只记 0（与 bt_engine._entry_day_returns 的兜底逐字同口径）。
+            entry = closes.iloc[pos + 1] / closes.iloc[pos] - 1
+            if opens is not None:
+                o = opens.iloc[pos + 1]
+                ok = o.notna() & (o > 0)
+                entry = (closes.iloc[pos + 1] / o - 1).where(ok, 0.0)
+            seg.iloc[0] = entry.fillna(0).values
         if len(seg) == 0:
             continue
         ret.loc[seg.index] = seg[picks].mean(axis=1)
@@ -58,7 +114,9 @@ def backtest_interval(closes, direction, interval_months=1, cost=0.00026 + 0.000
     ret_net = ret - cost_total / max(len(ret), 1)
     eq = (1 + ret_net).cumprod()
     total = eq.iloc[-1] - 1
-    annual = (1 + total) ** (252 / max(len(ret_net), 1)) - 1
+    # ★2026-10-06：按**实际交易日数年化**（旧写法 `252/len(ret_net)` 把 760 行面板当成 760 个连续
+    #   交易日 = 3.02 年，而区间实际 4.44 年 ⇒ 年化被放大 1.47×）。见 `_span_years`。
+    annual = (1 + total) ** (1 / SPAN_YEARS) - 1 if SPAN_YEARS > 0 else 0.0
     dd = ((eq - eq.cummax()) / eq.cummax()).min()
     sh = ret_net.mean() / ret_net.std() * np.sqrt(252) if ret_net.std() > 0 else 0
     return total, annual, dd, sh, cost_total

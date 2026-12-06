@@ -34,9 +34,25 @@ BASE = Path(__file__).resolve().parent.parent.parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-BARS_DB = r"data/cache/bars.db"
-QD_DB = r"data/cache/finance_quality.db"
-BASIC_DB = r"data/cache/stock_basic.db"
+# ★2026 审计修复（X1 · 服务 CWD≠仓库根时 /api/stock_check 必 500）：
+#   原为相对路径 r"data/cache/*.db" → deck_server 子进程 CWD=D:\ 时 "unable to open database file"
+#   （实测 500）；同文件 :286-288 的增量库已用 BASE 锚定 → 一个文件两套口径。
+#   统一走 data.cache 规范解析器（env LWQUANT_CACHE_DIR > config/params.yaml data.cache_dir > 仓库 data/cache）。
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+# ★2026-10-04 D1/B1【BLOCKER】：本文件原 2 处硬写 `?mode=ro&immutable=1`（个股页热路径）。
+#   `immutable=1` 跳过加锁与变更检测、**完全不读 `-wal`** ⇒ 写入方持有未 checkpoint 的 WAL 时
+#   **静默少读已提交行**（受控实验 1000+500 行 → 只读到 1000 行且不报错，证据
+#   _verify/audit_reports/fixes_D.md §D1）。统一走唯一判据来源 data/ro_connect.py::connect_ro
+#   （守卫 ro_connect.py:71：`-wal`/`-journal` 非空或文件头第 18/19 字节=2 ⇒ 拒绝 immutable）。
+#   原注释称"普通 connect 因大文件+锁等待要 20s → immutable 秒开"——该前提已过期
+#   （ro_connect.py:31-34：2026-10-04 实测 `mode=ro` 能正常打开 bars.db）。
+from data.ro_connect import connect_ro
+
+BARS_DB = str(_CACHE_DIR / "bars.db")
+QD_DB = str(_CACHE_DIR / "finance_quality.db")
+BASIC_DB = str(_CACHE_DIR / "stock_basic.db")
+GROWTH_DB = str(_CACHE_DIR / "finance.db")   # ★2026-09-14 成长维度数据源（finance_ts.db 本机不存在）
 
 TYPE_CN = {
     "value": "低估值", "revalue": "价值重估", "quality_gap": "质量折价",
@@ -45,8 +61,13 @@ TYPE_CN = {
 
 
 def _ro_conn(db: str):
-    """★immutable 只读连接（2026-08-10：普通 connect 因大文件+锁等待要 20s，只读场景用这个秒开）"""
-    return sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=3)
+    """★只读连接（2026-08-10 引入；★2026-10-04 D1/B1：改走 data/ro_connect.connect_ro）。
+
+    历史注释称"普通 connect 因大文件+锁等待要 20s，只读场景用 immutable 秒开"——该前提
+    已被实测证伪（ro_connect.py:31-34）。现在由 connect_ro 统一：`mode=ro` 优先（带读锁、
+    能看到 `-wal` 里已提交的行），仅当 `immutable_allowed()` 守卫通过时才兜底 immutable。
+    """
+    return connect_ro(db, timeout=3)
 
 _valuation_cache = {"ts": 0, "data": None}
 
@@ -121,7 +142,7 @@ def _latest_pitch_track():
 
 
 def _single_tech(code: str):
-    """单股轻量技术指标（immutable 只读连接，秒级）→ dict"""
+    """单股轻量技术指标（只读 connect_ro 连接，秒级）→ dict"""
     import pandas as pd
     con = _ro_conn(BARS_DB)
     try:
@@ -176,40 +197,37 @@ def _is_tech(code: str, industry: str) -> bool:
         return False
 
 
-def _growth_metrics(code: str):
-    """成长维度（finance_ts 最新财报）：净利同比 + ROE + 净资产增速"""
+def _growth_metrics(code6: str):
+    """成长维度：净利同比 + ROE（本机财报库 finance.db.finance_report）。
+
+    2026-09-14 修复：旧实现读 `data/cache/finance_ts.db`（本机**不存在**）且传带后缀的
+      code（600519.SH） 异常被吞、恒 return None  科技轨「成长」维度永远空白。
+      现改读真实存在的 finance_report（**6 位码**），并用 data.finance_units 统一口径：
+      **两类列口径不同**（2026-09-17 裁决）——`roe` 是**百分数**（走 as_ratio，|v|>1.5 ÷100），
+      而 `sq_net_yoy` 是**比率**（走 as_yoy_ratio，绝不 ÷100；原对 yoy 误用 as_ratio 会把
+      tdx 的 +835% 真增速缩成 +8.4%，展示少 100 倍）。
+    """
     try:
-        import sqlite3 as sq
-        con = sq.connect(f"file:{BARS_DB.rsplit('/', 1)[0]}/finance_ts.db?mode=ro&immutable=1"
-                         if "/" in BARS_DB else
-                         "file:data/cache/finance_ts.db?mode=ro&immutable=1",
-                         uri=True, timeout=3)
-        rows = con.execute(
-            "SELECT ann_date, n_income, total_hldr_eqy_exc_min_int FROM financials_ts "
-            "WHERE code=? AND ann_date IS NOT NULL AND ann_date != '' "
-            "ORDER BY ann_date DESC LIMIT 4", (code,)).fetchall()
-        con.close()
+        from data.finance_units import as_ratio, as_yoy_ratio
+        con = _ro_conn(GROWTH_DB)
+        try:
+            rows = con.execute(
+                "SELECT period, sq_net_yoy, roe FROM finance_report "
+                "WHERE code=? AND period IS NOT NULL ORDER BY period DESC LIMIT 4",
+                (str(code6).split(".")[0].strip(),)).fetchall()
+        finally:
+            con.close()
         if not rows:
             return None
-        # 最新 + 找去年同期（ann_date 月日近似）
-        latest = rows[0]
-        ann = str(latest[0])[:10]
-        yoy = None
-        for r in rows[1:]:
-            r_ann = str(r[0])[:10]
-            if r_ann[:4] == str(int(ann[:4]) - 1) or abs(int(r_ann[5:7]) - int(ann[5:7])) <= 1:
-                if r[1] and latest[1] and float(r[1]) != 0:
-                    yoy = float(latest[1]) / float(r[1]) - 1
-                break
-        roe = None
-        if latest[1] is not None and latest[2]:
-            roe = float(latest[1]) / float(latest[2])
-        return {"ann_date": ann, "np_yoy": yoy, "roe": roe}
+        return {"ann_date": str(rows[0][0])[:10],
+                "np_yoy": as_yoy_ratio(rows[0][1]),    # 单季同比=比率口径
+                "roe": as_ratio(rows[0][2])}           # roe=百分数口径
     except Exception:
         return None
 
 
 def _build_linkage(code: str) -> dict:
+    _c6 = str(code or "").split(".")[0]
     """★#181 板块联动：聚合该股在 远期池三池/审批历史/因子归因 的状态（跨板块数据互通）"""
     out = {"pool_type": None, "pool_stop_plan": None, "pool_fwd": None,
            "decisions": [], "factors": None, "signal_family": None}
@@ -217,7 +235,7 @@ def _build_linkage(code: str) -> dict:
         from factors.opportunities.pitch_track import load_latest
         _pool = load_latest()
         for _e in _pool.get("entries", []):
-            if _e.get("code") == code:
+            if _e.get("code") in (code, _c6):
                 out["pool_type"] = _e.get("pool_type") or "auto_pitch"
                 out["pool_stop_plan"] = _e.get("stop_plan") or {}
                 _fwd = _e.get("fwd") or {}
@@ -232,7 +250,7 @@ def _build_linkage(code: str) -> dict:
                       key=lambda x: _P(x).stat().st_mtime)
         if _dfs:
             for _r in _j.loads(_P(_dfs[-1]).read_text(encoding="utf-8")):
-                if isinstance(_r, dict) and _r.get("code") == code and _r.get("action") == "buy":
+                if isinstance(_r, dict) and _r.get("code") in (code, _c6) and _r.get("action") == "buy":
                     _pm = _r.get("pitch_meta") or {}
                     out["decisions"].append({"date": _r.get("date"), "env": _r.get("env_level", "")})
                     if _pm.get("factors"):
@@ -251,7 +269,7 @@ def check(code6: str) -> dict:
     code6 = str(code6 or "").split(".")[0].strip()
     t0 = time.time()
 
-    # 基础信息（load_basic 改用 immutable 直读，避免普通连接 20s 锁等待）
+    # 基础信息（load_basic 走只读 connect_ro 直读；★D1/B1：不再硬写 immutable，见文件头）
     from factors.opportunities import scan as S
     import pandas as pd
     name, industry = code6, ""
@@ -272,17 +290,40 @@ def check(code6: str) -> dict:
         pass
     code = full_code
 
-    # 数据日期（★#143 双库合并探测——主库写保护后增量库含最新日）
-    con = _ro_conn(BARS_DB)
-    pdate = con.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
-    con.close()
+    # 数据日期（★#143 双库合并探测）——★2026-09-14 性能修复：
+    #   旧实现 = daily_bar 全表 MAX(date)（1.1s）+ latest_trade_date 完整性门槛（再 ~3s）
+    #   → 单股搜索冷启动要 9s。改用 bar_meta.MAX(end_date)（~1ms，写入方同步维护）
+    #   + 增量库 MAX(date)（小库），失败才回退原逻辑——日期语义不变。
+    pdate = None
     try:
-        from data.cache import DailyCache as _DC
-        _mx = _DC().latest_trade_date()
-        if _mx and _mx > pdate:
-            pdate = _mx
+        con = _ro_conn(BARS_DB)
+        try:
+            pdate = con.execute("SELECT MAX(end_date) FROM bar_meta").fetchone()[0]
+        finally:
+            con.close()
+    except Exception:
+        pdate = None
+    try:
+        import glob as _glob_inc
+        for _ip in sorted(_glob_inc.glob(str(BASE / "data" / "cache" / "bars_incr*.db"))):
+            try:
+                _c2 = connect_ro(Path(_ip), timeout=3)     # ★D1/B1：见文件头（增量库亦可能带 -wal）
+                try:
+                    _d = _c2.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
+                finally:
+                    _c2.close()
+                if _d and (not pdate or _d > pdate):
+                    pdate = _d
+            except Exception:
+                pass
     except Exception:
         pass
+    if not pdate:
+        try:
+            from data.cache import DailyCache as _DC
+            pdate = _DC().latest_trade_date()
+        except Exception:
+            pdate = None
 
     # ---------- ① 机会引擎交叉（用最新机会池，不重算）----------
     pool = _latest_pool()
@@ -392,14 +433,17 @@ def check(code6: str) -> dict:
                     val_score += 2
                 elif float(pe) >= 80:
                     val_score -= 4
-    # ROE（质量库单股直查）
+    # ROE（质量库单股直查）★2026-09-14 修复：quality.code 是 **6 位码**，
+    #   旧代码传带后缀的 code（600519.SH）→ 永远查不到 → roe 恒空；
+    #   且 roe_avg 是百分数口径（如 17.718），直接 *100 会变成 1770%。
     try:
+        from data.finance_units import as_ratio
         con = _ro_conn(QD_DB)
         q = con.execute(
             "SELECT roe_avg FROM quality WHERE code=? ORDER BY period DESC LIMIT 1",
-            (code,)).fetchone()
+            (code6,)).fetchone()
         con.close()
-        roe = q[0] if q else None
+        roe = as_ratio(q[0]) if q else None
         if roe is not None:
             val_dim["roe"] = round(float(roe) * 100, 1)
             if float(roe) > 0.08:
@@ -409,19 +453,20 @@ def check(code6: str) -> dict:
     except Exception:
         pass
     val_score = max(-10, min(15, val_score))
-    if val_dim["pb"] is None and val_dim["pe"] is None:
+    if (not is_tech) and val_dim["pb"] is None and val_dim["pe"] is None:
+        # ★2026-09-14：科技轨本就不用 PB/PE（走成长），不能误报为「无估值数据」
         val_dim["mode"] = "无估值数据"
 
     # ---------- ② 风控交叉（30 分）----------
     risk_dim = {"level": None, "score": None, "flags": [], "beneish": None, "fake": []}
     risk_score = 10
     try:
-        # ★单股直查 quality（immutable 连接，避开 20s 锁等待）
+        # ★单股直查 quality（只读 connect_ro 连接，避开锁等待；★D1/B1：见文件头）
         from risk.stock_risk import _check_row
         con = _ro_conn(QD_DB)
         q = con.execute(
             "SELECT roe_avg, gp_margin, current_ratio, liability_to_asset, cfo_to_np "
-            "FROM quality WHERE code=? ORDER BY period DESC LIMIT 1", (code,)).fetchone()
+            "FROM quality WHERE code=? ORDER BY period DESC LIMIT 1", (code6,)).fetchone()
         con.close()
         if q:
             rk = _check_row(code, None, *q)
@@ -459,13 +504,19 @@ def check(code6: str) -> dict:
         fl = compute_flags([code], pdate, con=con).get(code, {})
         con.close()
         fake = fl.get("flags", []) if isinstance(fl, dict) else []
-        risk_dim["fake"] = [f.get("name", str(f)[:30]) for f in fake[:5]]
-        for x in fake:
-            lvl = x.get("level", x.get("sev", "")) if isinstance(x, dict) else ""
-            if lvl in ("BLOCK", "严重"):
-                risk_score -= 20
-            elif lvl in ("WARN", "警告"):
-                risk_score -= 3
+        # ★2026-09-14：flag 字典字段是 flag/detail（旧代码取 "name" → 直接打印原始 dict）
+        risk_dim["fake"] = [
+            (str(f.get("flag", "")) + ("：" + str(f.get("detail", "")) if f.get("detail") else ""))
+            if isinstance(f, dict) else str(f)[:40]
+            for f in fake[:5]
+        ]
+        # ★2026-09-14：等级在容器上（fl["level"]），旧代码在每条 flag 上找 level → 扣分永不生效
+        _flv = str(fl.get("level") or "") if isinstance(fl, dict) else ""
+        risk_dim["fake_level"] = _flv or None
+        if _flv in ("BLOCK", "严重"):
+            risk_score -= 20
+        elif _flv in ("WARN", "警告"):
+            risk_score -= 3
     except Exception:
         pass
     risk_score = max(-30, min(30, risk_score))
@@ -597,8 +648,22 @@ def check(code6: str) -> dict:
     except Exception:
         pass
 
+    # ★2026-09-14 数据缺口透明化：不再让「空值」静默出现在面板上
+    gaps = []
+    if not industry:
+        gaps.append("行业标签缺失（stock_basic.industry 全表为空，上游未提供）")
+    if risk_dim.get("level") == "NO_DATA":
+        gaps.append("质量库未覆盖该股（finance_quality.db.quality）")
+    if is_tech and val_dim.get("roe") is None and val_dim.get("np_yoy") is None:
+        gaps.append("成长数据缺失（finance.db.finance_report）")
+    if (not is_tech) and val_dim.get("pb") is None and val_dim.get("pe") is None:
+        gaps.append("估值快照缺失（logs/valuation_snapshot_*.json）")
+    if gaps:
+        conclusion = str(conclusion) + "｜数据缺口：" + "；".join(gaps) + "（评级仅供参考）"
+
     return {
         "ok": True, "code": code, "code6": code.split(".")[0], "name": name,
+        "data_gaps": gaps,
         "industry": industry, "date": pdate, "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "elapsed_s": round(time.time() - t0, 1),
         "rating": {"grade": grade, "label": label, "score": total},

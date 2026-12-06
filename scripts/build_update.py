@@ -26,7 +26,7 @@ ALLOW_ROOTS = (
     "deck", "factors", "strategy", "risk", "backtest", "etf", "ui_v2", "scripts",
     "docs", "harness/home/profiles/web/cordis.patch.yml",
     "harness/home/profiles/web/cordis.yml",
-    "harness/home/profiles/web/plugins", "harness/home/skills",
+    "harness/home/profiles/web/plugins",
 )
 ALLOW_FILES = (
     "launcher.py", "main.py", "dev_auto.py", "README.md", "LICENSE",
@@ -39,6 +39,8 @@ PROTECT_PREFIXES = (
     "harness/home/storages", "harness/home/.anonymous-user-id",
     "data/cache", "data/factorpool", "data/trash", "data/demo",
     "logs", "output", "harness/node_modules",
+    # ★2026-10-04：技能不再随更新包分发（含本机路径/内部档案；用户裁定两边都不发）
+    "harness/home/skills",
 )
 PROTECT_SUFFIXES = (".db", ".parquet", ".pyc")
 
@@ -65,8 +67,6 @@ def allowed(rel: str) -> bool:
         return True
     if rel.startswith("config/") and rel.endswith(".example"):
         return True
-    if rel.startswith("harness/home/skills/"):
-        return True
     return False
 
 
@@ -85,11 +85,13 @@ def walk_allow(root: Path):
 import re as _re
 
 # 脱敏：主系统私有路径/标识 → 开源相对路径（与开源包同一套规则）
+# ★路径分隔符统一用 raw 的 r"[\\/]+"（同时匹配 \ 与 /）：非 raw 的 "[\\/]+"
+#   在 Python 里会退化成 [\/]+，只匹配正斜杠，Windows 反斜杠路径永远脱敏不到。
 _SAN_PATS = [
-    (r"D:[\\/]+" + "劳威派" + "量化数据[\\/]+cache", "data/cache"),
-    (r"D:[\\/]+" + "劳威派" + "量化数据", "data"),
-    (r"C:[\\/]+Users[\\/]+" + "12985" + "[\\/]+Desktop[\\/]+" + "量化代码库思路库" + "[\\/]+因子池", "data/factorpool"),
-    (r"C:[\\/]+Users[\\/]+" + "12985" + "[\\/]+Desktop[\\/]+" + "劳威派量化" + "[\\/]+deepseek-harness-quant", "."),
+    (r"D:[\\/]+" + "劳威派" + r"量化数据[\\/]+cache", "data/cache"),
+    (r"D:[\\/]+" + "劳威派" + r"量化数据", "data"),
+    (r"C:[\\/]+Users[\\/]+" + "12985" + r"[\\/]+Desktop[\\/]+" + "量化代码库思路库" + r"[\\/]+因子池", "data/factorpool"),
+    (r"C:[\\/]+Users[\\/]+" + "12985" + r"[\\/]+Desktop[\\/]+" + "劳威派量化" + r"[\\/]+(?:deepseek-harness-quant|canslim-quant|DSHQuant)", "."),
     (r"C:[\\/]+Users[\\/]+" + "12985", "<home>"),
     (r"129" + "85", "<home>"),
     (r"https?://quantdata888\.duckdns\.org", "https://api.tushare.pro"),
@@ -98,7 +100,7 @@ _SAN_PATS = [
     (r"datahubco\.com", "<your-backup-server>"),
     (r"datahubco", "备用HTTP服务器"),
     (r"tk_live_[A-Za-z0-9_]+", "<redacted>"),
-    (r'canslim-quant', 'deepseek-harness-quant'),
+    (r'canslim-quant', 'DSHQuant'),
 ]
 
 

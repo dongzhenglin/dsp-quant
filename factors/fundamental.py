@@ -21,12 +21,15 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
 import numpy as np
 import pandas as pd
 import sqlite3
 
-FIN_DB = r"data\cache\finance.db"
+FIN_DB = str(_CACHE_DIR / "finance.db")
 
 # 披露延迟：报告期 → 可用日（月末）
 DISCLOSE_LAG = {
@@ -53,6 +56,9 @@ def load_finance_panel() -> dict:
     con = sqlite3.connect(FIN_DB)
     df = pd.read_sql("SELECT code, period, net_profit, sq_net_profit, sq_net_yoy FROM finance_report", con)
     con.close()
+    # ★R678：同比列归一（|yoy|>1000 ⇒ None）；下游全是阈值比较，极值会冒充"高增长"
+    from data.finance_units import as_yoy_ratio                       # noqa: PLC0415
+    df["sq_net_yoy"] = df["sq_net_yoy"].map(as_yoy_ratio)
     panel = {}
     for code, g in df.groupby("code"):
         g = g.sort_values("period")
@@ -190,40 +196,10 @@ if __name__ == "__main__":
 
     print("=== 基本面因子 v2 自测（asof=2025-12-31）===")
     cache = DailyCache()
-    con = sqlite3.connect(str(cache.db_path))
+    con = connect_ro(cache.db_path)
     codes = [r[0] for r in con.execute(
         "SELECT DISTINCT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'")][:500]
     con.close()
-    panel = {}
-    for code in codes:
-        df = cache.get_daily(code, start="2020-01-01", end="2025-12-31", adjust="qfq")
-        if df is None or len(df) < 1000:
-            continue
-        panel[code] = df.set_index("date").sort_index()["close"]
-    closes = pd.DataFrame(panel).ffill()
-
-    snap = fundamental_snapshot(closes, "2025-12-31")
-    print(f"截面: {len(snap)} 只 | profit_ok 通过: {snap['profit_ok'].sum()}")
-    for c in ["c_factor", "sue_factor", "accel_factor", "a_factor", "pead_factor"]:
-        print(f"  {c}: 非空 {snap[c].notna().sum()}")
-    print("\nSUE Top5:")
-    print(snap.nlargest(5, "sue_factor")[["code", "sue_factor", "c_factor", "accel_factor"]].to_string(index=False))
-
-
-
-if __name__ == "__main__":
-    import warnings
-    warnings.filterwarnings("ignore")
-    from data.cache import DailyCache
-    import sqlite3
-
-    print("=== 基本面因子自测（asof=2025-12-31）===")
-    cache = DailyCache()
-    con = sqlite3.connect(str(cache.db_path))
-    codes = [r[0] for r in con.execute(
-        "SELECT DISTINCT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'")][:500]
-    con.close()
-    closes = pd.DataFrame()
     panel = {}
     for code in codes:
         df = cache.get_daily(code, start="2020-01-01", end="2025-12-31", adjust="qfq")

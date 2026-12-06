@@ -16,11 +16,12 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
 
 import numpy as np
 import pandas as pd
 
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
 from factors.factor_engine import FACTOR_FUNCS
 
 # "1.txt" 策略的三个因子占位（结构等价：都是截面算因子→排名）
@@ -93,7 +94,7 @@ def main():
     args = ap.parse_args()
 
     import sqlite3
-    con = sqlite3.connect(r"data\cache\bars.db")
+    con = connect_ro(CACHE_DIR / "bars.db")   # 走规范解析器（不再依赖 CWD）
     # 选「回测窗口内」有 ≥1000 交易日的股票，保证面板 ~1400 天（贴近真实全量回测）
     codes = [r[0] for r in con.execute(
         "SELECT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%' "

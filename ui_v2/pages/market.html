@@ -1,0 +1,2115 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 大盘</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* ── 大盘页专用样式（纯展示，数据一律来自 /api/live/avg_price） ── */
+  .mk-top { display:grid; grid-template-columns:repeat(4,1fr); gap:24px; }
+  .mk-rng { display:flex; flex-wrap:wrap; gap:6px; align-items:center; }
+  .mk-chip { border:1px solid #2a2a30; background:#131316; color:#a1a1aa; border-radius:var(--r-sm);
+             padding:5px 12px; font-size:12px; cursor:pointer; font-variant-numeric:tabular-nums;
+             transition:border-color .15s var(--ease-hover), color .15s var(--ease-hover), background .15s; }
+  .mk-chip:hover { border-color:#5e6ad2; color:#f4f4f5; }
+  .mk-chip.on { background:linear-gradient(135deg,#5e6ad2,#8b5cf6); border-color:transparent; color:#fff; font-weight:600; }
+  .mk-chip .cp { font-size:11px; margin-left:5px; opacity:.95; }
+  /* 年度条：像行情软件底部年份切换 */
+  .mk-years { display:flex; flex-wrap:wrap; gap:6px; margin-top:12px; }
+  .mk-yr { border:1px solid #2a2a30; background:#131316; border-radius:var(--r-sm);
+           padding:6px 10px; cursor:pointer; text-align:center; min-width:82px;
+           transition:border-color .15s var(--ease-hover), transform .15s var(--ease-hover); }
+  .mk-yr:hover { border-color:#5e6ad2; transform:translateY(-1px); }
+  .mk-yr.on { border-color:#5e6ad2; background:rgba(94,106,210,.16); }
+  .mk-yr .y { font-size:13px; font-weight:600; color:#f4f4f5; font-variant-numeric:tabular-nums; }
+  .mk-yr .c { font-size:12px; font-variant-numeric:tabular-nums; margin-top:2px; }
+  .mk-yr .n { font-size:11px; color:#71717a; margin-top:1px; font-variant-numeric:tabular-nums; }
+  .mk-chartwrap { position:relative; margin-top:12px; }
+  .mk-chartwrap svg { display:block; width:100%; touch-action:none; user-select:none; cursor:crosshair; }
+  .mk-tip { position:absolute; pointer-events:none; z-index:20; display:none;
+            background:rgba(19,19,22,.96); border:1px solid #3f3f46; border-radius:var(--r-sm);
+            padding:9px 12px; font-size:12px; line-height:1.75; color:#e4e4e7;
+            box-shadow:0 8px 30px -10px rgba(0,0,0,.7); font-variant-numeric:tabular-nums;
+            white-space:nowrap; backdrop-filter:blur(6px); }
+  .mk-tip .d { color:#a1a1aa; }
+  .mk-tip .v { font-weight:700; font-size:14px; }
+  .mk-tip .ma span { margin-right:9px; }
+  .mk-legend { display:flex; flex-wrap:wrap; gap:14px; font-size:12px; color:#a1a1aa; margin-top:8px;
+               font-variant-numeric:tabular-nums; align-items:center; }
+  .mk-legend i { display:inline-block; width:15px; height:2px; margin-right:4px; vertical-align:middle; }
+  .mk-note { font-size:12px; color:#a1a1aa; line-height:1.9; }
+  .mk-note code { background:#16161a; border:1px solid #2a2a30; border-radius:4px; padding:1px 6px;
+                  color:#c084fc; font-size:11px; }
+  .mk-rst { display:flex; gap:6px; align-items:center; }
+  /* 行业板块下拉（选项由接口动态下发，含层级 optgroup；前端不硬编码任何行业名/行业体系名） */
+  .mk-sel { background:#131316; color:#f4f4f5; border:1px solid #2a2a30; border-radius:var(--r-sm);
+            padding:5px 10px; font-size:12px; font-family:inherit; cursor:pointer; min-width:200px;
+            max-width:300px; transition:border-color .15s var(--ease-hover); }
+  .mk-sel:hover { border-color:#5e6ad2; }
+  .mk-sel:focus { outline:2px solid #5e6ad2; outline-offset:1px; }
+  /* ── 可输入关键词自动匹配的行业下拉（combobox）：300+ 个板块靠滚动太慢，改为输入即筛 ── */
+  .mk-combo { position:relative; display:inline-block; min-width:260px; max-width:340px; vertical-align:middle; }
+  .mk-combo input.mk-sel { width:100%; box-sizing:border-box; padding-right:26px; cursor:text; }
+  .mk-combo-caret { position:absolute; right:9px; top:50%; transform:translateY(-50%);
+                    color:#a1a1aa; font-size:10px; pointer-events:none; }
+  .mk-combo-panel { position:absolute; z-index:60; top:calc(100% + 4px); left:0; width:344px;
+                    max-height:330px; overflow-y:auto; background:#131316; border:1px solid #2a2a30;
+                    border-radius:var(--r-sm); box-shadow:0 14px 34px -12px rgba(0,0,0,.85);
+                    display:none; }
+  .mk-combo-panel.open { display:block; }
+  .mk-combo-grp { position:sticky; top:0; z-index:1; background:#0f0f13; color:#5e6ad2;
+                  font-size:11px; font-weight:600; padding:5px 10px;
+                  border-bottom:1px solid rgba(255,255,255,.06); }
+  .mk-combo-it { display:flex; align-items:center; gap:8px; padding:6px 10px; font-size:12px;
+                 color:#e4e4e7; cursor:pointer; }
+  .mk-combo-it:hover, .mk-combo-it.on { background:rgba(94,106,210,.20); }
+  .mk-combo-it .nm { flex:1; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .mk-combo-it .bd { font-size:10px; color:#a1a1aa; border:1px solid #2a2a30; border-radius:3px;
+                     padding:0 4px; white-space:nowrap; }
+  .mk-combo-it .ct { font-size:11px; color:#71717a; font-variant-numeric:tabular-nums; white-space:nowrap; }
+  .mk-combo-empty { padding:12px 10px; font-size:12px; color:#a1a1aa; line-height:1.7; }
+  .mk-combo-tip { padding:5px 10px 7px; font-size:11px; color:#71717a;
+                  border-top:1px solid rgba(255,255,255,.06); }
+  /* ── 自定义起止时间 + 日期选择窗口 ── */
+  .mk-datesep { font-size:12px; color:#71717a; margin:0 2px; }
+  .mk-datebox { position:relative; display:inline-flex; align-items:center; }
+  .mk-date { width:104px; min-width:0; max-width:none; text-align:center; cursor:text;
+             font-variant-numeric:tabular-nums; letter-spacing:.3px; }
+  .mk-date.mk-bad { border-color:#eb5757 !important; }
+  .mk-calbtn { background:#131316; color:#a1a1aa; border:1px solid #2a2a30; border-left:none;
+               border-radius:0 var(--r-sm) var(--r-sm) 0; padding:5px 6px; font-size:10px;
+               cursor:pointer; margin-left:-1px; }
+  .mk-calbtn:hover { color:#f4f4f5; border-color:#5e6ad2; }
+  .mk-rng { position:relative; }
+  .mk-cal { position:absolute; z-index:70; top:calc(100% + 4px); left:196px; width:250px;
+            background:#131316; border:1px solid #2a2a30; border-radius:var(--r-sm);
+            box-shadow:0 14px 34px -12px rgba(0,0,0,.85); padding:8px; display:none; }
+  .mk-cal.open { display:block; }
+  .mk-cal-hd { display:flex; align-items:center; justify-content:space-between; margin-bottom:6px; }
+  .mk-cal-ym { flex:1; text-align:center; font-size:12px; font-weight:600; color:#f4f4f5;
+               font-variant-numeric:tabular-nums; }
+  .mk-cal-nav { background:#16161a; color:#a1a1aa; border:1px solid #2a2a30; border-radius:4px;
+                width:24px; height:22px; line-height:1; cursor:pointer; font-size:12px; padding:0; }
+  .mk-cal-nav:hover { color:#f4f4f5; border-color:#5e6ad2; }
+  .mk-cal-wk { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; margin-bottom:2px; }
+  .mk-cal-wk span { text-align:center; font-size:10px; color:#71717a; }
+  .mk-cal-gd { display:grid; grid-template-columns:repeat(7,1fr); gap:2px; }
+  .mk-cal-d { text-align:center; font-size:11px; color:#e4e4e7; padding:4px 0; border-radius:4px;
+              cursor:pointer; font-variant-numeric:tabular-nums; }
+  .mk-cal-d:hover { background:rgba(94,106,210,.28); }
+  .mk-cal-d.out { color:#3f3f46; cursor:not-allowed; }
+  .mk-cal-d.out:hover { background:transparent; }
+  .mk-cal-d.sel { background:#5e6ad2; color:#fff; font-weight:700; }
+  .mk-cal-d.today { outline:1px solid #5e6ad2; outline-offset:-1px; }
+  .mk-cal-pad { }
+  .mk-cal-tip { margin-top:6px; font-size:10px; color:#71717a; line-height:1.6;
+                border-top:1px solid rgba(255,255,255,.06); padding-top:5px; }
+  /* ── 月度增幅表 —— 用 #mk-monthly 提升优先级以覆盖 app.css 的 .v2-card table 样式 ──
+     ★所有数据居中展示（用户要求，2026-09-30）：表头 / 行头 / 单元格一律 text-align:center */
+  .mk-tblwrap { overflow-x:auto; margin-top:8px; }
+  #mk-monthly .mk-tbl { width:100%; border-collapse:collapse; font-size:12px;
+                        font-variant-numeric:tabular-nums; }
+  #mk-monthly .mk-tbl th, #mk-monthly .mk-tbl td {
+    padding:5px 7px; text-align:center; white-space:nowrap;
+    border-bottom:1px solid rgba(255,255,255,.06); }
+  #mk-monthly .mk-tbl thead th { color:#a1a1aa; font-weight:600; text-align:center;
+                                 border-bottom:1px solid #2a2a30; }
+  #mk-monthly .mk-tbl thead th.mk-th-m, #mk-monthly .mk-tbl tbody th.mk-th-m {
+    text-align:center; color:#f4f4f5; font-weight:600; position:sticky; left:0;
+    background:#131316; z-index:1; }
+  #mk-monthly .mk-tbl tbody td { cursor:default; }
+  #mk-monthly .mk-tbl td.mk-nil { color:#3f3f46; }
+  #mk-monthly .mk-tbl tbody tr:nth-child(even) { background:transparent; }
+  #mk-monthly .mk-tbl tbody tr:hover { background:rgba(94,106,210,.12); }
+  #mk-monthly .mk-tbl tbody tr:hover th.mk-th-m { background:#1b1b24; }
+  .mk-tblnote { font-size:12px; color:#a1a1aa; line-height:1.8; margin-top:8px; }
+  /* 顶部 KPI 卡（最新价 / 数据区间 / 区间极值 / 纳入股票数）也居中展示 */
+  #mk-kpi .kp { text-align:center; }
+  /* ── ★2026-10-06 区间涨跌幅（A股 + 各行业板块平均股价）──
+     区间清单 / 板块矩阵 / 层级标签全部由 /api/live/avg_price_changes 下发，前端零硬编码。 */
+  .mk-crng { display:flex; flex-wrap:wrap; gap:6px; }
+  .mk-cust { margin-top:8px; }
+  .mk-csum { display:flex; flex-wrap:wrap; gap:8px; margin-top:12px; }
+  .mk-csum .cbox { border:1px solid #2a2a30; background:#131316; border-radius:var(--r-sm);
+                   padding:7px 11px; min-width:108px; text-align:center; cursor:pointer;
+                   transition:border-color .15s var(--ease-hover); }
+  .mk-csum .cbox:hover { border-color:#5e6ad2; }
+  .mk-csum .cbox.on { border-color:#5e6ad2; background:rgba(94,106,210,.14); }
+  .mk-csum .cbox .l { font-size:11px; color:#a1a1aa; }
+  .mk-csum .cbox .v { font-size:15px; font-weight:700; font-variant-numeric:tabular-nums; margin-top:2px; }
+  .mk-csum .cbox .s { font-size:10px; color:#71717a; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .mk-cfilt { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:12px; }
+  .mk-cfilt .mk-hint { font-size:11px; color:#71717a; margin-left:4px; }
+  #mk-ctblwrap { overflow:auto; max-height:560px; margin-top:8px; }
+  #mk-ctblwrap .mk-tbl { width:100%; border-collapse:separate; border-spacing:0;
+                         font-size:12px; font-variant-numeric:tabular-nums; }
+  #mk-ctblwrap .mk-tbl th, #mk-ctblwrap .mk-tbl td {
+    padding:4px 7px; text-align:center; white-space:nowrap;
+    border-bottom:1px solid rgba(255,255,255,.06); }
+  #mk-ctblwrap .mk-tbl thead th { position:sticky; top:0; z-index:2; background:#131316;
+                                  color:#a1a1aa; font-weight:600; border-bottom:1px solid #2a2a30; }
+  #mk-ctblwrap .mk-tbl thead th.mk-th-s { text-align:left; left:0; z-index:3; }
+  #mk-ctblwrap .mk-tbl tbody th.mk-th-s { text-align:left; position:sticky; left:0; z-index:1;
+                                          background:#131316; color:#f4f4f5; font-weight:600; }
+  #mk-ctblwrap .mk-tbl th.sortable { cursor:pointer; user-select:none; }
+  #mk-ctblwrap .mk-tbl th.sortable:hover { color:#f4f4f5; }
+  #mk-ctblwrap .mk-tbl th.act { color:#c084fc; }
+  #mk-ctblwrap .mk-tbl td.mk-nil { color:#3f3f46; }
+  #mk-ctblwrap .mk-tbl tbody tr:hover td, #mk-ctblwrap .mk-tbl tbody tr:hover th.mk-th-s { background:rgba(94,106,210,.12); }
+  #mk-ctblwrap .mk-tbl tr.mk-on td, #mk-ctblwrap .mk-tbl tr.mk-on th.mk-th-s { background:rgba(94,106,210,.20); }
+  #mk-ctblwrap .mk-tbl tr.mk-all th.mk-th-s { color:#c084fc; }
+  .mk-lv { font-size:10px; color:#a1a1aa; border:1px solid #2a2a30; border-radius:3px;
+           padding:0 4px; margin-left:6px; font-weight:400; }
+  .mk-ccol2 { font-size:10px; color:#71717a; font-weight:400; margin-top:1px; }
+  @media (max-width:900px){ .mk-top { grid-template-columns:repeat(2,1fr); } }
+</style>
+</head>
+<body style="background:var(--bg);margin:0">
+<div id="sidebar"></div>
+<div class="v2-wrap">
+
+  <div class="v2-h">
+    <span class="bar"></span><h1>大盘</h1>
+    <span class="sub" id="mk-sub">A股平均股价（通达信 880003）· 元/股 · 自有数据以来</span>
+    <!-- ★2026-11-30 一键更新 880003（通达信 7709：盘中=实时，收盘后=当日最终） -->
+    <span id="mk-upd" style="margin-left:auto;display:flex;align-items:center;gap:8px">
+      <span class="mini" style="color:#71717a">每 60 秒自动</span>
+      <button class="mk-chip" id="mk-refresh" title="从通达信行情更新 880003（盘中实时 / 收盘后最终）；页面每 60 秒自动更新">更新 880003</button>
+      <span class="mini" id="mk-updmsg" style="color:#a1a1aa"></span>
+    </span>
+  </div>
+
+  <!-- 顶部 KPI：最新值 / 区间 / 极值 / 样本 -->
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="mk-top v2-kpi" id="mk-kpi">
+      <div class="kp"><div class="lb">最新平均股价</div><div class="vl" id="k-last">—</div><div class="dt" id="k-lastd">加载中…</div></div>
+      <div class="kp"><div class="lb">数据区间</div><div class="vl" id="k-range" style="font-size:20px">—</div><div class="dt" id="k-days">—</div></div>
+      <div class="kp"><div class="lb">区间极值</div><div class="vl" id="k-hl" style="font-size:20px">—</div><div class="dt" id="k-hld">历史最高 / 最低（元）</div></div>
+      <div class="kp"><div class="lb">纳入股票数</div><div class="vl" id="k-n">—</div><div class="dt" id="k-nd">本地口径：当日有原始价且已知流通股本</div></div>
+    </div>
+  </div>
+
+  <!-- 主图 -->
+  <div class="v2-card anim-fade-in-up d1" style="margin-top:14px">
+    <h2><span id="mk-h2">A股平均股价（通达信 880003）</span> <span class="tag" id="mk-tag">元/股</span></h2>
+
+    <!-- 行业板块筛选：可输入关键词自动匹配（选项由 /api/live/avg_price 的 sectors 字段动态下发）
+         #mk-sector 保留为隐藏值载体 → 既有 change 监听与 loadSector 逻辑零改动 -->
+    <div class="mk-rng" style="margin-top:6px">
+      <span class="mini" style="margin-right:2px">行业板块</span>
+      <div class="mk-combo" id="mk-combo">
+        <input id="mk-sector-input" class="mk-sel" type="text" autocomplete="off" spellcheck="false"
+               role="combobox" aria-expanded="false" aria-controls="mk-sector-panel"
+               placeholder="输入关键词筛选，如 证券 / 银行 / 非银 / 医药">
+        <span class="mk-combo-caret">▾</span>
+        <div class="mk-combo-panel" id="mk-sector-panel" role="listbox"></div>
+        <input type="hidden" id="mk-sector" value="ALL">
+      </div>
+      <span class="mini" id="mk-secinfo" style="margin-left:2px"></span>
+    </div>
+
+    <div class="mk-rng" style="margin-top:8px">
+      <span class="mini" style="margin-right:2px">区间</span>
+      <button class="mk-chip" data-range="all">全部</button>
+      <button class="mk-chip" data-range="5y">近5年</button>
+      <button class="mk-chip" data-range="3y">近3年</button>
+      <button class="mk-chip" data-range="1y">近1年</button>
+      <button class="mk-chip" data-range="ytd">今年</button>
+      <span class="mk-datesep">｜自定义</span>
+      <span class="mk-datebox">
+        <input id="mk-d1" class="mk-sel mk-date" type="text" autocomplete="off" spellcheck="false"
+               maxlength="10" placeholder="YYYYMMDD" title="开始日期：可直接输 20250101">
+        <button class="mk-calbtn" data-cal="d1" title="打开日历选择开始日期" aria-label="选择开始日期">▾</button>
+      </span>
+      <span class="mk-datesep">~</span>
+      <span class="mk-datebox">
+        <input id="mk-d2" class="mk-sel mk-date" type="text" autocomplete="off" spellcheck="false"
+               maxlength="10" placeholder="YYYYMMDD" title="结束日期：可直接输 20261231">
+        <button class="mk-calbtn" data-cal="d2" title="打开日历选择结束日期" aria-label="选择结束日期">▾</button>
+      </span>
+      <button class="mk-chip" id="mk-apply">应用</button>
+      <span class="mini" id="mk-err" style="color:#eb5757"></span>
+      <div class="mk-cal" id="mk-cal" role="dialog" aria-label="日期选择"></div>
+    </div>
+
+    <div class="mk-rng" style="margin-top:6px">
+      <span class="mini" style="margin-right:2px">口径</span>
+      <button class="mk-chip on" data-mode="price">平均价(元)</button>
+      <button class="mk-chip" data-mode="index">指数(基期1000)</button>
+      <button class="mk-chip on" data-ma="1">均线</button>
+      <button class="mk-chip" id="mk-reset" title="恢复全部区间（也可双击图内）">重置缩放</button>
+    </div>
+
+    <div class="mk-chartwrap" id="mk-wrap">
+      <div id="mk-chart"><div class="lw-empty" style="padding:60px 16px"><b>加载中</b>正在读取 /api/live/avg_price …</div></div>
+      <div class="mk-tip" id="mk-tip"></div>
+    </div>
+
+    <div class="mk-legend" id="mk-legend"></div>
+    <div class="mk-legend" style="margin-top:4px">
+      <span><i style="background:#eb5757"></i>区间最高</span>
+      <span><i style="background:#27ae60"></i>区间最低</span>
+      <span><i style="background:#38bdf8"></i>最新价</span>
+      <span style="color:#a1a1aa">三个点都标在线上并注明日期；随缩放/平移按可视区间实时重算</span>
+    </div>
+    <div class="mk-legend" style="margin-top:4px">
+      <span>滚轮 <b style="color:#c084fc">缩放</b></span>
+      <span>按住拖动 <b style="color:#c084fc">平移</b></span>
+      <span>悬停 <b style="color:#c084fc">十字光标读数</b></span>
+      <span>下方年份按钮 <b style="color:#c084fc">按年度查看</b></span>
+      <span id="mk-win" style="margin-left:auto;color:#f4f4f5"></span>
+    </div>
+
+    <div class="mk-years" id="mk-years"></div>
+  </div>
+
+  <!-- 月度增幅表：列＝月份，行＝年度；每格＝本月最后一个交易日 vs 上月最后一个交易日 -->
+  <div class="v2-card anim-fade-in-up d2" style="margin-top:14px">
+    <h2>月度增幅 <span class="tag" id="mk-mtag">列＝月份 · 行＝年度｜本月最后一个交易日 对比 上月最后一个交易日 · 单位 %</span></h2>
+    <div id="mk-monthly"><div class="lw-empty" style="padding:28px 16px">加载中…</div></div>
+    <div class="mk-tblnote" id="mk-mnote"></div>
+  </div>
+
+  <!-- ★2026-10-06 区间涨跌幅：A股 + 各行业板块平均股价（区间清单、板块矩阵、层级标签全部由
+       /api/live/avg_price_changes 下发，前端零硬编码）。
+       ★区间按钮用 data-ckey（不是 data-range）：主图的区间按钮缩放的是"日线可视窗口"，
+         本区块的区间是"涨跌幅计算窗口"，两者语义不同，必须互不干扰。 -->
+  <div class="v2-card anim-fade-in-up d2" style="margin-top:14px">
+    <h2>区间涨跌幅 <span class="tag" id="mk-ctag">A股 + 各行业板块 · 平均股价</span></h2>
+    <div class="mk-crng" id="mk-crng"><div class="lw-empty" style="padding:16px">加载中…</div></div>
+    <div class="mk-rng mk-cust">
+      <span class="mk-datesep">自定义区间</span>
+      <span class="mk-datebox">
+        <input class="mk-date mk-sel" id="mk-c1" type="text" placeholder="YYYY-MM-DD" autocomplete="off">
+      </span>
+      <span class="mk-datesep">~</span>
+      <span class="mk-datebox">
+        <input class="mk-date mk-sel" id="mk-c2" type="text" placeholder="YYYY-MM-DD" autocomplete="off">
+      </span>
+      <button class="mk-chip" id="mk-capply">应用</button>
+      <button class="mk-chip" id="mk-cclear">清除</button>
+      <span class="mini" id="mk-cerr" style="color:#eb5757"></span>
+    </div>
+    <div class="mk-csum" id="mk-csum"></div>
+    <div class="mk-cfilt" id="mk-cfilt"></div>
+    <div id="mk-ctblwrap"><div class="lw-empty" style="padding:28px 16px">加载中…</div></div>
+    <div class="mk-tblnote" id="mk-cnote"></div>
+  </div>
+
+  <!-- 口径说明 -->
+  <div class="v2-card anim-fade-in-up d2" style="margin-top:14px">
+    <h2>口径与数据来源 <span class="tag">可复核 · 不构成投资建议</span></h2>
+    <div class="mk-note" id="mk-note">加载中…</div>
+  </div>
+
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  'use strict';
+  var R = LW.render;
+  LW.sidebar.render('sidebar', { active: 'market' });
+
+  /* ══════════ 状态（全部数据来自 API，无硬编码业务数据） ══════════ */
+  var S = [];              // [{d,v,o,h,l,n,...}] 全量日线（880003 带 OHLC）
+  var YRS = [];            // [{year,n,first,last,high,low,chg_pct}]
+  var YRIDX = {};          // year -> [i0,i1]
+  var P = [];              // 展示序列（元）：全A=通达信880003，板块=本地流通市值加权
+  var KLINE = false;       // ★2026-11-28 全A(880003) 有 OHLC ⇒ 主图用日K线（红涨绿跌）
+  var IDX = [];            // 指数化（基期 1000）
+  var MA = {};             // {5:[],10:[],20:[],60:[]} 基于 P
+  var BASE = 1;
+  var mode = 'price';      // price | index
+  var showMA = true;
+  var W0 = 0, W1 = 0;      // 可视窗口（闭区间索引）
+  var GEO = null;
+  var drag = null;
+  var API_META = {};
+
+  var MA_DEF = [
+    { n: 5,  key: 'ma5',  color: '#f4f4f5', label: 'MA5' },
+    { n: 10, key: 'ma10', color: '#f2c94c', label: 'MA10' },
+    { n: 20, key: 'ma20', color: '#c084fc', label: 'MA20' },
+    { n: 60, key: 'ma60', color: '#4ade80', label: 'MA60' }
+  ];
+  var LINE = '#38bdf8';
+
+  /* ══════════ 工具 ══════════ */
+  function esc(s) { return R.esc(s); }
+  function col(v) { return v > 0 ? '#eb5757' : v < 0 ? '#27ae60' : '#a1a1aa'; }
+  function signed(v, d) { return (v > 0 ? '+' : '') + v.toFixed(d == null ? 2 : d); }
+  function sma(arr, n) {
+    var out = new Array(arr.length), s = 0;
+    for (var i = 0; i < arr.length; i++) {
+      s += arr[i];
+      if (i >= n) s -= arr[i - n];
+      out[i] = (i >= n - 1) ? s / n : null;
+    }
+    return out;
+  }
+  function val(i) { return mode === 'price' ? P[i] : IDX[i]; }
+  function hasOHLC(i) {
+    var x = S[i];
+    return !!(x && x.o != null && x.h != null && x.l != null);
+  }
+  function hiPx(i) { return hasOHLC(i) ? S[i].h : val(i); }
+  function loPx(i) { return hasOHLC(i) ? S[i].l : val(i); }
+  function maVal(n, i) {
+    var a = MA[n]; if (!a || a[i] == null) return null;
+    return mode === 'price' ? a[i] : a[i] * (1000 / BASE);
+  }
+
+  /* ── 横轴：最小刻度 = 1 个月 ──────────────────────────────────────────
+     刻度一律落在「每月首个交易日」，标签为年-月；窗口很长时按**日历对齐**稀疏为
+     2/3/6/12… 个月（永远落在月份边界，不会出现月中任意日期）。
+     实测语义：1 年窗口 → 12 个逐月刻度；5 年窗口 → 每 6 个月（1/7 月）；全区间 → 每 12 个月。 */
+  function ymIndex(ym) {
+    return parseInt(ym.slice(0, 4), 10) * 12 + (parseInt(ym.slice(5, 7), 10) - 1);
+  }
+  function monthAxis(i0, i1, plotW) {
+    // 窗口内每个「月内首个交易日」（首个月份取窗口左端，充当轴的左锚点）
+    var anchors = [], seen = null;
+    for (var i = i0; i <= i1; i++) {
+      var ym = S[i].d.slice(0, 7);
+      if (ym !== seen) { seen = ym; anchors.push({ i: i, ym: ym }); }
+    }
+    // 标签宽度约 44px（"2024-06" @11px），留 58px 间距避免挤压
+    var maxLabels = Math.max(3, Math.min(14, Math.round(plotW / 58)));
+    var steps = [1, 2, 3, 6, 12, 24, 60, 120];
+    var step = steps[steps.length - 1];
+    for (var k = 0; k < steps.length; k++) {
+      if (anchors.length / steps[k] <= maxLabels) { step = steps[k]; break; }
+    }
+    var out = anchors.filter(function (a) { return ymIndex(a.ym) % step === 0; });
+    // 稀疏化后不足 2 个（窗口短于一个月、或对齐不巧）→ 退回逐月，保证横轴仍有月份标注
+    if (out.length < 2) {
+      out = anchors.slice();
+      if (!out.length) out = [{ i: i0, ym: S[i0].d.slice(0, 7) }];
+    }
+    return { ticks: out, step: step };
+  }
+  // 轴上「漂亮」刻度
+  function niceTicks(lo, hi, count) {
+    if (!(hi > lo)) return [lo];
+    var span = hi - lo;
+    var raw = span / count;
+    var mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10));
+    var norm = raw / mag;
+    var step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 2.5 ? 2.5 : norm <= 5 ? 5 : 10) * mag;
+    var out = [], v = Math.ceil(lo / step) * step;
+    for (; v <= hi + step * 1e-6 && out.length < 40; v += step) out.push(v);
+    return out;
+  }
+  function fmtVal(v) {
+    if (mode === 'price') return v.toFixed(v >= 100 ? 1 : 2);
+    return v.toFixed(1);
+  }
+  function fmtDate(d) { return d.slice(0, 4) + '-' + d.slice(5, 7) + '-' + d.slice(8, 10); }
+
+  /* ══════════ 绘图 ══════════ */
+  function layout() {
+    var wrap = document.getElementById('mk-wrap');
+    var w = wrap ? wrap.clientWidth : 900;
+    if (!w || w < 320) w = 900;
+    var narrow = w < 720;
+    return { W: Math.round(w), H: narrow ? 300 : 420, PL: 10, PR: narrow ? 46 : 62, PT: 14, PB: 30 };
+  }
+
+  function draw() {
+    var box = document.getElementById('mk-chart');
+    if (!box || !S.length) return;
+    var L = layout();
+    var W = L.W, H = L.H, PL = L.PL, PR = L.PR, PT = L.PT, PB = L.PB;
+    var plotW = W - PL - PR, plotH = H - PT - PB;
+    var i0 = W0, i1 = W1, np = i1 - i0 + 1;
+    if (np < 2) { box.innerHTML = '<div class="lw-empty">区间过窄</div>'; return; }
+
+    // 纵轴范围（含均线，避免均线出框）；同时记下窗口内主线自身的最高/最低点（用于标注）
+    var lo = Infinity, hi = -Infinity;
+    var iMax = i0, iMin = i0, vMax = -Infinity, vMin = Infinity;
+    for (var i = i0; i <= i1; i++) {
+      var v = val(i);
+      // ★K线：纵轴/极值用当日最高/最低（影线）；无 OHLC 的历史段仍用收盘
+      var hv = (mode === 'price') ? hiPx(i) : v;
+      var lv = (mode === 'price') ? loPx(i) : v;
+      if (lv < lo) lo = lv;
+      if (hv > hi) hi = hv;
+      if (hv > vMax) { vMax = hv; iMax = i; }
+      if (lv < vMin) { vMin = lv; iMin = i; }
+      if (showMA) {
+        for (var k = 0; k < MA_DEF.length; k++) {
+          var mv = maVal(MA_DEF[k].n, i);
+          if (mv != null) { if (mv < lo) lo = mv; if (mv > hi) hi = mv; }
+        }
+      }
+    }
+    if (!(hi > lo)) { hi = lo + 1; }
+    var pad = (hi - lo) * 0.08; lo -= pad; hi += pad;
+
+    function X(i) { return PL + (i - i0) * plotW / (np - 1); }
+    function Y(v) { return PT + (1 - (v - lo) / (hi - lo)) * plotH; }
+
+    // 水平网格 + 右侧价格轴
+    var ticks = niceTicks(lo, hi, 5), grid = '', ax = '';
+    ticks.forEach(function (t) {
+      var y = Y(t).toFixed(1);
+      grid += '<line x1="' + PL + '" y1="' + y + '" x2="' + (PL + plotW) + '" y2="' + y + '" stroke="rgba(255,255,255,.07)" stroke-width="1"/>';
+      ax += '<text x="' + (PL + plotW + 6) + '" y="' + (+y + 4) + '" font-size="11" fill="#a1a1aa" ' +
+            'style="font-variant-numeric:tabular-nums">' + fmtVal(t) + '</text>';
+    });
+    // 垂直网格 + 底部日期轴：★刻度一律落在「每月首个交易日」，最小刻度＝1 个月
+    //   ★变量名必须与上面的价格轴 ax 区分——两者同名会被后者覆盖，价格轴刻度整体消失
+    var maxis = monthAxis(i0, i1, plotW);
+    var xax = '';
+    maxis.ticks.forEach(function (t, gi) {
+      var x = X(t.i).toFixed(1);
+      xax += '<line x1="' + x + '" y1="' + PT + '" x2="' + x + '" y2="' + (PT + plotH) + '" stroke="rgba(255,255,255,.05)" stroke-width="1"/>';
+      var anch = gi === 0 ? 'start' : (gi === maxis.ticks.length - 1 ? 'end' : 'middle');
+      xax += '<text x="' + x + '" y="' + (PT + plotH + 17) + '" font-size="11" fill="#a1a1aa" text-anchor="' + anch + '">' + t.ym + '</text>';
+    });
+
+    // 主线：★K线模式（有 OHLC）= 日K线（红涨绿跌，影线=高低，实体=开收）；
+    //       无 OHLC 的历史段（板块 2016 前的扩展段）画折线；
+    //       指数化/无 OHLC 序列 = 面积 + 折线
+    var mainSvg = '';
+    if (KLINE && mode === 'price') {
+      var bw = plotW / np * 0.68;
+      if (bw > 9) bw = 9;
+      var upW = '', dnW = '', upB = '', dnB = '';
+      var lineSvg = '', seg = [];
+      var flush = function () {
+        if (seg.length > 1) {
+          lineSvg += '<polyline points="' + seg.join(' ') + '" fill="none" stroke="' + LINE +
+                     '" stroke-width="1.6" stroke-linejoin="round"/>';
+        }
+        seg = [];
+      };
+      for (var ci = i0; ci <= i1; ci++) {
+        if (!hasOHLC(ci)) {                         // 无 OHLC → 折线（不伪造开高低）
+          seg.push(X(ci).toFixed(2) + ',' + Y(val(ci)).toFixed(2));
+          continue;
+        }
+        if (seg.length) flush();
+        var co = S[ci].o, ch = S[ci].h, cl = S[ci].l, cc = S[ci].v;
+        var cx = X(ci), yh = Y(ch), yl = Y(cl), yo = Y(co), yc = Y(cc);
+        var wick = 'M' + cx.toFixed(2) + ' ' + yh.toFixed(2) + 'V' + yl.toFixed(2);
+        var isUp = cc >= co;
+        if (isUp) upW += wick; else dnW += wick;
+        if (bw >= 1.2) {
+          var btop = Math.min(yo, yc), bbot = Math.max(yo, yc);
+          if (bbot - btop < 1) bbot = btop + 1;
+          var bx0 = (cx - bw / 2).toFixed(2), bx1 = (cx + bw / 2).toFixed(2);
+          var bodyRect = 'M' + bx0 + ' ' + btop.toFixed(2) + 'H' + bx1 + 'V' +
+                         bbot.toFixed(2) + 'H' + bx0 + 'Z';
+          if (isUp) upB += bodyRect; else dnB += bodyRect;
+        }
+      }
+      flush();
+      // 影线先画、实体后画（同一路径批量绘制，全区间 3,671 根也不会卡）
+      mainSvg = lineSvg +
+        '<path d="' + dnW + '" stroke="#27ae60" stroke-width="1" fill="none" opacity=".8"/>' +
+        '<path d="' + upW + '" stroke="#eb5757" stroke-width="1" fill="none" opacity=".8"/>' +
+        '<path d="' + dnB + '" fill="#27ae60" stroke="#27ae60" stroke-width="0.6" opacity=".92"/>' +
+        '<path d="' + upB + '" fill="#eb5757" stroke="#eb5757" stroke-width="0.6" opacity=".92"/>';
+    } else {
+      var pts = [];
+      for (var j = i0; j <= i1; j++) pts.push(X(j).toFixed(2) + ',' + Y(val(j)).toFixed(2));
+      var area = 'M' + X(i0).toFixed(2) + ',' + (PT + plotH) + ' L' + pts.join(' L') +
+                 ' L' + X(i1).toFixed(2) + ',' + (PT + plotH) + ' Z';
+      mainSvg =
+        '<path d="' + area + '" fill="url(#mk-af)"/>' +
+        '<polyline points="' + pts.join(' ') + '" fill="none" stroke="' + LINE +
+        '" stroke-width="1.8" stroke-linejoin="round"/>';
+    }
+
+    // 均线
+    var maSvg = '';
+    if (showMA) {
+      MA_DEF.forEach(function (m) {
+        var seg = [], started = false;
+        for (var q = i0; q <= i1; q++) {
+          var mv = maVal(m.n, q);
+          if (mv == null) continue;
+          seg.push(X(q).toFixed(2) + ',' + Y(mv).toFixed(2));
+          started = true;
+        }
+        if (started && seg.length > 1) {
+          maSvg += '<polyline points="' + seg.join(' ') + '" fill="none" stroke="' + m.color +
+                   '" stroke-width="1.1" opacity=".9"/>';
+        }
+      });
+    }
+
+    // ── 三点标注：区间最高 / 区间最低 / 最新价 ─────────────────────────────
+    //   每个点：线上的圆点 + 到右轴的水平虚线（便于读出价位）+ 带「日期 + 数值」的标签框。
+    //   标签框做防重叠（按 y 排序后逐个下推），并夹在绘图区内不出框。
+    var marks = [
+      { i: iMax, key: 'high',   label: '区间最高', color: '#eb5757', up: true,  v: vMax },
+      { i: iMin, key: 'low',    label: '区间最低', color: '#27ae60', up: false, v: vMin },
+      { i: i1,   key: 'last',   label: '最新',     color: '#38bdf8', up: true,  v: val(i1) }
+    ];
+    // 同一交易日同时是最值时不重复画点，但标签都保留（例如区间仅一天）
+    var BW = 104, BH = 30;                     // 标签框尺寸
+    var boxes = [];
+    var ann = '';
+    marks.forEach(function (mk) {
+      var x = X(mk.i), y = Y(mk.v);
+      // 水平虚线到右轴
+      ann += '<line x1="' + x.toFixed(1) + '" y1="' + y.toFixed(1) + '" x2="' + (PL + plotW) +
+             '" y2="' + y.toFixed(1) + '" stroke="' + mk.color +
+             '" stroke-width="1" stroke-dasharray="5,4" opacity=".55"/>';
+      // 期望位置：最高/最新在上方，最低在下方
+      var bx = x + 10;
+      var by = mk.up ? (y - BH - 10) : (y + 10);
+      if (bx + BW > PL + plotW) bx = x - BW - 10;
+      if (bx < PL) bx = PL;
+      by = Math.max(PT + 2, Math.min(PT + plotH - BH - 2, by));
+      // 防重叠：与已放置的框相交则下推（不行再上推）
+      for (var guard = 0; guard < 8; guard++) {
+        var hit = boxes.some(function (b) {
+          return !(bx + BW < b.x || bx > b.x + BW || by + BH < b.y || by > b.y + BH);
+        });
+        if (!hit) break;
+        by += BH + 6;
+        if (by + BH > PT + plotH - 2) { by = Math.max(PT + 2, y - BH - 10 - (guard + 1) * (BH + 6)); }
+      }
+      boxes.push({ x: bx, y: by });
+      // 引导线 + 圆点
+      ann += '<line x1="' + x.toFixed(1) + '" y1="' + y.toFixed(1) + '" x2="' +
+             (bx < x ? bx + BW : bx).toFixed(1) + '" y2="' + (by + BH / 2).toFixed(1) +
+             '" stroke="' + mk.color + '" stroke-width="1" opacity=".5"/>';
+      ann += '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3.6" fill="' + mk.color +
+             '" stroke="#0a0a0b" stroke-width="1.2"/>';
+      // 标签框：第一行 = 名称 + 数值，第二行 = 日期（时间点）
+      ann += '<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + BW +
+             '" height="' + BH + '" rx="5" fill="rgba(10,10,11,.92)" stroke="' + mk.color +
+             '" stroke-width="1" opacity=".97"/>';
+      ann += '<text x="' + (bx + 8).toFixed(1) + '" y="' + (by + 13).toFixed(1) +
+             '" font-size="11" fill="' + mk.color + '" font-weight="600">' + mk.label + ' ' +
+             mk.v.toFixed(2) + '</text>';
+      ann += '<text x="' + (bx + 8).toFixed(1) + '" y="' + (by + 25).toFixed(1) +
+             '" font-size="11" fill="#a1a1aa" style="font-variant-numeric:tabular-nums">' +
+             S[mk.i].d + '</text>';
+    });
+    // 右侧轴上把三个价位也标出来（配色一致，便于对齐读数）
+    marks.forEach(function (mk) {
+      var y = Y(mk.v);
+      ann += '<rect x="' + (PL + plotW + 1) + '" y="' + (y - 7).toFixed(1) + '" width="' +
+             (PR - 4) + '" height="14" rx="3" fill="' + mk.color + '" opacity=".92"/>';
+      ann += '<text x="' + (PL + plotW + 4) + '" y="' + (y + 4).toFixed(1) +
+             '" font-size="10" fill="#0a0a0b" font-weight="700" ' +
+             'style="font-variant-numeric:tabular-nums">' + mk.v.toFixed(2) + '</text>';
+    });
+
+    var svg =
+      '<svg viewBox="0 0 ' + W + ' ' + H + '" width="' + W + '" height="' + H + '" id="mk-svg">' +
+        '<defs><linearGradient id="mk-af" x1="0" y1="0" x2="0" y2="1">' +
+          '<stop offset="0%" stop-color="' + LINE + '" stop-opacity=".30"/>' +
+          '<stop offset="100%" stop-color="' + LINE + '" stop-opacity="0"/>' +
+        '</linearGradient></defs>' +
+        grid + xax +
+        mainSvg + maSvg + ann + ax +
+        '<g id="mk-cross"></g>' +
+      '</svg>';
+    box.innerHTML = svg;
+
+    GEO = { W: W, H: H, PL: PL, PR: PR, PT: PT, PB: PB, plotW: plotW, plotH: plotH,
+            i0: i0, i1: i1, np: np, lo: lo, hi: hi,
+            X: function (i) { return PL + (i - i0) * plotW / (np - 1); },
+            Y: function (v) { return PT + (1 - (v - lo) / (hi - lo)) * plotH; } };
+
+    renderLegend();
+    updateWinLabel();
+  }
+
+  function renderLegend() {
+    var el = document.getElementById('mk-legend');
+    if (!el) return;
+    var isK = KLINE && mode === 'price';
+    var h = '<span><i style="background:' +
+            (isK ? 'linear-gradient(#eb5757 50%,#27ae60 50%)' : LINE) + '"></i>' +
+            (isK ? '日K线' : esc(API_META.metric || '平均股价')) +
+            (mode === 'index' ? '（基期1000）' : (isK ? '（元·红涨绿跌）' : '（元）')) + '</span>';
+    if (showMA) {
+      MA_DEF.forEach(function (m) { h += '<span><i style="background:' + m.color + '"></i>' + m.label + '</span>'; });
+    }
+    el.innerHTML = h;
+  }
+
+  function updateWinLabel() {
+    var el = document.getElementById('mk-win');
+    if (!el || !GEO) return;
+    var a = val(GEO.i0), b = val(GEO.i1);
+    var chg = a ? (b / a - 1) * 100 : 0;
+    el.innerHTML = '<span class="d" style="color:#a1a1aa">区间 </span>' +
+      fmtDate(S[GEO.i0].d) + ' ~ ' + fmtDate(S[GEO.i1].d) +
+      ' <span style="color:' + col(chg) + '">' + signed(chg, 2) + '%</span>' +
+      ' <span style="color:#a1a1aa">(' + GEO.np + ' 个交易日)</span>';
+    syncDateInputs();     // 起止输入框跟随可视区间（正在输入时不打断）
+  }
+
+  /* ══════════ 自定义起止时间（输入 YYYYMMDD + 日期选择窗口） ══════════ */
+  function syncDateInputs() {
+    if (!GEO || !S.length) return;
+    var ae = (typeof document.activeElement !== 'undefined') ? document.activeElement : null;
+    var d1 = document.getElementById('mk-d1'), d2 = document.getElementById('mk-d2');
+    if (d1 && ae !== d1) d1.value = S[GEO.i0].d;
+    if (d2 && ae !== d2) d2.value = S[GEO.i1].d;
+  }
+
+  /* '20250101' / '2025-1-1' / '2025/01/01' → '2025-01-01'；不合法返回 null */
+  function parseDateInput(v) {
+    var s = String(v == null ? '' : v).trim().replace(/[\/.]/g, '-').replace(/\s+/g, '');
+    if (!s) return null;
+    var m = s.match(/^(\d{4})(\d{2})(\d{2})$/);
+    if (m) return m[1] + '-' + m[2] + '-' + m[3];
+    m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) {
+      var mo = +m[2], dd = +m[3];
+      if (mo < 1 || mo > 12 || dd < 1 || dd > 31) return null;
+      return m[1] + '-' + (mo < 10 ? '0' : '') + mo + '-' + (dd < 10 ? '0' : '') + dd;
+    }
+    return null;
+  }
+  function isRealDate(iso) {                       // 排除 2025-02-30 这类
+    var p = iso.split('-');
+    var dt = new Date(+p[0], +p[1] - 1, +p[2]);
+    return dt.getFullYear() === +p[0] && dt.getMonth() === +p[1] - 1 && dt.getDate() === +p[2];
+  }
+  function idxGE(iso) {                            // 首个 >= iso 的交易日
+    for (var i = 0; i < S.length; i++) if (S[i].d >= iso) return i;
+    return null;
+  }
+  function idxLE(iso) {                            // 末个 <= iso 的交易日
+    for (var i = S.length - 1; i >= 0; i--) if (S[i].d <= iso) return i;
+    return null;
+  }
+  function setRangeErr(msg, badIds) {
+    var e = document.getElementById('mk-err');
+    if (e) e.textContent = msg || '';
+    ['mk-d1', 'mk-d2'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.classList.toggle('mk-bad', !!(badIds && badIds.indexOf(id) >= 0));
+    });
+  }
+
+  /* 用两个输入框的日期设定可视区间；非交易日自动落到最近交易日 */
+  function applyDates() {
+    var d1 = document.getElementById('mk-d1'), d2 = document.getElementById('mk-d2');
+    if (!d1 || !d2 || !S.length) return false;
+    var a = parseDateInput(d1.value), b = parseDateInput(d2.value);
+    if (!a || !b) { setRangeErr('格式：YYYYMMDD 或 YYYY-MM-DD', (!a ? ['mk-d1'] : []).concat(!b ? ['mk-d2'] : [])); return false; }
+    if (!isRealDate(a) || !isRealDate(b)) { setRangeErr('日期不存在', ['mk-d1', 'mk-d2']); return false; }
+    if (a > b) { setRangeErr('开始日期不能晚于结束日期', ['mk-d1', 'mk-d2']); return false; }
+    var i0 = idxGE(a), i1 = idxLE(b);
+    if (i0 === null || i1 === null || i1 < i0) { setRangeErr('该区间内没有数据', []); return false; }
+    setRangeErr('');
+    d1.value = a; d2.value = b;                    // 回显成规范写法
+    setWindow(i0, i1);
+    markRange('custom');
+    return true;
+  }
+
+  /* ── 日期选择窗口：«‹ 调年/调月 ›» + 点选具体日期 ── */
+  var CAL = { target: 'mk-d1', ym: '', open: false };
+  var DMIN = '', DMAX = '', TODAY = '';
+  /* ★两套写法必须归一：元素 id 是 mk-d1/mk-d2，而按钮 data-cal 是 d1/d2。
+     踩过：focus 时传进来 'mk-d1'，而 calInput() 拿它跟 'd1' 比 → 判定为 d2，
+     结果读值/写值都落到**另一个**输入框（日历显示 1 月、点选写不进 d1）。 */
+  function calNorm(t) { return (t === 'd1' || t === 'mk-d1') ? 'mk-d1' : 'mk-d2'; }
+  function calInput() { return document.getElementById(calNorm(CAL.target)); }
+  function calClose() {
+    CAL.open = false;
+    var p = document.getElementById('mk-cal');
+    if (p) p.classList.remove('open');
+  }
+  function calShift(nav) {
+    var y = +CAL.ym.slice(0, 4), m = +CAL.ym.slice(5, 7);
+    if (nav === '-y') y--;
+    else if (nav === '+y') y++;
+    else if (nav === '-m') { m--; if (m === 0) { m = 12; y--; } }
+    else { m++; if (m === 13) { m = 1; y++; } }
+    CAL.ym = y + '-' + (m < 10 ? '0' : '') + m;
+    renderCal();
+  }
+  function calOpen(target) {
+    var p = document.getElementById('mk-cal');
+    if (!p || !S.length) return;
+    var t = calNorm(target);
+    if (CAL.open && CAL.target === t) { calClose(); return; }
+    CAL.target = t;
+    var inp = calInput();
+    var cur = (inp && parseDateInput(inp.value)) || S[S.length - 1].d;
+    CAL.ym = cur.slice(0, 7);
+    CAL.open = true;
+    renderCal();
+    p.classList.add('open');
+  }
+  function renderCal() {
+    var p = document.getElementById('mk-cal');
+    if (!p || !CAL.ym) return;
+    var y = +CAL.ym.slice(0, 4), m = +CAL.ym.slice(5, 7);
+    var pad2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var startDow = (new Date(y, m - 1, 1).getDay() + 6) % 7;   // 周一 = 0
+    var dim = new Date(y, m, 0).getDate();                     // 当月天数
+    var inp = calInput();
+    var cur = (inp && parseDateInput(inp.value)) || '';
+    var h = '<div class="mk-cal-hd">' +
+      '<button class="mk-cal-nav" data-nav="-y" title="上一年">«</button>' +
+      '<button class="mk-cal-nav" data-nav="-m" title="上一月">‹</button>' +
+      '<span class="mk-cal-ym">' + y + ' 年 ' + m + ' 月</span>' +
+      '<button class="mk-cal-nav" data-nav="+m" title="下一月">›</button>' +
+      '<button class="mk-cal-nav" data-nav="+y" title="下一年">»</button>' +
+      '</div>';
+    h += '<div class="mk-cal-wk">' + ['一', '二', '三', '四', '五', '六', '日']
+      .map(function (w) { return '<span>' + w + '</span>'; }).join('') + '</div>';
+    h += '<div class="mk-cal-gd">';
+    for (var i = 0; i < startDow; i++) h += '<span class="mk-cal-pad"></span>';
+    for (var d = 1; d <= dim; d++) {
+      var iso = y + '-' + pad2(m) + '-' + pad2(d);
+      var out = (iso < DMIN || iso > DMAX);
+      var cls = 'mk-cal-d' + (out ? ' out' : '') + (iso === cur ? ' sel' : '') +
+                (iso === TODAY ? ' today' : '');
+      h += '<span class="' + cls + '" data-d="' + iso + '">' + d + '</span>';
+    }
+    h += '</div>';
+    h += '<div class="mk-cal-tip">区间 ' + DMIN + ' ~ ' + DMAX +
+         '（灰色为无数据；选非交易日会自动落到最近交易日）</div>';
+    p.innerHTML = h;
+  }
+  function bindCal() {
+    var p = document.getElementById('mk-cal');
+    if (!p) return;
+    p.addEventListener('click', function (ev) {
+      // ★阻断冒泡：面板内的点击会先在这里重绘面板（下面 renderCal 会替换 innerHTML），
+      //   等事件冒泡到 document 时 target 已被摘出文档，任何基于"target 是否在面板内"的
+      //   判断都会失准 → 被误判成"点了外面"而把面板关掉。
+      ev.stopPropagation();
+      var t = ev.target;
+      var nav = (t && t.closest) ? t.closest('[data-nav]') : null;
+      if (nav) { calShift(nav.getAttribute('data-nav')); return; }
+      var day = (t && t.closest) ? t.closest('[data-d]') : null;
+      if (!day || day.classList.contains('out')) return;
+      var inp = calInput();
+      if (inp) inp.value = day.getAttribute('data-d');
+      calClose();
+      applyDates();
+    });
+    ['mk-d1', 'mk-d2'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('focus', function () {
+        if (!(CAL.open && CAL.target === calNorm(id))) calOpen(id);
+      });
+      el.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); calClose(); applyDates(); }
+        else if (ev.key === 'Escape') calClose();
+        else if (ev.key === 'ArrowDown') { ev.preventDefault(); calOpen(id); }
+      });
+      el.addEventListener('blur', function () {
+        setTimeout(function () {
+          var v = parseDateInput(el.value);
+          if (v) el.value = v;                    // 20250101 → 2025-01-01
+          applyDates();
+        }, 120);
+      });
+    });
+    /* 点外部关闭：★必须用 mousedown 判定，不能用 click。
+       click 阶段面板内的按钮可能已经重绘过（target 被摘出文档），此时 box.contains(target)
+       会变成 false，于是刚点完「‹ / › / « / »」面板就被当成"点了外面"立刻关掉
+       —— 用户看到的正是「月份/年份按钮点一下就没了、没法操作」。
+       mousedown 时节点还在文档里，判定可靠。 */
+    document.addEventListener('mousedown', function (ev) {
+      var t = ev.target;
+      var inD = (t && t.closest) ? t.closest('.mk-datebox') : null;
+      var box = document.getElementById('mk-cal');
+      if (!inD && !(box && box.contains && box.contains(t))) calClose();
+    });
+    // 日历按钮（▾）开关
+    document.addEventListener('click', function (ev) {
+      var t = ev.target;
+      var cb = (t && t.closest) ? t.closest('.mk-calbtn') : null;
+      if (cb) calOpen(cb.getAttribute('data-cal'));
+    });
+  }
+
+  /* ══════════ 十字光标 + 读数框 ══════════ */
+  function hideCross() {
+    var g = document.getElementById('mk-cross'); if (g) g.innerHTML = '';
+    var t = document.getElementById('mk-tip'); if (t) t.style.display = 'none';
+  }
+
+  function onMove(ev) {
+    if (!GEO || !S.length) return;
+    var svg = document.getElementById('mk-svg'); if (!svg) return;
+    var rect = svg.getBoundingClientRect();
+    var sx = GEO.W / rect.width, sy = GEO.H / rect.height;
+    var mx = (ev.clientX - rect.left) * sx;
+    var my = (ev.clientY - rect.top) * sy;
+    if (mx < GEO.PL || mx > GEO.PL + GEO.plotW || my < GEO.PT || my > GEO.PT + GEO.plotH) { hideCross(); return; }
+
+    var frac = (mx - GEO.PL) / GEO.plotW;
+    var i = Math.round(GEO.i0 + frac * (GEO.np - 1));
+    i = Math.max(GEO.i0, Math.min(GEO.i1, i));
+    var x = GEO.X(i), y = GEO.Y(val(i));
+
+    var g = document.getElementById('mk-cross');
+    if (g) {
+      var gs = '<line x1="' + x.toFixed(1) + '" y1="' + GEO.PT + '" x2="' + x.toFixed(1) + '" y2="' +
+               (GEO.PT + GEO.plotH) + '" stroke="#c084fc" stroke-width="1" stroke-dasharray="4,3"/>' +
+               '<line x1="' + GEO.PL + '" y1="' + y.toFixed(1) + '" x2="' + (GEO.PL + GEO.plotW) +
+               '" y2="' + y.toFixed(1) + '" stroke="#c084fc" stroke-width="1" stroke-dasharray="4,3"/>' +
+               '<circle cx="' + x.toFixed(1) + '" cy="' + y.toFixed(1) + '" r="3" fill="#c084fc"/>';
+      g.innerHTML = gs;
+    }
+
+    // 读数框
+    var tip = document.getElementById('mk-tip');
+    if (!tip) return;
+    var cur = S[i];
+    var prev = i > 0 ? S[i - 1] : null;
+    var dd = prev && prev.v ? (cur.v / prev.v - 1) * 100 : null;
+    var dchg = prev ? (cur.v - prev.v) : null;
+    var h = '<div class="d">' + esc(cur.d) + '</div>' +
+            '<div class="v" style="color:' + (dd == null ? '#f4f4f5' : col(dd)) + '">' +
+              (mode === 'price' ? cur.v.toFixed(2) + ' 元' : (cur.v / BASE * 1000).toFixed(1)) +
+              (dd == null ? '' : ' <span style="font-size:12px">' + signed(dd, 2) + '%</span>') +
+            '</div>';
+    if (KLINE && mode === 'price' && cur.o != null) {
+      h += '<div class="d">开 ' + cur.o.toFixed(2) + ' ｜ 高 ' + cur.h.toFixed(2) +
+           ' ｜ 低 ' + cur.l.toFixed(2) + ' ｜ 收 ' + cur.v.toFixed(2) + '</div>';
+    }
+    if (mode === 'price' && dchg != null) {
+      h += '<div class="d">涨跌 ' + signed(dchg, 2) + ' 元</div>';
+    }
+    if (showMA) {
+      h += '<div class="ma">';
+      MA_DEF.forEach(function (m) {
+        var mv = maVal(m.n, i);
+        h += '<span style="color:' + m.color + '">' + m.label + ' ' + (mv == null ? '—' : mv.toFixed(2)) + '</span>';
+      });
+      h += '</div>';
+    }
+    // ★全A 展示同花顺 830000 时，读数框额外给出「本地流通市值加权」对照值（接口系列字段 v_local）
+    if (mode === 'price' && cur.v_local != null) {
+      var dv = cur.v - cur.v_local, dp = cur.v_local ? dv / cur.v_local * 100 : null;
+      h += '<div class="d">本地对照 ' + cur.v_local.toFixed(2) + ' 元' +
+           (dp == null ? '' : ' <span style="color:' + col(dv) + '">' + signed(dv, 2) + ' / ' +
+            signed(dp, 2) + '%</span>') + '</div>';
+    }
+    if (cur.n != null) h += '<div class="d">纳入股票 ' + cur.n + ' 只</div>';
+    if (cur.src) {
+      h += '<div class="d" style="color:#71717a">口径 ' +
+           (cur.src === 'tdx' ? esc(API_META.metric || '通达信 880003')
+                              : (cur.src === 'ths' ? esc(API_META.metric || '同花顺 830000') : '本地流通市值加权')) + '</div>';
+    }
+    tip.innerHTML = h;
+    tip.style.display = 'block';
+
+    // 定位（贴边自动翻转，避免出框）
+    var wrap = document.getElementById('mk-wrap');
+    var parentW = wrap.clientWidth, parentH = wrap.clientHeight;
+    var px = (x / GEO.W) * parentW, py = (y / GEO.H) * parentH;
+    var tw = tip.offsetWidth || 170, th = tip.offsetHeight || 110;
+    var left = px + 16, top = py - th - 12;
+    if (left + tw > parentW - 4) left = px - tw - 16;
+    if (left < 4) left = 4;
+    if (top < 4) top = py + 16;
+    if (top + th > parentH - 4) top = Math.max(4, parentH - th - 4);
+    tip.style.left = left + 'px';
+    tip.style.top = top + 'px';
+  }
+
+  /* ══════════ 缩放 / 平移 ══════════ */
+  function setWindow(a, b) {
+    var n = S.length;
+    if (!n) return;
+    var len = Math.max(10, Math.min(n, b - a + 1));
+    W0 = Math.max(0, Math.min(n - len, a));
+    W1 = W0 + len - 1;
+    draw();
+  }
+
+  /* 拖动/缩放时按帧合并重绘：拖动是每像素触发，全区间重绘折线（2500+ 点）不做节流会掉帧 */
+  var _raf = 0;
+  function scheduleDraw() {
+    if (_raf) return;
+    _raf = window.requestAnimationFrame(function () { _raf = 0; draw(); });
+  }
+  function setWindowFast(a, b) {
+    var n = S.length;
+    if (!n) return;
+    var len = Math.max(10, Math.min(n, b - a + 1));
+    W0 = Math.max(0, Math.min(n - len, a));
+    W1 = W0 + len - 1;
+    scheduleDraw();
+  }
+
+  function zoomAt(mx, factor) {
+    if (!GEO || !S.length) return;
+    var n = GEO.i1 - GEO.i0 + 1;
+    var nl = Math.max(10, Math.min(S.length, Math.round(n * factor)));
+    if (nl === n) return;
+    var frac = Math.max(0, Math.min(1, (mx - GEO.PL) / GEO.plotW));
+    var anchor = GEO.i0 + frac * (n - 1);
+    var a = Math.round(anchor - frac * (nl - 1));
+    setWindow(a, a + nl - 1);
+    onMove.lastEv && onMove(onMove.lastEv);
+  }
+
+  function setupInteract() {
+    var wrap = document.getElementById('mk-wrap');
+    if (!wrap) return;
+    wrap.addEventListener('mousemove', function (ev) {
+      onMove.lastEv = ev;
+      if (drag) {
+        var svg = document.getElementById('mk-svg'); if (!svg || !GEO) return;
+        var rect = svg.getBoundingClientRect();
+        var dx = (ev.clientX - drag.x) * (GEO.W / rect.width);
+        var perIdx = GEO.plotW / Math.max(GEO.np - 1, 1);
+        var shift = Math.round(-dx / perIdx);
+        if (shift !== drag.shift) {
+          drag.shift = shift;
+          // 基准固定为「按下时的窗口」，故位移是绝对值——不会因窗口被 clamp 而漂移
+          setWindowFast(drag.a + shift, drag.b + shift);
+        }
+        return;
+      }
+      onMove(ev);
+    });
+    wrap.addEventListener('mouseleave', function () { if (!drag) hideCross(); });
+    wrap.addEventListener('mousedown', function (ev) {
+      if (!GEO || ev.button !== 0) return;
+      if (ev.target.closest && ev.target.closest('.mk-tip')) return;
+      drag = { x: ev.clientX, a: GEO.i0, b: GEO.i1, shift: 0 };
+      var svg = document.getElementById('mk-svg');
+      if (svg) svg.style.cursor = 'grabbing';
+      ev.preventDefault();
+    });
+    window.addEventListener('mouseup', function () {
+      if (drag) {
+        drag = null;
+        var svg = document.getElementById('mk-svg');
+        if (svg) svg.style.cursor = '';
+      }
+    });
+    wrap.addEventListener('dblclick', function () { setWindow(0, S.length - 1); markRange('all'); });
+    // 滚轮缩放（以光标为锚点）；preventDefault 需 passive:false
+    wrap.addEventListener('wheel', function (ev) {
+      if (!GEO || !S.length) return;
+      ev.preventDefault();
+      var svg = document.getElementById('mk-svg'); if (!svg) return;
+      var rect = svg.getBoundingClientRect();
+      var mx = (ev.clientX - rect.left) * (GEO.W / rect.width);
+      zoomAt(mx, ev.deltaY < 0 ? 0.82 : 1 / 0.82);
+    }, { passive: false });
+    // 触屏：单指拖动平移
+    wrap.addEventListener('touchstart', function (ev) {
+      if (!GEO || ev.touches.length !== 1) return;
+      drag = { x: ev.touches[0].clientX, a: GEO.i0, b: GEO.i1, shift: 0 };
+    }, { passive: true });
+    wrap.addEventListener('touchmove', function (ev) {
+      if (!drag || ev.touches.length !== 1 || !GEO) return;
+      var svg = document.getElementById('mk-svg'); if (!svg) return;
+      var rect = svg.getBoundingClientRect();
+      var dx = (ev.touches[0].clientX - drag.x) * (GEO.W / rect.width);
+      var perIdx = GEO.plotW / Math.max(GEO.np - 1, 1);
+      var shift = Math.round(-dx / perIdx);
+      if (shift !== drag.shift) {
+        drag.shift = shift;
+        setWindowFast(drag.a + shift, drag.b + shift);
+      }
+    }, { passive: true });
+    wrap.addEventListener('touchend', function () { drag = null; });
+
+    window.addEventListener('resize', function () { draw(); });
+  }
+
+  /* ══════════ 区间 / 年度 ══════════ */
+  function markRange(name) {
+    document.querySelectorAll('.mk-chip[data-range]').forEach(function (b) {
+      b.classList.toggle('on', b.getAttribute('data-range') === name);
+    });
+    document.querySelectorAll('.mk-yr').forEach(function (b) { b.classList.remove('on'); });
+  }
+
+  function idxByYearsBack(y) {
+    var last = S[S.length - 1].d;
+    var target = (parseInt(last.slice(0, 4), 10) - y) + last.slice(4);
+    for (var i = 0; i < S.length; i++) if (S[i].d >= target) return i;
+    return 0;
+  }
+
+  function applyRange(name) {
+    if (!S.length) return;
+    var n = S.length;
+    if (name === 'all') setWindow(0, n - 1);
+    else if (name === '5y') setWindow(idxByYearsBack(5), n - 1);
+    else if (name === '3y') setWindow(idxByYearsBack(3), n - 1);
+    else if (name === '1y') setWindow(idxByYearsBack(1), n - 1);
+    else if (name === 'ytd') {
+      var y = S[n - 1].d.slice(0, 4);
+      var i0 = 0;
+      for (var i = 0; i < n; i++) if (S[i].d.slice(0, 4) === y) { i0 = i; break; }
+      setWindow(i0, n - 1);
+    }
+    markRange(name);
+  }
+
+  function renderYears() {
+    var box = document.getElementById('mk-years');
+    if (!box) return;
+    if (!YRS.length) { box.innerHTML = ''; return; }
+    // 年份按钮 + 该年涨跌幅（涨红跌绿），数据全部来自 API 的 years
+    var h = YRS.map(function (y) {
+      var c = y.chg_pct;
+      return '<div class="mk-yr" data-year="' + esc(y.year) + '">' +
+               '<div class="y">' + esc(y.year) + '</div>' +
+               '<div class="c" style="color:' + col(c) + '">' + (c == null ? '—' : signed(c, 2) + '%') + '</div>' +
+               '<div class="n">' + (y.n != null ? y.n + ' 日' : '') + '</div>' +
+             '</div>';
+    }).join('');
+    box.innerHTML = '<div class="mini" style="width:100%;margin-bottom:2px">按年度查看（点击切换；数值＝该年平均价涨跌幅）</div>' + h;
+    box.querySelectorAll('.mk-yr').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var y = b.getAttribute('data-year'), r = YRIDX[y];
+        if (!r) return;
+        setWindow(r[0], r[1]);
+        markRange('');
+        b.classList.add('on');
+      });
+    });
+  }
+
+  /* ══════════ 渲染 KPI 与说明 ══════════ */
+  /* 单元格底色：按幅度给淡色底（涨红跌绿），|v|≥12% 饱和，便于扫读整张表 */
+  function tint(v) {
+    var a = Math.min(Math.abs(v) / 12, 1) * 0.22;
+    if (a < 0.02) return 'transparent';
+    return v > 0 ? 'rgba(235,87,87,' + a.toFixed(3) + ')' : 'rgba(39,174,96,' + a.toFixed(3) + ')';
+  }
+
+  /* ══════════ 月度增幅表（列＝月份 / 行＝年度） ══════════ */
+  /* ★兜底：接口 monthly 缺失时，用当前序列现算同一口径的矩阵。
+     为什么必须有：接口若因任何原因没带 monthly（旧缓存响应 / 服务端未重启 / 字段透传遗漏），
+     表格只会显示「暂无月度数据」——看起来就像"没跟上方行业联动"。
+     有了它，表格恒等于「当前选中序列」的月度增幅，联动不再依赖单一字段。 */
+  function monthlyFromSeries(ser) {
+    if (!ser || !ser.length) return { years: [], months: [], chg: [] };
+    var last = {};
+    ser.forEach(function (x) { last[x.d.slice(0, 7)] = [x.d, x.v]; });
+    var years = [], seen = {};
+    Object.keys(last).sort().forEach(function (k) {
+      var y = k.slice(0, 4);
+      if (!seen[y]) { seen[y] = 1; years.push(y); }
+    });
+    var months = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
+    function p2(n) { return (n < 10 ? '0' : '') + n; }
+    function prevYm(ym) {
+      var y = +ym.slice(0, 4), m = +ym.slice(5, 7) - 1;
+      if (m === 0) { y--; m = 12; }
+      return y + '-' + p2(m);
+    }
+    var chg = [], bv = [], ev = [], bd = [], ed = [];
+    months.forEach(function (m) {
+      var rc = [], rbv = [], rev = [], rbd = [], red = [];
+      years.forEach(function (y) {
+        var key = y + '-' + p2(m);
+        var cur = last[key], pv = last[prevYm(key)];
+        if (!cur) {
+          rc.push(null); rbv.push(null); rev.push(null); rbd.push(null); red.push(null); return;
+        }
+        rev.push(cur[1]); red.push(cur[0]);
+        if (!pv || !pv[1]) { rc.push(null); rbv.push(null); rbd.push(null); return; }
+        rc.push(Math.round((cur[1] / pv[1] - 1) * 10000) / 100);
+        rbv.push(pv[1]); rbd.push(pv[0]);
+      });
+      chg.push(rc); bv.push(rbv); ev.push(rev); bd.push(rbd); ed.push(red);
+    });
+    return { years: years, months: months, chg: chg,
+             base_v: bv, end_v: ev, base_date: bd, end_date: ed };
+  }
+
+  function renderMonthly(d) {
+    var box = document.getElementById('mk-monthly');
+    var note = document.getElementById('mk-mnote');
+    if (!box) return;
+    var mo = d.monthly;
+    // ★接口缺 monthly 时按当前序列现算（同一口径）→ 表格始终跟随上方选中的行业
+    if (!mo || !(mo.years || []).length) mo = monthlyFromSeries(d.series || []);
+    // 表格标题直接写出当前行业，联动一眼可见
+    var tag = document.getElementById('mk-mtag');
+    if (tag) {
+      tag.textContent = (d.sector_name || d.metric || '平均股价') +
+        ' · 列＝月份 / 行＝年度 · 本月最后一个交易日 对比 上月最后一个交易日 · 单位 %';
+    }
+    if (!mo || !(mo.years || []).length) {
+      box.innerHTML = '<div class="lw-empty" style="padding:24px 16px">暂无月度数据</div>';
+      if (note) note.innerHTML = '';
+      return;
+    }
+    var ys = mo.years, ms = mo.months;
+    // ★列为月份、行为年度（2026-09-30 按用户要求互换）
+    var h = '<div class="mk-tblwrap"><table class="mk-tbl"><thead><tr><th class="mk-th-m">年度</th>';
+    ms.forEach(function (m) { h += '<th>' + m + '月</th>'; });
+    h += '</tr></thead><tbody>';
+    ys.forEach(function (y, yi) {
+      h += '<tr><th class="mk-th-m">' + esc(y) + '年</th>';
+      ms.forEach(function (m, mi) {
+        var v = (mo.chg[mi] || [])[yi];
+        if (v == null) {
+          var why = (mo.end_date[mi] || [])[yi] == null ? '本月无数据' : '上月无数据（序列起点）';
+          h += '<td class="mk-nil" title="' + esc(y + '年' + m + '月：—（' + why + '）') + '">—</td>';
+          return;
+        }
+        var bd = (mo.base_date[mi] || [])[yi], ed = (mo.end_date[mi] || [])[yi];
+        var bv = (mo.base_v[mi] || [])[yi], ev = (mo.end_v[mi] || [])[yi];
+        var tip = y + '年' + m + '月：' + signed(v, 2) + '%'
+                + '\n本月 ' + ed + '  ' + (ev != null ? ev.toFixed(2) : '—') + ' 元'
+                + '\n上月 ' + bd + '  ' + (bv != null ? bv.toFixed(2) : '—') + ' 元';
+        h += '<td style="color:' + col(v) + ';background:' + tint(v) + '" title="' + esc(tip) + '">'
+           + signed(v, 2) + '</td>';
+      });
+      h += '</tr>';
+    });
+    h += '</tbody></table></div>';
+    box.innerHTML = h;
+    if (note) {
+      var nm = d.sector_name || d.metric || '平均股价';
+      note.innerHTML = '口径：' + esc(nm) + ' 当月<b style="color:#f4f4f5">最后一个交易日</b>的' +
+        esc(d.metric || '平均价') + ' ÷ ' +
+        '<b style="color:#f4f4f5">上月最后一个交易日</b>的平均价 − 1，按<b style="color:#c084fc">链式环比</b>计算' +
+        '（1 月的基准是上一年 12 月最后一个交易日，不是本年第一天）。' +
+        '表格<b style="color:#f4f4f5">列为月份、行为年度</b>。' +
+        '颜色沿用 A 股习惯（<span style="color:#eb5757">涨红</span> / <span style="color:#27ae60">跌绿</span>），' +
+        '底色深浅表示幅度大小。悬停任意单元格可看该月的基准日与本月最后交易日的具体数值。' +
+        '表格随上方「行业板块」下拉联动。';
+    }
+  }
+
+  function renderKpi(d) {
+    var o = d.overview || {}, cv = d.coverage || {};
+    var isTdx = d.data_source === 'tdx';
+    document.getElementById('k-last').innerHTML =
+      (o.last != null ? o.last.toFixed(2) + ' <span style="font-size:14px;color:#a1a1aa">元</span>' : '—');
+    var ch = o.chg_pct;
+    document.getElementById('k-lastd').innerHTML =
+      '<span style="color:' + col(ch) + '">' + (ch == null ? '—' : signed(o.chg, 2) + ' 元 / ' + signed(ch, 2) + '%') +
+      '</span> <span style="color:#a1a1aa">' + esc(o.last_date || '') + '</span>';
+    document.getElementById('k-range').textContent = (o.start || '—') + ' → ' + (o.end || '—');
+    document.getElementById('k-days').textContent = (o.n_dates != null ? o.n_dates + ' 个交易日' : '—');
+    document.getElementById('k-hl').innerHTML =
+      '<span style="color:#eb5757">' + (o.high != null ? o.high.toFixed(2) : '—') + '</span>' +
+      ' / <span style="color:#27ae60">' + (o.low != null ? o.low.toFixed(2) : '—') + '</span>';
+    // ★标出极值对应的时间点（全区间口径；图上的三点标注是「当前可视区间」口径）
+    document.getElementById('k-hld').innerHTML =
+      '<span style="color:#eb5757">▲ ' + esc(o.high_date || '—') + '</span>' +
+      ' <span style="color:#27ae60">▼ ' + esc(o.low_date || '—') + '</span>' +
+      (isTdx ? ' · 880003 全A 口径' : ' · 样本 ' + (cv.n_min != null ? cv.n_min + '~' + cv.n_max + ' 只' : '—'));
+    document.getElementById('k-n').innerHTML =
+      (o.last_n != null ? o.last_n + ' <span style="font-size:14px;color:#a1a1aa">只</span>' : '—');
+    document.getElementById('k-nd').textContent =
+      isTdx ? '880003 不公布成分数（本地对照 5,500+ 只）'
+            : '最新交易日在场 · 中位 ' + (cv.n_median != null ? cv.n_median : '—') + ' 只';
+    document.getElementById('mk-tag').textContent =
+      (d.metric || '流通市值加权') + ' · ' + (d.unit || '元/股');
+  }
+
+  function renderNote(d) {
+    var el = document.getElementById('mk-note');
+    if (!el) return;
+    var f = [];
+    var isAll = (d.sector_level || 'all') === 'all';
+    var nm = d.sector_name || d.metric || '平均股价';
+    var ths = d.ths || {};
+    var tdx = d.tdx || {};
+    var thsOn = !!ths.active;
+    var tdxOn = !!tdx.active;
+    var diff = (tdxOn ? tdx.diff : ths.diff) || {};
+
+    /* ── 展示口径（★2026-11-28：全A 改为通达信 880003，不再本地自算）── */
+    if (tdxOn && isAll) {
+      f.push('<div><b style="color:#f4f4f5">数据来源</b>：<b style="color:#c084fc">通达信 ' +
+        esc(tdx.code || '880003') + '「' + esc(tdx.name || 'A股平均股价') + '」</b>原始收盘（元/股）' +
+        '，覆盖 <b style="color:#f4f4f5">' + esc(tdx.range_start || '—') + ' ~ ' + esc(tdx.range_end || '—') +
+        '</b>（' + (tdx.rows || '—') + ' 个交易日）。' +
+        '<span style="color:#a1a1aa">880003 是通达信金融终端内置「平均股价」板块指数，数值≈全部有价 A 股' +
+        '（含北交所）不复权收盘价的等权算术平均；由终端 <code>vipdoc/sh/lday/sh880003.day</code> ' +
+        '解析入库，<b>不再本地自算</b>。</span></div>');
+      f.push('<div><b style="color:#f4f4f5">来源文件</b>：<code>' + esc(tdx.source_file || '—') + '</code>' +
+        '（解析器 ' + esc(tdx.parser || '—') + '，文件时间 ' + esc(tdx.source_mtime || '—') +
+        '，入库 ' + esc(tdx.built_at || '—') + '）</div>');
+      if (tdx.last_update) {
+        var _md = tdx.last_mode === 'realtime' ? '盘中实时'
+                : (tdx.last_mode === 'file' ? '终端文件' : '收盘');
+        f.push('<div><b style="color:#f4f4f5">最近一键更新</b>：' + esc(tdx.last_update) +
+          '（' + esc(_md) + '）' +
+          (tdx.last_close != null ? '，' + esc(tdx.last_date || '') + ' 收 <b>' +
+            Number(tdx.last_close).toFixed(2) + '</b> 元' : '') + '</div>');
+      }
+      if (diff && diff.n) {
+        f.push('<div><b style="color:#f4f4f5">与本地对照列校验</b>：共同交易日 <b>' + diff.n +
+          '</b> 天，日均绝对偏差 <b style="color:#c084fc">' + diff.diff_abs_mean.toFixed(4) + ' 元</b>' +
+          '（' + (diff.diff_pct_abs_mean != null ? diff.diff_pct_abs_mean.toFixed(2) : '—') + '%）' +
+          '，最大 ' + diff.diff_abs_max.toFixed(4) + ' 元；末日 880003 = ' + diff.last_ths.toFixed(2) +
+          ' 元，本地等权自算 = ' + diff.last_local.toFixed(2) + ' 元。' +
+          '<span style="color:#a1a1aa">差异来自纳入域：880003 纳入全部有价 A 股，本地自算要求当日有已知流通股本' +
+          '（约少 40 只），故本地值系统性偏低。</span></div>');
+      }
+      f.push('<div><b style="color:#f4f4f5">图上序列</b>：全A 画 <b>880003 日K线</b>' +
+        '（红涨绿跌；影线=当日最高/最低，实体=开/收）；序列起点 <b>' +
+        esc((d.overview && d.overview.start) || '') + '</b> 是通达信终端对 880003 提供的首日' +
+        '（2011 年前无该指数数据）。板块（' + esc(LL.l1) + ' / ' + esc(LL.l2) + '）仍是<b>本地自算</b>：' +
+        '成分取当前行业成分，与本地全A（<code>v_local</code>）同趟计算 —— 同花顺只发布行业指数，' +
+        '不发布「行业平均股价」。</div>');
+    } else if (thsOn && isAll) {
+      f.push('<div><b style="color:#f4f4f5">数据来源</b>：<b style="color:#c084fc">同花顺 ' +
+        esc(ths.code || '830000') + '「' + esc(ths.name || 'A股平均股价') + '」</b>原始收盘（元/股）' +
+        '，覆盖 <b style="color:#f4f4f5">' + esc(ths.range_start || '—') + ' ~ ' + esc(ths.range_end || '—') +
+        '</b>（' + (ths.rows || '—') + ' 个交易日）。' +
+        '<span style="color:#a1a1aa">该指数属同花顺客户端内部「统计指数」（市场 URSI=' +
+        esc(ths.market || 'URSI') + '），公开行情接口不提供，故由客户端本地历史文件解析入库。</span></div>');
+      f.push('<div><b style="color:#f4f4f5">来源文件</b>：<code>' + esc(ths.source_file || '—') + '</code>' +
+        '（解析器 ' + esc(ths.parser || '—') + '，文件时间 ' + esc(ths.source_mtime || '—') +
+        '，入库 ' + esc(ths.built_at || '—') + '）</div>');
+      if (diff && diff.n) {
+        f.push('<div><b style="color:#f4f4f5">与本地口径校验</b>：共同交易日 <b>' + diff.n +
+          '</b> 天，日均绝对偏差 <b style="color:#c084fc">' + diff.diff_abs_mean.toFixed(4) + ' 元</b>' +
+          '（' + (diff.diff_pct_abs_mean != null ? diff.diff_pct_abs_mean.toFixed(4) : '—') + '%）' +
+          '，最大 ' + diff.diff_abs_max.toFixed(4) + ' 元；末日 830000 = ' + diff.last_ths.toFixed(2) +
+          ' 元，本地流通市值加权 = ' + diff.last_local.toFixed(2) + ' 元。' +
+          '<span style="color:#a1a1aa">完整报告：<code>python data/verify_ths_avg_price.py</code></span></div>');
+      }
+      f.push('<div><b style="color:#f4f4f5">图上序列</b>：全A 一律画 830000 的收盘值；' +
+        '凡是 830000 缺该交易日（尚未覆盖的日期）自动退回本地口径，十字光标读数框会标出该点用的口径。' +
+        '板块（' + esc(LL.l1) + ' / ' + esc(LL.l2) + '）是<b>本地自算</b>：成分取同花顺行业成分，' +
+        '与本地全A（<code>v_local</code>）同趟计算 —— 同花顺只发布行业指数，不发布「行业平均股价」。</div>');
+    } else if (!tdxOn && !thsOn && isAll) {
+      // ★2026-09-30 拿不到同花顺原始序列时：展示的是**本地自算**（4 条候选规则并列落库），
+      //   把当前口径、各规则末日取值、以及"如何判定同花顺用的哪条"一并说清楚。
+      var R = d.rules || {};
+      var latest = R.latest || {};
+      var labels = R.labels || {};
+      var parts = [];
+      ['float', 'total', 'simple', 'median'].forEach(function (k) {
+        if (latest[k] == null) return;
+        var hi = (k === R.display_rule);
+        parts.push('<span style="color:' + (hi ? '#c084fc' : '#a1a1aa') + '">' +
+          esc(labels[k] || k) + ' ' + latest[k].toFixed(2) + (hi ? ' ←当前' : '') + '</span>');
+      });
+      f.push('<div><b style="color:#f2c94c">同花顺 830000 原始序列尚未接入</b>：' +
+        esc(d.metric_unavailable || '该指数只在同花顺 PC 客户端内部提供，公开行情接口不发布。') + '</div>');
+      f.push('<div><b style="color:#f4f4f5">当前口径（本地自算）</b>：<b style="color:#c084fc">' +
+        esc(R.label || '流通市值加权') + '</b>' +
+        '（display_rule=' + esc(R.display_rule || 'float') + '）。' +
+        (R.latest_date ? esc(R.latest_date) + ' 各候选规则取值：' + parts.join(' ｜ ') + '。' : '') +
+        '<span style="color:#a1a1aa">4 条规则同一成分域、同一趟计算，都会落库（列 avg_price / avg_price_total / ' +
+        'avg_price_simple / avg_price_median）。</span></div>');
+      f.push('<div><b style="color:#f4f4f5">锁定同花顺的算法</b>：在同花顺客户端读一个 830000 的数值，然后 ' +
+        '<code>python data/match_avg_price_rule.py --spot &lt;日期&gt;=&lt;数值&gt; --pin</code>' +
+        '（或导出全历史后 <code>--file &lt;文件&gt;</code> / <code>--from-db</code>）——命中哪条规则就锁定哪条，' +
+        '页面立即按它展示；接入原始序列的命令：' +
+        '<code>python data/ingest_ths_avg_price.py --file &lt;导出的 830000 日线文件&gt;</code>。</div>');
+    }
+
+    /* ── 本地自算口径（4 条候选规则；880003/830000 接入后仅作对照列，不参与全A展示）── */
+    var rk = d.rules || {};
+    var isFloatRule = (rk.display_rule || 'float') === 'float';
+    f.push('<div><b style="color:#f4f4f5">' + ((tdxOn || thsOn) ? '本地对照口径' : '本地自算口径') + '</b>：' +
+           '当日 4 条候选规则并列计算（同一成分域「当日有不复权收盘价且有已知流通股本的 A 股」）：' +
+           '<b style="color:#c084fc">流通市值加权</b> = Σ(不复权收盘价 × 流通股本) ÷ Σ流通股本；' +
+           '<b>总股本加权</b> = Σ(价 × 总股本) ÷ Σ总股本；' +
+           '<b>等权算术平均</b> = Σ收盘价 ÷ 只数；' +
+           '<b>中位数</b> = 收盘价中位数。' +
+           ((tdxOn || thsOn)
+             ? '接入外部口径后，本自算值只作对照列 <code>series[].v_local</code>，' +
+               '<b>不参与全A展示</b>（行业板块序列仍用它）。'
+             : (isFloatRule ? '当前展示用的是<b style="color:#c084fc">流通市值加权</b>。'
+                            : '当前展示用的是<b style="color:#c084fc">' + esc(rk.label || rk.display_rule || '') + '</b>。')) +
+           '</div>');
+    if (!isAll) {
+      // ★首根有 OHLC 的日期从数据推导（不写死 2016-03-31）
+      var _k0 = '';
+      var _ss = d.series || [];
+      for (var _ki = 0; _ki < _ss.length; _ki++) {
+        if (_ss[_ki].o != null) { _k0 = _ss[_ki].d; break; }
+      }
+      f.push('<div><b style="color:#f4f4f5">板块口径</b>：当前为 <b style="color:#c084fc">' + esc(nm) + '</b>' +
+             (d.sector_parent ? '（' + esc(d.sector_parent) + ' 下属）' : '') +
+             '，' + esc(d.sector_level === 'l1' ? LL.l1 : LL.l2) + '，' +
+             (d.sector_n_members != null ? '<b>' + d.sector_n_members + '</b> 只成分股' : '') + '。' +
+             '<b>主图＝日K线</b>：开/高/低/收都是同一成分域、同一流通股本权重的加权价' +
+             '（Σ价格×流通股本 ÷ Σ流通股本）；' + esc(_k0 || '—') +
+             ' 起有原始 OHLC，更早的扩展段无 OHLC，画收盘折线。' +
+             '与本地全A（<code>v_local</code>）<b>同口径、同一裁剪起点</b>（同一趟计算），可直接横向比较；' +
+             '成分采用<b>当前行业成分回溯</b>（' + esc(d.sector_source || '') + '，快照日 ' +
+             esc(d.sector_asof || '—') + '），行业调整不回溯。' +
+             '<span style="color:#a1a1aa">板块序列恒为「流通市值加权」口径（不随全A的规则切换）。</span></div>');
+    }
+    f.push('<div><b style="color:#f4f4f5">市值加权类规则为什么用流通股本</b>：只有流通盘才真正在二级市场交易、产生成交价；' +
+           '总股本含限售 / 未流通部分，会把权重压到银行、两桶油等大盘权重股上，与"市场平均交易价格"的直觉不符。' +
+           '<span style="color:#a1a1aa">（等权平均 / 中位数不使用股本，只按只数/排序计算；四条规则都并列落库，见上方。）</span></div>');
+    f.push('<div><b style="color:#f4f4f5">价格来源</b>：' + esc(d.price_source || '—') +
+           '。<span style="color:#f2c94c">必须用不复权原始价</span>——复权价会破坏「市值＝价×股本」的量纲。</div>');
+    f.push('<div><b style="color:#f4f4f5">股本来源</b>：' + esc(d.share_source || '—') +
+           '（仅市值加权类规则用到；等权平均/中位数只用收盘价）。</div>');
+    f.push('<div><b style="color:#f4f4f5">样本口径</b>：' + esc(d.coverage_note || '—') + '</div>');
+    if (d.trim_dropped_dates && d.trim_dropped_dates !== '0') {
+      f.push('<div><b style="color:#f4f4f5">本地口径段起点为何是 ' + esc(d.range_start || '') + '</b>：' +
+             esc(d.trim_rule || '') + '，已丢弃 ' + esc(d.trim_dropped_dates) + ' 个交易日。' +
+             '（本地不复权行情自 2016-01-04 起逐月补齐，2016-03-31 才覆盖全市场；' +
+             '爬坡期只剩高价大盘股，会把平均值整体抬高——那一段不是行情。</div>');
+    }
+    /* ★2026-10-01 free-stockdb 扩展段：两个数据段如实标注（来源、区间、接缝与交叉校验都随数据下发） */
+    var ex = d.ext || {};
+    if (ex.active && !tdxOn) {
+      var _cc = ex.cross_check || {};
+      var _ccKeys = ['float', 'total', 'simple', 'median'].filter(function (k) { return _cc[k]; });
+      var _ccTxt = _ccKeys.map(function (k) {
+        var v = _cc[k];
+        return esc(v.label || k) + ' ' + (v.pct_abs_mean != null ? v.pct_abs_mean.toFixed(3) + '%' : '—');
+      }).join(' ｜ ');
+      f.push('<div><b style="color:#f4f4f5">数据分两段（同一张表、同一套 4 条规则）</b>：' +
+             '<span style="color:#c084fc">' + esc(ex.range_start || '') + ' ~ ' + esc(ex.range_end || '') +
+             '</span> 由 <b>' + esc(ex.source || '') + '</b> 扩展（' + (ex.n_dates || '—') + ' 个交易日' +
+             (ex.sector_rows ? '，含 ' + esc(ex.sector_rows) + ' 行行业维度' : '') + '）；' +
+             '<span style="color:#c084fc">' + esc(ex.local_range_start || '') + ' ~ ' + esc(ex.local_range_end || '') +
+             '</span> 为本地口径（<code>bars.db</code> + <code>finance_ext.db</code>，' +
+             (ex.local_n_dates || '—') + ' 个交易日）。' +
+             '两段用<b>同一个行业池</b>（' + esc(ex.sector_source || d.sector_source || '') + '，当前成分回溯）。</div>');
+      if (_ccTxt) {
+        f.push('<div><b style="color:#f4f4f5">两源交叉校验</b>（拿本地口径段的头/尾各 60 个交易日，' +
+               '用扩展数据源独立重算再逐日比对）：' + _ccTxt +
+               '<span style="color:#a1a1aa">——「日均绝对偏差%」；市值加权口径两源几乎一致，' +
+               '等权/中位数口径受纳入只数差异影响略大（接缝处约 1% 量级，属口径噪声而非行情断裂）。</span></div>');
+      }
+    }
+    var ov = d.overview || {};
+    var lt = ov.last_total, ll = ov.last_local;
+    var rlatest = (d.rules || {}).latest || {};
+    var rlabels = (d.rules || {}).labels || {};
+    var rtxt = ['float', 'total', 'simple', 'median'].filter(function (k) { return rlatest[k] != null; })
+      .map(function (k) {
+        return '<span style="color:' + (k === (d.rules || {}).display_rule ? '#c084fc' : '#f4f4f5') + '">' +
+          esc(rlabels[k] || k) + ' ' + rlatest[k].toFixed(2) + '</span>';
+      }).join(' ｜ ');
+    var srcName = tdxOn ? ('通达信 ' + (tdx.code || '880003'))
+                       : (thsOn ? '同花顺 830000' : '本地自算');
+    if (lt != null || ll != null || rtxt) {
+      f.push('<div><b style="color:#f4f4f5">末日对照（' + esc((d.rules || {}).latest_date || ov.last_date || '') + '，元）</b>：' +
+             (ov.last != null ? srcName + ' = <b style="color:#c084fc">' + ov.last.toFixed(2) + '</b>，' : '') +
+             (ll != null ? '本地对照 = <b style="color:#f4f4f5">' + ll.toFixed(2) + '</b>，' : '') +
+             (lt != null ? '本地总股本加权 = <b style="color:#f4f4f5">' + lt.toFixed(2) + '</b>' : '') +
+             (rtxt ? (lt != null || ll != null ? '；' : '') + '本地 4 条候选规则：' + rtxt : '') + '。</div>');
+    }
+    f.push('<div><b style="color:#f4f4f5">数据边界</b>：最新数据日 <b style="color:#f4f4f5">' +
+           esc(d.range_end || '—') + '</b>。每日数据管道在日线增量后自动补齐不复权缺口、' +
+           '从通达信终端同步 880003（终端日线文件存在时才入库；终端没下载当天数据则序列停在上一交易日），' +
+           '并重算本地对照列/行业板块序列' +
+           '（<code>data/daily_pipeline.py</code> → <code>data/backfill_none_bars.py</code> + ' +
+           '<code>data/ingest_tdx_avg_price.py</code> + <code>data/build_avg_price.py</code>）。</div>');
+    f.push('<div><b style="color:#f4f4f5">构建时间</b>：本地口径 ' + esc(d.built_at || '—') +
+           (tdxOn ? '｜880003 ' + esc(tdx.built_at || '—') : '') +
+           (thsOn ? '｜830000 ' + esc(ths.built_at || '—') : '') +
+           ' ｜ 重建：<code>python data/build_avg_price.py --rebuild</code>' +
+           '（增量：<code>python data/build_avg_price.py</code>）</div>');
+    el.innerHTML = f.join('');
+  }
+
+  function showEmpty(msg, hint) {
+    var box = document.getElementById('mk-chart');
+    if (box) box.innerHTML = '<div class="lw-empty"><b>' + esc(msg) + '</b>' + esc(hint || '') + '</div>';
+  }
+
+  /* ══════════ 行业板块下拉：可输入关键词自动匹配（选项全部来自接口，前端零硬编码行业名） ══════════
+     320 个板块靠滚动查找太慢 → 改成 combobox：
+       · 输入即筛：中文名 / 父层行业名 / 板块代码 / 层级（如 证券、半导体、881121、同花顺行业）
+       · 多关键词空格分隔按「与」匹配（如「非银 证券」）
+       · 忽略罗马数字 Ⅱ/Ⅲ（输「证券」即可命中「证券Ⅱ」）
+       · ↑↓ 选择、Enter 确认、Esc 取消；点击外部关闭
+       · #mk-sector（隐藏 input）只做值载体 → 既有 change 监听 / loadSector 逻辑零改动 */
+  var SECTORS = [];
+  var CUR = 'ALL';
+  var SHOWN = [];      // 当前面板里显示的板块（与高亮下标对应）
+  var HI = 0;          // 高亮项下标
+  /* ★2026-10-01 行业层级标签：由接口 /api/live/avg_price 的 sector_level_labels 下发
+     （真源＝同花顺行业 → {l1:'同花顺行业', l2:'同花顺细分行业'}；切申万 → 申万一级/二级）。
+     页面**不硬编码任何行业体系名**。 */
+  var LL = { l1: '一级行业', l2: '二级行业' };
+
+  /* 搜索归一化
+     ★注意顺序：先去罗马数字再小写。Ⅱ(U+2161)/Ⅲ(U+2162) 经 toLowerCase() 会变成
+       ⅱ(U+2171)/ⅲ(U+2172) —— 是**另外两个码位**，先小写再 replace(/[ⅡⅢ]/) 会永远匹配不上
+       （踩过：搜「证券Ⅲ」搜不到「证券Ⅱ」）。故用完整罗马数字区间 [U+2160-216F, U+2170-217F] 覆盖大小写。 */
+  var ROMAN_RE = /[\u2160-\u216F\u2170-\u217F]/g;
+  function normField(x) { return String(x == null ? '' : x).replace(ROMAN_RE, '').toLowerCase(); }
+  // 查询词额外容忍末尾 ASCII 罗马数字（用户可能手打「证券II」）；只作用于查询词，不动代码字段
+  function normTerm(t) { return normField(t).replace(/[ivx]+$/, ''); }
+  function levelLabel(s) {
+    return s.level === 'l1' ? LL.l1 : (s.level === 'l2' ? LL.l2 : '全部A股');
+  }
+  function displayOf(s) {
+    if (!s) return '全部A股';
+    if (s.level === 'all') return s.name || '全部A股';   // 全A 名随数据源走（同花顺 830000 / 本地口径）
+    return (s.level === 'l2' && s.parent) ? s.parent + ' · ' + s.name : s.name;
+  }
+  function hayOf(s) {
+    return [s.name, s.parent, s.sector, levelLabel(s)].map(normField).join(' ');
+  }
+  function matchSectors(q) {
+    var terms = String(q == null ? '' : q).split(/\s+/).filter(Boolean)
+      .map(normTerm).filter(Boolean);
+    if (!terms.length) return SECTORS.slice();
+    return SECTORS.filter(function (s) {
+      var hay = hayOf(s);
+      return terms.every(function (t) { return hay.indexOf(t) >= 0; });
+    });
+  }
+  function hl(name, term) {
+    name = String(name == null ? '' : name);
+    if (!term) return esc(name);
+    var i = name.toLowerCase().indexOf(term.toLowerCase());
+    if (i < 0) return esc(name);
+    return esc(name.slice(0, i)) + '<b style="color:#c084fc">' +
+           esc(name.slice(i, i + term.length)) + '</b>' + esc(name.slice(i + term.length));
+  }
+
+  function panelOpen(on) {
+    var p = document.getElementById('mk-sector-panel');
+    var inp = document.getElementById('mk-sector-input');
+    if (!p) return;
+    p.classList.toggle('open', !!on);
+    if (inp) inp.setAttribute('aria-expanded', on ? 'true' : 'false');
+  }
+  function panelIsOpen() {
+    var p = document.getElementById('mk-sector-panel');
+    return !!(p && p.classList.contains('open'));
+  }
+
+  function renderPanel(keepHi) {
+    var panel = document.getElementById('mk-sector-panel');
+    var inp = document.getElementById('mk-sector-input');
+    if (!panel) return;
+    var q = inp ? inp.value : '';
+    var hit = matchSectors(q);
+    SHOWN = hit;
+    if (!keepHi) HI = 0;
+    if (HI > hit.length - 1) HI = hit.length - 1;
+    if (HI < 0) HI = 0;
+    if (!hit.length) {
+      panel.innerHTML = '<div class="mk-combo-empty">无匹配行业：' + esc(q) +
+        '<br>试试「证券」「银行」「非银」「医药」「' + esc(LL.l1) + '」</div>';
+      return;
+    }
+    var terms = String(q == null ? '' : q).split(/\s+/).filter(Boolean)
+      .map(normTerm).filter(Boolean);
+    var first = terms[0] || '';
+    var h = '', lastGrp = null;
+    hit.forEach(function (s, gi) {
+      var grp = s.level === 'all' ? '全部A股'
+              : (s.level === 'l1' ? LL.l1 : (s.parent || '其他'));
+      if (grp !== lastGrp) {
+        h += '<div class="mk-combo-grp">' + esc(grp) + '</div>';
+        lastGrp = grp;
+      }
+      h += '<div class="mk-combo-it' + (gi === HI ? ' on' : '') + '" data-i="' + gi +
+           '" data-v="' + esc(s.sector) + '" role="option">' +
+             '<span class="nm">' + hl(s.name, first) + '</span>' +
+             '<span class="bd">' + levelLabel(s) + '</span>' +
+             (s.n_members != null ? '<span class="ct">' + s.n_members + '只</span>' : '') +
+           '</div>';
+    });
+    h += '<div class="mk-combo-tip">共 ' + hit.length + ' / ' + SECTORS.length +
+         ' 个板块 · ↑↓ 选择 · Enter 确认 · Esc 取消</div>';
+    panel.innerHTML = h;
+    var on = panel.querySelector('.mk-combo-it.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ block: 'nearest' });
+  }
+
+  /* 回显当前选中项（关闭面板/取消时用）
+     ★必须与「筛选词」分开：输入框里的文本是**回显**，不能拿来当筛选条件——
+       否则一聚焦就会用"全部A股"去过滤，面板只剩当前这一项。 */
+  function restoreDisplay() {
+    var inp = document.getElementById('mk-sector-input');
+    var cur = SECTORS.filter(function (x) { return x.sector === CUR; })[0];
+    if (inp) inp.value = displayOf(cur);
+  }
+  function closePanel() { panelOpen(false); restoreDisplay(); }
+
+  function openPanel() {
+    var inp = document.getElementById('mk-sector-input');
+    // ★展开时清空回显文本（展开态下输入框是「搜索框」而不是「回显框」）
+    if (!panelIsOpen() && inp) inp.value = '';
+    // 高亮当前选中项，便于原地确认/微调
+    var all = matchSectors('');
+    var idx = 0;
+    for (var i = 0; i < all.length; i++) { if (all[i].sector === CUR) { idx = i; break; } }
+    HI = idx;
+    panelOpen(true);
+    renderPanel(true);
+  }
+
+  /* 选中某板块：写隐藏值 → 触发既有 change → loadSector 整页联动 */
+  function chooseSector(code) {
+    var s = SECTORS.filter(function (x) { return x.sector === code; })[0];
+    var hidden = document.getElementById('mk-sector');
+    var inp = document.getElementById('mk-sector-input');
+    CUR = code;
+    if (inp) inp.value = displayOf(s);
+    panelOpen(false);
+    if (hidden) {
+      hidden.value = code;
+      if (typeof window.Event === 'function') {
+        hidden.dispatchEvent(new window.Event('change'));
+      } else {                                     // 极老浏览器兜底
+        var ev = document.createEvent('HTMLEvents'); ev.initEvent('change', true, false);
+        hidden.dispatchEvent(ev);
+      }
+    }
+  }
+
+  /* 接口返回后同步：更新清单 + 回显当前行业（面板打开时不打断用户输入） */
+  function renderSectors(list) {
+    if (!list || !list.length) return;
+    SECTORS = list;
+    var hidden = document.getElementById('mk-sector');
+    var inp = document.getElementById('mk-sector-input');
+    var s = list.filter(function (x) { return x.sector === CUR; })[0];
+    if (hidden) hidden.value = CUR;
+    if (inp && !panelIsOpen()) inp.value = displayOf(s);
+    if (!s && list.length) { CUR = list[0].sector; if (hidden) hidden.value = CUR;
+                             if (inp && !panelIsOpen()) inp.value = displayOf(list[0]); }
+    if (panelIsOpen()) renderPanel(true);
+  }
+
+  function bindCombo() {
+    var inp = document.getElementById('mk-sector-input');
+    var panel = document.getElementById('mk-sector-panel');
+    var box = document.getElementById('mk-combo');
+    if (!inp || !panel) return;
+    inp.addEventListener('focus', function () { openPanel(); });
+    inp.addEventListener('click', function () { if (!panelIsOpen()) openPanel(); });
+    inp.addEventListener('blur', function () { setTimeout(closePanel, 120); });
+    inp.addEventListener('input', function () {
+      panelOpen(true);
+      renderPanel(false);
+    });
+    inp.addEventListener('keydown', function (ev) {
+      var k = ev.key;
+      if (k === 'ArrowDown' || k === 'ArrowUp') {
+        if (!panelIsOpen()) { openPanel(); return; }
+        ev.preventDefault();
+        if (!SHOWN.length) return;
+        HI = (HI + (k === 'ArrowDown' ? 1 : -1) + SHOWN.length) % SHOWN.length;
+        renderPanel(true);
+      } else if (k === 'Enter') {
+        ev.preventDefault();
+        if (SHOWN.length) chooseSector(SHOWN[Math.max(0, Math.min(HI, SHOWN.length - 1))].sector);
+        else closePanel();
+      } else if (k === 'Escape') {
+        closePanel();
+      }
+    });
+    panel.addEventListener('mousedown', function (ev) { ev.preventDefault(); });  // 防 blur 先关面板
+    panel.addEventListener('click', function (ev) {
+      ev.stopPropagation();     // 同上：面板内点击不冒泡到 document 的"点外部关闭"判定
+      var it = ev.target && ev.target.closest ? ev.target.closest('.mk-combo-it') : null;
+      if (it) chooseSector(it.getAttribute('data-v'));
+    });
+    document.addEventListener('click', function (ev) {
+      if (box && !box.contains(ev.target)) closePanel();
+    });
+  }
+
+  function renderSectorInfo(d) {
+    var el = document.getElementById('mk-secinfo');
+    if (!el) return;
+    if (!d || (d.sector_level || 'all') === 'all') {
+      var allnm = (d && (d.sector_name || d.metric)) || '全部A股';
+      el.innerHTML = '<span style="color:#a1a1aa">' + esc(allnm) + '</span>' +
+        (d && d.data_source === 'tdx'
+          ? ' <span style="color:#c084fc">通达信 880003 口径</span>' +
+            '<span style="color:#71717a">（' + esc((d.tdx && d.tdx.range_start) || '') + ' ~ ' +
+            esc((d.tdx && d.tdx.range_end) || '') + '）</span>'
+          : (d && d.data_source === 'ths'
+            ? ' <span style="color:#c084fc">同花顺 830000 口径</span>' +
+              '<span style="color:#71717a">（' + esc((d.ths && d.ths.range_start) || '') + ' ~ ' +
+              esc((d.ths && d.ths.range_end) || '') + '）</span>'
+            : ' <span style="color:#71717a">本地流通市值加权口径</span>'));
+      return;
+    }
+    var p = d.sector_n_members != null ? d.sector_n_members + ' 只成分' : '';
+    var par = d.sector_parent ? '属于 ' + esc(d.sector_parent) + ' ｜ ' : '';
+    var lv = d.sector_level === 'l1' ? LL.l1 : LL.l2;
+    el.innerHTML = '<span style="color:#c084fc">' + lv + '</span> · ' + par + p +
+      (d.sector_asof ? ' <span style="color:#71717a">（成分快照 ' + esc(d.sector_asof) + '）</span>' : '');
+  }
+
+  /* ══════════ 数据装载（切换板块时整页联动重渲） ══════════ */
+  function applyData(d) {
+    API_META = d || {};
+    // ★行业层级标签随数据下发（下拉分组 / 表头 / 口径说明都用它，页面零硬编码）
+    if (d && d.sector_level_labels) LL = d.sector_level_labels;
+    if (!d || d.ok === false) {
+      S = []; P = []; IDX = []; MA = {}; YRS = []; YRIDX = {};
+      GEO = null;
+      showEmpty('平均股价暂不可用', (d && (d.error || d.hint)) || '请稍后重试');
+      document.getElementById('mk-note').innerHTML =
+        '<div>' + esc((d && (d.error || d.hint)) || '') + '</div>' +
+        '<div style="margin-top:6px">生成命令：<code>python data/build_avg_price.py</code></div>';
+      return;
+    }
+    S = d.series || [];
+    // ★2026-11-28 有 OHLC 的板块/880003 → 主图用日K线；无 OHLC 的历史段画折线。
+    //   880003 全段有 OHLC；行业板块自 2016-03-31 起有（扩展段无 OHLC）。
+    KLINE = !!d.data_source && S.length > 0 &&
+            S.some(function (x) { return x.o != null && x.h != null && x.l != null; });
+    YRS = d.years || [];
+    if (!S.length) { showEmpty('平均价库无数据', '先运行 python data/build_avg_price.py'); return; }
+
+    // ★切换板块后重置可视窗口（不同板块日期范围可能不同，沿用旧下标会错位）
+    BASE = (d.overview && d.overview.base) || S[0].v || 1;
+    P = S.map(function (x) { return x.v; });
+    IDX = P.map(function (v) { return v / BASE * 1000; });
+    MA = { 5: sma(P, 5), 10: sma(P, 10), 20: sma(P, 20), 60: sma(P, 60) };
+    YRIDX = {};
+    for (var i = 0; i < S.length; i++) {
+      var y = S[i].d.slice(0, 4);
+      if (!YRIDX[y]) YRIDX[y] = [i, i]; else YRIDX[y][1] = i;
+    }
+    // ★2026-11-28 默认打开「今年」（880003 与所有行业板块一致），并优先显示日K线
+    var _n = S.length, _lastY = S[_n - 1].d.slice(0, 4), _y0 = 0;
+    for (var _yi = 0; _yi < _n; _yi++) {
+      if (S[_yi].d.slice(0, 4) === _lastY) { _y0 = _yi; break; }
+    }
+    W0 = _y0; W1 = _n - 1;
+    // 数据可用范围（日期窗口用它把无数据日置灰）
+    DMIN = S[0].d; DMAX = S[S.length - 1].d;
+    try {
+      var _t = new Date();
+      TODAY = _t.getFullYear() + '-' + (('0' + (_t.getMonth() + 1)).slice(-2)) + '-' + (('0' + _t.getDate()).slice(-2));
+    } catch (e) { TODAY = ''; }
+
+    var nm = d.sector_name || d.metric || '平均股价';
+    var nmFull = nm + (d.sector_parent ? '（' + d.sector_parent + '）' : '');
+    var isAll = (d.sector_level || 'all') === 'all';
+    // 全A：标题就是口径名（数据源由接口决定：同花顺 830000 / 未接入时的本地口径）；板块：加「平均股价」后缀
+    document.getElementById('mk-h2').textContent = isAll ? nm : (nm + ' 平均股价');
+    document.getElementById('mk-sub').textContent =
+      (d.subtitle || (nmFull + ' · ' + (d.metric || '平均股价'))) +
+      ' · ' + (d.overview ? d.overview.start : '') + ' 以来';
+
+    renderSectors(d.sectors || []);
+    renderSectorInfo(d);
+    renderKpi(d);
+    renderNote(d);
+    renderMonthly(d);
+    renderYears();
+    draw();
+    markRange('ytd');
+    markChangeRow();          // ★2026-10-06 区间涨跌幅表：高亮当前板块（与主图切板块联动）
+  }
+
+  function loadSector(code) {
+    CUR = code || 'ALL';
+    var url = '/api/live/avg_price' + (CUR && CUR !== 'ALL'
+      ? '?sector=' + encodeURIComponent(CUR) : '');
+    return LW.api.get(url).then(applyData).catch(function (e) {
+      showEmpty('接口请求失败', String(e));
+    });
+  }
+
+  /* ★2026-11-30 一键更新 880003：
+     打开通达信终端后点它 → 后端走 7709 行情（盘中=当前 OHLC / 收盘后=最终），
+     写库后重载当前板块；保留用户当前区间（预设区间按名字重放，自定义按日期还原）。
+     ★2026-12-01：页面每 60 秒自动调用同一接口（silent=true），手动按钮保留。 */
+  var UPDATING = false;
+  var AUTO_MS = 60000;
+  var autoTimer = null;
+
+  function refresh880003(silent) {
+    var btn = document.getElementById('mk-refresh');
+    var msg = document.getElementById('mk-updmsg');
+    if (!btn || UPDATING || (btn.disabled && !silent)) return Promise.resolve();
+    UPDATING = true;
+    if (!silent) btn.disabled = true;
+    var rn = '';
+    var on = document.querySelector('.mk-chip[data-range].on');
+    if (on) rn = on.getAttribute('data-range') || '';
+    var keep = (GEO && S.length) ? [S[GEO.i0].d, S[GEO.i1].d] : null;
+    if (msg && !silent) { msg.textContent = '更新中…'; msg.style.color = '#a1a1aa'; }
+    return LW.api.post('/api/live/avg_price_refresh', {}).then(function (r) {
+      if (!r || r.ok === false) {
+        if (msg) {
+          msg.textContent = (silent ? '自动更新失败：' : '更新失败：') +
+                            ((r && r.error) || '未知错误') + (silent ? '（60s 后重试）' : '');
+          msg.style.color = '#eb5757';
+        }
+        return null;
+      }
+      var mode = r.mode === 'realtime' ? '盘中实时'
+               : (r.mode === 'file' ? '终端文件' : '收盘');
+      if (msg) {
+        msg.textContent = (silent ? '自动更新 ' + new Date().toTimeString().slice(0, 8) + ' · ' : '已更新 ') +
+                          r.date + ' ' + Number(r.close).toFixed(2) +
+                          ' 元（' + mode + '）' + (r.rows_added > 0 ? ' · 新增 ' + r.rows_added + ' 日' : '') +
+                          (r.warning ? ' ⚠ ' + r.warning : '');
+        msg.style.color = r.mode === 'realtime' ? '#f2c94c' : '#4ade80';
+      }
+      return loadSector(CUR).then(function () {
+        if (rn) { applyRange(rn); }
+        else if (keep) {
+          var a = idxGE(keep[0]), b = idxLE(keep[1]);
+          if (a !== null && b !== null && b >= a) { setWindow(a, b); markRange(''); }
+        }
+      });
+    }).catch(function (e) {
+      if (msg) {
+        msg.textContent = (silent ? '自动更新失败：' : '更新失败：') + String(e) +
+                          (silent ? '（60s 后重试）' : '');
+        msg.style.color = '#eb5757';
+      }
+    }).then(function () {
+      UPDATING = false;
+      if (!silent) btn.disabled = false;
+    });
+  }
+
+  function autoTick() {
+    if (document.hidden || CUR !== 'ALL' || UPDATING) return;
+    refresh880003(true);
+  }
+
+  /* ══════════════════════════════════════════════════════════════════════════
+     ★2026-10-06 区间涨跌幅（A股 + 各行业板块平均股价）
+     · 数据通道：/api/live/avg_price_changes（区间清单 + 全板块矩阵一次取回，前端零硬编码）
+     · 与上方主图**互相独立**：主图区间按钮缩放的是「日线可视窗口」，本区块区间是「涨跌幅计算
+       窗口」；两者语义不同 ⇒ 本区块用 data-ckey，绝不复用 .mk-chip[data-range]（会被 markRange
+       与启动绑定误抓）。
+     · 口径：涨跌幅=(期末值÷期初值−1)×100%；期初/期末值取边界日或之前最近一个有效交易日的均价
+       （行业板块＝本库流通市值加权；全A 行＝主图同一序列，故与主图/月度增幅表数值一致）。
+     ══════════════════════════════════════════════════════════════════════════ */
+  var CHG = null;        // /api/live/avg_price_changes 响应
+  var CKEY = '';         // 当前排序区间 key
+  var CDIR = -1;         // 排序方向 −1 降序 / 1 升序
+  var CLEV = 'all';      // 层级过滤 all / l1 / l2
+  var CCUS = '';         // 当前自定义区间 '起~止'
+
+  function cFmt(v) {
+    if (v === null || v === undefined) return '—';
+    return (v > 0 ? '+' : '') + v.toFixed(2);
+  }
+  function cLvName(lv) {
+    var m = (CHG && CHG.sector_level_labels) || {};
+    return m[lv] || lv;
+  }
+  function setCErr(msg, badIds) {
+    var e = document.getElementById('mk-cerr');
+    if (e) e.textContent = msg || '';
+    ['mk-c1', 'mk-c2'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.classList.toggle('mk-bad', !!(badIds && badIds.indexOf(id) >= 0));
+    });
+  }
+
+  function loadChanges(custom) {
+    CCUS = custom || '';
+    var url = '/api/live/avg_price_changes' + (CCUS ? '?custom=' + encodeURIComponent(CCUS) : '');
+    LW.api.get(url).then(renderChanges).catch(function (e) {
+      var w = document.getElementById('mk-ctblwrap');
+      if (w) w.innerHTML = '<div class="lw-empty" style="padding:24px 16px">接口请求失败：' +
+        esc(String(e)) + '</div>';
+    });
+  }
+
+  /* 区间 chips（=排序键）：点同一个切换升降序 */
+  function pickCKey(key) {
+    if (!key || !CHG) return;
+    if (key === CKEY) CDIR = -CDIR;
+    else { CKEY = key; CDIR = -1; }
+    renderCRng(); renderCSum(); renderCTbl();
+  }
+
+  function renderCRng() {
+    var el = document.getElementById('mk-crng');
+    if (!el) return;
+    el.innerHTML = (CHG.cols || []).map(function (c) {
+      var sub = c.kind === 'all' ? ('各板块自 ' + CHG.axis_start) : (c.start + ' ~ ' + c.end);
+      return '<button class="mk-chip' + (c.key === CKEY ? ' on' : '') +
+        '" data-ckey="' + esc(c.key) + '" title="按「' + esc(c.label) + '」排序：' + esc(sub) +
+        '（再点一次升降序互换）">' + esc(c.label) + (c.custom ? ' ★' : '') + '</button>';
+    }).join('');
+  }
+
+  /* 全A 汇总条：每个区间一个盒子（值＝全A平均股价区间涨跌幅；副行＝板块涨跌家数） */
+  function renderCSum() {
+    var el = document.getElementById('mk-csum');
+    if (!el) return;
+    var all = null;
+    (CHG.rows || []).forEach(function (r) { if (!all && r.sector === 'ALL') all = r; });
+    el.innerHTML = (CHG.cols || []).map(function (c, k) {
+      var v = all ? all.chg[k] : null;
+      var st = (CHG.stats || [])[k] || {};
+      var sub = c.kind === 'all' ? ('各板块自 ' + CHG.axis_start) : (c.start + ' ~ ' + c.end);
+      var tip = c.label + '　全A平均股价 ' + cFmt(v) + '%　' + sub +
+        '　板块 涨' + (st.up || 0) + '/跌' + (st.down || 0) + '/平' + (st.flat || 0) +
+        '　均值 ' + cFmt(st.mean) + '%　中位区间 ' + (st.max === null || st.max === undefined ? '—' : (cFmt(st.min) + '% ~ ' + cFmt(st.max) + '%'));
+      return '<div class="cbox' + (c.key === CKEY ? ' on' : '') + '" data-ckey="' + esc(c.key) +
+        '" title="' + esc(tip) + '">' +
+        '<div class="l">' + esc(c.label) + (c.custom ? ' ★' : '') + '</div>' +
+        '<div class="v" style="color:' + col(v) + '">' + cFmt(v) + '%</div>' +
+        '<div class="s">涨' + (st.up || 0) + ' 跌' + (st.down || 0) + ' · ' +
+        (c.n_days ? c.n_days + '日' : '') + '</div>' +
+        '</div>';
+    }).join('');
+  }
+
+  function renderCFilt() {
+    var el = document.getElementById('mk-cfilt');
+    if (!el) return;
+    var h = '<span class="mk-datesep">层级</span>';
+    ['all', 'l1', 'l2'].forEach(function (k) {
+      var n = 0;
+      (CHG.rows || []).forEach(function (r) { if (r.level === k) n++; });
+      h += '<button class="mk-chip' + (CLEV === k ? ' on' : '') + '" data-clev="' + k + '">' +
+        esc(k === 'all' ? '全部' : cLvName(k)) + '<span class="cp">' + n + '</span></button>';
+    });
+    h += '<span class="mk-hint">点表头/上方区间按钮切换排序（再点一次换方向）；点板块行可把上方主图切到该板块；' +
+      '鼠标悬停单元格可看期初→期末原值与实际使用的起止交易日</span>';
+    el.innerHTML = h;
+  }
+
+  function renderCTbl() {
+    var w = document.getElementById('mk-ctblwrap');
+    if (!w) return;
+    var cols = CHG.cols || [];
+    var k = 0;
+    while (k < cols.length && cols[k].key !== CKEY) k++;
+    if (k >= cols.length) k = 0;
+    var rows = (CHG.rows || []).filter(function (r) {
+      return CLEV === 'all' || r.level === CLEV || r.level === 'all';
+    });
+    rows.sort(function (a, b) {
+      if (a.level === 'all' && b.level !== 'all') return -1;
+      if (b.level === 'all' && a.level !== 'all') return 1;
+      var x = a.chg[k], y = b.chg[k];
+      var xn = (x === null || x === undefined), yn = (y === null || y === undefined);
+      if (xn || yn) return xn && yn ? 0 : (xn ? 1 : -1);
+      if (x !== y) return (x - y) * CDIR;
+      return String(a.name).localeCompare(String(b.name), 'zh');
+    });
+    var h = '<table class="mk-tbl"><thead><tr><th class="mk-th-s sortable">板块</th>';
+    cols.forEach(function (c, i) {
+      h += '<th class="sortable' + (i === k ? ' act' : '') + '" data-ckey="' + esc(c.key) + '">' +
+        esc(c.label) + (i === k ? (CDIR < 0 ? ' ↓' : ' ↑') : '') +
+        '<div class="mk-ccol2">' + esc(c.kind === 'all' ? '各板块起点' : (c.start || '')) + '</div></th>';
+    });
+    h += '</tr></thead><tbody>';
+    rows.forEach(function (r) {
+      var cls = (r.sector === CUR) ? 'mk-on' : (r.level === 'all' ? 'mk-all' : '');
+      h += '<tr data-code="' + esc(r.sector) + '"' + (cls ? ' class="' + cls + '"' : '') + '>' +
+        '<th class="mk-th-s">' + esc(r.name) +
+        (r.level === 'all' ? '' : '<span class="mk-lv">' + esc(cLvName(r.level)) + '</span>') + '</th>';
+      cols.forEach(function (c, i) {
+        var v = r.chg[i];
+        if (v === null || v === undefined) { h += '<td class="mk-nil">—</td>'; return; }
+        var tip = (r.sd[i] || '?') + ' → ' + (r.ed[i] || '?') + '　均价 ' +
+          (r.v0[i] === null ? '—' : r.v0[i]) + ' → ' + (r.v1[i] === null ? '—' : r.v1[i]);
+        h += '<td style="color:' + col(v) + ';background:' + tint(v) + '" title="' + esc(tip) + '">' +
+          cFmt(v) + '%</td>';
+      });
+      h += '</tr>';
+    });
+    h += '</tbody></table>';
+    w.innerHTML = rows.length ? h
+      : '<div class="lw-empty" style="padding:24px 16px">该层级暂无数据</div>';
+  }
+
+  function cNote(d) {
+    var seg = (d.cols || []).map(function (c) {
+      return '<code>' + esc(c.label) + '</code> ' +
+        esc(c.kind === 'all' ? ('各板块自 ' + d.axis_start) : (c.start + ' ~ ' + c.end)) +
+        (c.n_days ? '（' + c.n_days + ' 个交易日）' : '');
+    }).join('　｜　');
+    return [
+      '口径：涨跌幅 = (期末值 ÷ 期初值 − 1) × 100%；期初/期末值取该板块在<b>区间边界日或之前最近一个' +
+      '有效交易日</b>的平均股价（不复权）。★不是"边界日必须正好有数据"：本库实测 126/321 个板块存在' +
+      '停牌式空日，硬按边界日取值会让这些板块整列空值。',
+      '板块行＝本库流通市值加权口径（同花顺只发布行业指数、不发布"行业平均股价"）；' +
+      '<b>全A 行＝上方主图同一序列</b>（' + esc(d.rule_note || '') + '），故与主图/月度增幅表数值一致。',
+      '数据源：<code>data/cache/avg_price.db::avg_price_sector</code>（' + esc(d.axis_start) + ' ~ ' +
+      esc(d.asof) + '，' + d.axis_n + ' 个交易日，' + d.n_sectors + ' 个板块，' + d.n_sectors_total +
+      ' 行）；构建：<code>python data/build_avg_price.py --rebuild --sectors</code>',
+      '区间：' + seg,
+      '区间清单来自 <code>config/params.yaml::avg_price.ranges</code>（动态下发，页面不硬编码）；' +
+      '自定义区间追加为最后一列，可反复替换。本页仅展示统计口径下的历史数据，不构成投资建议。',
+    ].join('<br>');
+  }
+
+  function renderChanges(d) {
+    CHG = d;
+    var w = document.getElementById('mk-ctblwrap');
+    if (!d || !d.ok) {
+      if (w) w.innerHTML = '<div class="lw-empty" style="padding:24px 16px">' +
+        esc((d && d.error) || '暂无数据') + '<br>' + esc((d && d.hint) || '') + '</div>';
+      var n0 = document.getElementById('mk-cnote');
+      if (n0) n0.textContent = (d && d.hint) || '';
+      return;
+    }
+    var tag = document.getElementById('mk-ctag');
+    if (tag) tag.textContent = 'A股 + 各行业板块 · 平均股价 · 截至 ' + d.asof + ' · 单位 %';
+    // 排序键：默认「今年」，不存在则第一列；再取不到就保持
+    var has = false;
+    (d.cols || []).forEach(function (c) { if (c.key === CKEY) has = true; });
+    if (!has) {
+      CKEY = '';
+      (d.cols || []).forEach(function (c) { if (!CKEY && c.key === 'ytd') CKEY = c.key; });
+      if (!CKEY && (d.cols || []).length) CKEY = d.cols[0].key;
+      CDIR = -1;
+    }
+    (d.cols || []).forEach(function (c) {                 // 回填自定义区间输入框
+      if (c.key === 'custom') {
+        var a = document.getElementById('mk-c1'), b = document.getElementById('mk-c2');
+        if (a) a.value = c.start || '';
+        if (b) b.value = c.end || '';
+        if (c.bad) setCErr('该区间内没有数据（开始晚于结束）', ['mk-c1', 'mk-c2']);
+      }
+    });
+    renderCRng(); renderCSum(); renderCFilt(); renderCTbl();
+    var n = document.getElementById('mk-cnote');
+    if (n) n.innerHTML = cNote(d);
+  }
+
+  /* 主图切换板块后同步高亮本表对应行 */
+  function markChangeRow() {
+    var w = document.getElementById('mk-ctblwrap');
+    if (!w) return;
+    var tr = w.querySelectorAll('tr[data-code]');
+    for (var i = 0; i < tr.length; i++) {
+      tr[i].classList.toggle('mk-on', tr[i].getAttribute('data-code') === CUR);
+    }
+  }
+
+  function applyChangesDates() {
+    var a = document.getElementById('mk-c1'), b = document.getElementById('mk-c2');
+    if (!a || !b) return;
+    var raw1 = String(a.value || '').trim(), raw2 = String(b.value || '').trim();
+    if (!raw1 && !raw2) { setCErr('请至少填一侧日期（留空的一侧＝取全序列端点）'); return; }
+    var v1 = raw1 ? parseDateInput(raw1) : null;
+    var v2 = raw2 ? parseDateInput(raw2) : null;
+    if (raw1 && !v1) { setCErr('格式：YYYYMMDD 或 YYYY-MM-DD', ['mk-c1']); return; }
+    if (raw2 && !v2) { setCErr('格式：YYYYMMDD 或 YYYY-MM-DD', ['mk-c2']); return; }
+    if (v1 && !isRealDate(v1)) { setCErr('日期不存在', ['mk-c1']); return; }
+    if (v2 && !isRealDate(v2)) { setCErr('日期不存在', ['mk-c2']); return; }
+    if (v1 && v2 && v1 > v2) { setCErr('开始日期不能晚于结束日期', ['mk-c1', 'mk-c2']); return; }
+    setCErr('');
+    a.value = v1 || '';
+    b.value = v2 || '';
+    loadChanges((v1 || '') + '~' + (v2 || ''));
+  }
+
+  function bindChanges() {
+    ['mk-crng', 'mk-csum'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('click', function (ev) {
+        var b = ev.target && ev.target.closest ? ev.target.closest('[data-ckey]') : null;
+        if (b) pickCKey(b.getAttribute('data-ckey'));
+      });
+    });
+    var cf = document.getElementById('mk-cfilt');
+    if (cf) cf.addEventListener('click', function (ev) {
+      var b = ev.target && ev.target.closest ? ev.target.closest('[data-clev]') : null;
+      if (!b) return;
+      CLEV = b.getAttribute('data-clev');
+      renderCFilt(); renderCTbl();
+    });
+    var tw = document.getElementById('mk-ctblwrap');
+    if (tw) tw.addEventListener('click', function (ev) {
+      var th = ev.target && ev.target.closest ? ev.target.closest('th[data-ckey]') : null;
+      if (th) { pickCKey(th.getAttribute('data-ckey')); return; }
+      var tr = ev.target && ev.target.closest ? ev.target.closest('tr[data-code]') : null;
+      if (tr) { var c = tr.getAttribute('data-code'); if (c) loadSector(c); }
+    });
+    var ap = document.getElementById('mk-capply');
+    if (ap) ap.addEventListener('click', applyChangesDates);
+    var cl = document.getElementById('mk-cclear');
+    if (cl) cl.addEventListener('click', function () {
+      var a = document.getElementById('mk-c1'), b = document.getElementById('mk-c2');
+      if (a) a.value = '';
+      if (b) b.value = '';
+      setCErr('');
+      loadChanges('');
+    });
+    ['mk-c1', 'mk-c2'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter') { ev.preventDefault(); applyChangesDates(); }
+      });
+      el.addEventListener('blur', function () {
+        var v = parseDateInput(el.value);
+        if (v && isRealDate(v)) el.value = v;      // 20250101 → 2025-01-01
+      });
+    });
+  }
+
+  /* ══════════ 启动 ══════════ */
+  // ★2026-11-28 支持深链 ?sector=881121.TI（便于直接打开某板块；缺省 ALL）
+  var _qSector = '';
+  try {
+    _qSector = (new URLSearchParams(window.location.search)).get('sector') || '';
+  } catch (e) { _qSector = ''; }
+  loadSector(_qSector || 'ALL');
+  var _rbtn = document.getElementById('mk-refresh');
+  if (_rbtn) {
+    _rbtn.addEventListener('click', function () { refresh880003(false); });
+    _rbtn.title = '手动更新 880003（页面每 60 秒也会自动更新）';
+  }
+  autoTimer = setInterval(autoTick, AUTO_MS);
+  document.addEventListener('visibilitychange', function () {
+    if (!document.hidden) autoTick();       // 从别的标签页切回来立即补一次
+  });
+  loadChanges('');
+  setupInteract();
+  bindCombo();
+  bindCal();
+  bindChanges();
+
+  // #mk-sector 是隐藏的值载体：combobox 选中时派发 change，这里统一驱动 loadSector
+  var sel = document.getElementById('mk-sector');
+  if (sel) sel.addEventListener('change', function () { loadSector(sel.value); });
+
+  /* 按钮事件 */
+  document.querySelectorAll('.mk-chip[data-range]').forEach(function (b) {
+    b.addEventListener('click', function () { applyRange(b.getAttribute('data-range')); });
+  });
+  document.querySelectorAll('.mk-chip[data-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mode = b.getAttribute('data-mode');
+      document.querySelectorAll('.mk-chip[data-mode]').forEach(function (x) { x.classList.toggle('on', x === b); });
+      document.getElementById('mk-tag').textContent =
+        (API_META.metric || '流通市值加权') + ' · ' + (mode === 'price' ? '元/股' : '指数（基期 1000）');
+      draw();
+    });
+  });
+  var maBtn = document.querySelector('.mk-chip[data-ma]');
+  if (maBtn) maBtn.addEventListener('click', function () {
+    showMA = !showMA;
+    maBtn.classList.toggle('on', showMA);
+    draw();
+  });
+  var resetBtn = document.getElementById('mk-reset');
+  if (resetBtn) resetBtn.addEventListener('click', function () { applyRange('all'); });
+  var applyBtn = document.getElementById('mk-apply');
+  if (applyBtn) applyBtn.addEventListener('click', function () { calClose(); applyDates(); });
+})();
+</script>
+</body>
+</html>

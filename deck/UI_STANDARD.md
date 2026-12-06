@@ -38,6 +38,13 @@ LW量化（品牌条：数据日 · 决策链 · 择时 小字）
 - 低价值/低频页（auction/history/glossary/dynamic/ranks/stockcheck）→ 收进 /help 折叠区或"更多页面"折叠
 - **首屏 ≤1 屏**：门户入口卡 ≤9 张（核心 6 + 更多折叠）
 - 次要入口用 `<details>` 折叠，默认收起——第一眼清爽，功能不丢
+- **侧边栏菜单两列 + 无二级**（★2026-10-03）：一级菜单（`config/ui_menu.yaml` 的 `menu.main` → `/api/ui/menu`）
+  按 `.sb-grid` **两列网格**排布，**不设二级分组**（原「更多」组已扁平化为一级）。
+  单列 15 项需 ≈846px 视口、底部会被截断；两列只需 ≈545px（实测）。菜单项继续增多时应**先加列/加宽侧栏**，不要退回单列。
+- **侧栏可隐藏**（★2026-10-03）：`.sb-toggle` **单按钮**按一下隐藏、再按一下显示（`body.sb-collapsed` → 侧栏移出 + 内容区
+  `padding-left:0`，内容区多得一个侧栏宽）。状态记忆 `localStorage: quant.sb.collapsed`。
+  ★**侧栏控件一律挂 `document.body`、用 `position:fixed` + `--sb-w` 定位**——`LW.sidebar.render()` 会整块重建 `.sb`，
+  凡 append 进 `.sb` 的控件（旧 `.sb-fold-btn` / `.sb-resize`）会被静默冲掉，实测真实页面命中数 **0**。
 
 ## 3. 组件规范（全站统一）
 

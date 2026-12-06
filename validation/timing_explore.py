@@ -28,7 +28,8 @@ import pandas as pd
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
-CACHE = Path(r"data/cache")
+
+from data.cache import CACHE_DIR as CACHE   # 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
 
 FULL, HALF, DEF = 1.0, 0.5, 0.0
 

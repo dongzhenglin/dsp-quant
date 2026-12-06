@@ -23,6 +23,8 @@
   .pos-kv b.warn { color:#eb5757; }
   .pos-kv b.ok { color:#27ae60; }
   .pos-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(300px, 1fr)); gap:12px; }
+  /* ★2026-10-06 P-F-19 窄屏：原 minmax(300px,1fr) 在 320 宽（可用 296px）下撑出 7px 横向溢出 → 单列 */
+  @media (max-width:900px) { .pos-grid { grid-template-columns:1fr; } }
   .empty-hero { text-align:center; padding:30px 20px; }
   .empty-hero .ico { display:flex; justify-content:center; color:#a1a1aa; }
   .empty-hero .ico svg { width:40px; height:40px; }
@@ -43,6 +45,9 @@
 
   <!-- KPI 区 -->
   <div class="v2-kpi anim-stagger" id="kpi-box"></div>
+
+  <!-- ★2026-09-16 现价快照条：持仓「现价」= 盘中快照（腾讯/新浪），60s 刷新；非交易时段显示最近快照 -->
+  <div class="v2-summary anim-fade-in-up" id="snap-box" style="margin-top:12px;display:none"></div>
 
   <!-- regime + 净值 -->
   <div class="v2-card anim-fade-in-up" style="margin-top:14px">
@@ -65,6 +70,13 @@
     <div class="mini" id="industry-box" style="color:var(--muted)"></div>
   </div>
 
+  <!-- ★2026-10-03 决策复盘（自 /data 页迁移）：复盘本就是持仓页的事——数据页只留数据底座。
+       这里只保留数据页没有归处的「历史决策记录」（买入/卖出 · 环境分 · 风险等级）；持仓与止盈已有上方持仓明细，不重复。 -->
+  <div class="v2-card anim-fade-in-up d3" style="margin-top:14px">
+    <h2> 决策复盘 <span class="tag">历史决策记录 · 审批动作 × 当时环境 × 风险等级</span></h2>
+    <div id="review-box" class="mini" style="color:var(--muted)"> 加载中…</div>
+  </div>
+
   <div class="mini" style="text-align:center;margin-top:18px;opacity:.7"><span class="dsq-brand">Deepseek HARNESS Quant<span class="beta-mark">β</span></span><span style="color:var(--muted)"> · 作者：LW </span><span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:#2a2a30;border:1px solid #3a3a44;box-shadow:0 2px 6px rgba(0,0,0,.5)"><svg class="cat-stroll" width="22" height="22" viewBox="0 0 24 24" fill="none"><path class="cat-tail" d="M14.5 17.5c3.2.6 5.2-1.2 5.6-3.8" stroke="#111" stroke-width="2.4" stroke-linecap="round" fill="none"/><path d="M7.4 6.8L6 2.8l3.6 2.6M16.6 6.8L18 2.8l-3.6 2.6" fill="#111" stroke="#111" stroke-width="1"/><circle cx="10.5" cy="9.5" r="4.4" fill="#111"/><ellipse cx="11" cy="16" rx="6" ry="4.4" fill="#111"/><circle cx="8.8" cy="9.2" r="0.9" fill="#4ade80"/><circle cx="12.2" cy="9.2" r="0.9" fill="#4ade80"/><path d="M5.8 10.2h-2.6M6.4 11.6L4 12.8M18.2 10.2h-2.6M17.6 11.6l2.4 1.2" stroke="#555" stroke-width="0.7" stroke-linecap="round"/></svg></span><span style="opacity:.5"> · 持股≤5 · 宁缺毋滥</span></div>
 </div>
 
@@ -85,13 +97,28 @@
   function stripEmoji(s) { return String(s == null ? '' : s).replace(/[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{2B00}-\u{2BFF}\u{FE00}-\u{FE0F}\u{2190}-\u{21FF}\u{2300}-\u{23FF}]/gu, '').replace(/\s+/g, ' ').trim(); }
   // ★#335 止损方案格式化（stop_plan 是对象，直接 R._f 会变成 [object Object]）
   function stopPlanTxt(sp) {
-    if (!sp || typeof sp !== 'object') return R._f(sp || '—');
+    if (!sp || typeof sp !== 'object') return R.esc(R._f(sp || '—'));
     var parts = [];
     if (sp.stop_loss_pct != null) parts.push('硬止损 ' + (sp.stop_loss_pct * 100).toFixed(0) + '%');
     if (sp.time_stop_weeks != null) parts.push('时间 ' + sp.time_stop_weeks + ' 周');
     if (sp.max_drawdown_pct != null) parts.push('回撤 ' + (sp.max_drawdown_pct * 100).toFixed(0) + '%');
     if (sp.trailing_ma != null) parts.push('MA' + sp.trailing_ma);
     return parts.length ? parts.join(' · ') : '—';
+  }
+  /* ★2026-10-06 补充修复（父 agent 裁定①）：原 `(rl==='WATCH') ? 'warn' : 'ok'` 把 **BLOCK 也渲染成
+     绿色 ok**，与文字「BLOCK」矛盾（误导性配色）。改为四档语义配色，**只用页面既有 CSS 类**
+     （本页内联样式：.pos-kv b.warn = #eb5757 红 / .pos-kv b.ok = #27ae60 绿 / 缺省 #d4d4d8 中性灰）：
+       PASS         → ok   （绿：确认通过）
+       WATCH        → warn （红：告警，保持原状）
+       BLOCK        → warn （红：危险档；本页无更深的红色类 ⇒ 与 WATCH 同色，靠文字区分）
+       其余/NO_DATA → ''   （缺省中性灰：「无数据」既不是通过、也不是告警）
+     ★未采用 app.css 的 .pv-badge.pv-watch（标准琥珀 #f2c94c）：它带徽章底色+内边距，
+       会把这一行变成药丸样式，超出"最小补充修改"；若将来要四色可分辨再换。 */
+  function riskCls(lv) {
+    lv = String(lv == null ? '' : lv).toUpperCase();
+    if (lv === 'WATCH' || lv === 'BLOCK') return 'warn';
+    if (lv === 'PASS') return 'ok';
+    return '';
   }
 
   // ★#410 净值折线图（组合净值 vs 基准，SVG 双线，替换原简陋竖条）
@@ -141,6 +168,21 @@
       var tp = d.take_profit || {};
       var sa = d.stop_alerts || {};
       var sig = d.daily_signal || {};
+      /* ★2026-09-16 现价快照条：「现价」= 盘中快照（腾讯主/新浪备，60s 刷新），
+         非交易时段显示最近一次快照（不再回落日线收盘；仅当实时源不可用时才标"收盘"）。 */
+      var snap = d.price_snapshot || {};
+      (function renderSnap() {
+        var box = document.getElementById('snap-box');
+        if (!box || (!snap.src && snap.market_open == null)) return;
+        var srcCn = snap.src === 'tencent' ? '腾讯' : snap.src === 'sina' ? '新浪'
+                  : snap.src ? R.esc(R._f(snap.src)) : '日线收盘（实时源不可用）';
+        box.style.display = 'block';
+        box.innerHTML =
+          '<span class="tm">现价 = 盘中快照 · ' + (snap.market_open ? '交易时段' : '非交易时段（显示最近一次快照）') + '</span>' +
+          '<span class="mini">源 ' + srcCn + ' · 覆盖 ' + (snap.n || 0) + '/' + (snap.want || 0) + ' 只' +
+          (snap.n_risk_overlaid ? ' · 风控表叠加 ' + snap.n_risk_overlaid + ' 只' : '') + '</span>' +
+          '<span class="mini" style="opacity:.7">每 60s 自动刷新' + (snap.err ? ' · 部分失败：' + R.esc(R._f(snap.err)) : '') + '</span>';
+      })();
       var positions = pf.positions || [];
       // ★2026-08-14 超限透明：后端已分离 _held/_over；前端 KPI 只数真实持仓（holding），
       //   over_limit（超 5 只纪律拒绝）单独提示条——原混在一起显示 6/5 且无标注
@@ -161,14 +203,46 @@
       var sretNote = sretReal != null && stats.days > 0 && sret != null && Math.abs(sretReal - sret) > 0.005
         ? '（盘中实时）' : '';
       var ex = stats.excess != null && !isNaN(stats.excess) ? stats.excess : null;
+      /* ★2026-10-06 缺陷3 修复：风控档位**不在** position_risk.per_stock —— 该数组只有
+         code/close/vol20/dd_ma50/atr_dist/dd60/price/price_src/quote_pct/quote_time 十个指标键，
+         没有 risk_level/status（原代码探 r.risk_level || r.status 恒 undefined ⇒ nWatch 恒 0
+         ⇒ 恒显示「N/N · 全部 PASS」，一旦出现 WATCH/BLOCK 就**静默漏报**）。
+         真值在同响应的 portfolio._held[].risk_level（经 code 对齐两个数组）。
+         ★口径：NO_DATA（未评级）≠ PASS —— 不计入 PASS 的分子与分母，单独计数；
+         ★实测档位词表 = BLOCK / WATCH / PASS / NO_DATA（logs/stock_risk_map_v2.json，5976 只），
+           所以 BLOCK 必须与 WATCH 并列单列，否则 BLOCK 会被误算成「无数据」。 */
       var riskList = pr.per_stock || pr.positions || [];
-      var nWatch = riskList.filter(function (r) { return (r.risk_level || r.status) === 'WATCH'; }).length;
-      function delta(v) { return v == null ? '<span class="d-flat">—</span>' : (v > 0 ? '<span class="d-up">' + Math.abs(v).toFixed(2) + '%</span>' : v < 0 ? '<span class="d-down">' + Math.abs(v).toFixed(2) + '%</span>' : '<span class="d-flat">0%</span>'); }
+      var riskLevelByCode = {};
+      heldPos.concat(overPos).forEach(function (p) {
+        if (p && p.code && p.risk_level != null) riskLevelByCode[p.code] = p.risk_level;
+      });
+      // 风控矩阵（per_stock）为准；矩阵缺失时退用真实持仓自身（档位同样来自 _held，不是编造）
+      var riskScope = riskList.length
+        ? riskList.map(function (r) { return r.code; })
+        : heldPos.map(function (p) { return p.code; });
+      var nWatch = 0, nBlock = 0, nPass = 0, nNoData = 0;
+      riskScope.forEach(function (code, i) {
+        var r = riskList[i] || {};
+        var lv = riskLevelByCode[code];
+        if (lv == null) lv = (r.risk_level != null ? r.risk_level : r.status);   // 兼容条目自带档位的旧结构
+        lv = String(lv == null ? '' : lv).toUpperCase();
+        if (lv === 'BLOCK') nBlock++;
+        else if (lv === 'WATCH') nWatch++;
+        else if (lv === 'PASS') nPass++;
+        else nNoData++;    // NO_DATA / 档位缺失 / 未对齐的 code —— 一律**不**算 PASS
+      });
+      var nRated = nPass + nWatch + nBlock;   // 只有真正有档位的才进分母
+      var _dtParts = [];
+      if (nBlock) _dtParts.push(nBlock + ' 只 BLOCK');
+      if (nWatch) _dtParts.push(nWatch + ' 只 WATCH');
+      if (nNoData) _dtParts.push(nNoData + ' 只无数据' + (nRated ? '' : '（未评级，不计入 PASS）'));
+      var riskDt = _dtParts.length ? _dtParts.join(' · ') : (nRated ? '全部 PASS' : '风控矩阵无数据');
+      function delta(v) { return v == null ? '<span class="d-flat">—</span>' : (v > 0 ? '<span class="d-up">' + Math.abs(v * 100).toFixed(2) + '%</span>' : v < 0 ? '<span class="d-down">' + Math.abs(v * 100).toFixed(2) + '%</span>' : '<span class="d-flat">0%</span>'); }   // ★缺陷修复：v 是小数（0.0523），原 Math.abs(v).toFixed(2) 少 ×100 → 显示 0.05%
       var kpis = [
         { lb: '持仓数', vl: n + ' / ' + (pf.max_positions || 5), dt: '剩余 ' + Math.max(0, (pf.max_positions || 5) - n) + ' 名额', num: null },
         { lb: '持仓市值', vl: tv != null ? (tv / 10000).toFixed(2) + ' 万' : '—', dt: tr != null ? '收益 ' + delta(tr) : '成本 ' + (pnl.total_cost != null && !isNaN(pnl.total_cost) ? pnl.total_cost.toFixed(0) : '—'), num: tv != null ? (tv / 10000).toFixed(2) + ' 万' : null },
-        { lb: '组合收益', vl: sretReal != null ? (sretReal >= 0 ? '+' : '') + sretReal.toFixed(2) + '%' : '—', dt: (sretNote ? sretNote + ' · ' : '') + (ex != null ? '超额 ' + delta(ex) : '样本积累中'), num: sretReal != null ? (sretReal >= 0 ? '+' : '') + sretReal.toFixed(2) + '%' : null },
-        { lb: '风控', vl: (riskList.length ? (riskList.length - nWatch) + '/' + riskList.length : '—'), dt: nWatch > 0 ? nWatch + ' 只 WATCH' : '全部 PASS', num: null }
+        { lb: '组合收益', vl: sretReal != null ? (sretReal >= 0 ? '+' : '') + (sretReal * 100).toFixed(2) + '%' : '—', dt: (sretNote ? sretNote + ' · ' : '') + (ex != null ? '超额 ' + delta(ex) : '样本积累中'), num: sretReal != null ? (sretReal >= 0 ? '+' : '') + (sretReal * 100).toFixed(2) + '%' : null },
+        { lb: '风控', vl: (nRated ? nPass + '/' + nRated : '—'), dt: riskDt, num: null }
       ];
       document.getElementById('kpi-box').innerHTML = kpis.map(function (k, i) {
         var vlHtml = k.num != null
@@ -184,7 +258,7 @@
 
       /* regime + 净值 */
       document.getElementById('regime-box').innerHTML =
-        R._f(sig.regime_label, '—') + ' · ' + (sig.regime_level === 'full' ? '满仓信号' : sig.regime_level === 'half' ? '半仓信号' : '防守信号') +
+        R.esc(R._f(sig.regime_label, '—')) + ' · ' + (sig.regime_level === 'full' ? '满仓信号' : sig.regime_level === 'half' ? '半仓信号' : '防守信号') +
         ' · 现金 ' + pct(sig.regime_cash_ratio, 0);
       var nav = perf.nav || [];
       var bench = perf.bench_nav || [];
@@ -194,29 +268,40 @@
           '<div class="mini" style="display:flex;gap:16px;margin-top:8px">' +
           '<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;height:3px;background:#5e6ad2;border-radius:2px"></span>组合净值</span>' +
           '<span style="display:inline-flex;align-items:center;gap:5px"><span style="display:inline-block;width:14px;height:3px;background:#3f3f46;border-radius:2px"></span>基准</span></div>';
-        document.getElementById('perf-sub').innerHTML = (stats.days || 0) + ' 交易日 · 最大回撤 ' + pct(stats.max_dd, 1) + ' · 基准 ' + (stats.bench_ret != null ? stats.bench_ret.toFixed(2) + '%' : '—');
+        document.getElementById('perf-sub').innerHTML = (stats.days || 0) + ' 交易日 · 最大回撤 ' + pct(stats.max_dd, 1) + ' · 基准 ' + (stats.bench_ret != null ? pct(stats.bench_ret, 2) : '—');
       }
 
       /* 持仓卡片（人工/程序分组）★2026-08-14 超限透明 + 实时价标注 */
       var posBox = document.getElementById('pos-box');
       if (!heldPos.length) {
         posBox.innerHTML = '<div class="empty-hero"><div class="ico">' + (IC.bar || '') + '</div><div class="tx">当前空仓</div>' +
-          '<div class="sub">' + R._f(pf.cleared_note, '无持仓记录') + ' — 宁缺毋滥，等待高质量 Pitch</div></div>';
+          '<div class="sub">' + R.esc(R._f(pf.cleared_note, '无持仓记录')) + ' — 宁缺毋滥，等待高质量 Pitch</div></div>';
       } else {
         function posCard(p, state) {
           var src = p.source === 'deck' ? '程序' : '人工';
           var srcCls = p.source === 'deck' ? 'chip-deck' : 'chip-manual';
-          var tps = p.take_profit || {};
+          /* ★2026-10-06 缺陷1 修复：实测 /api/live/holdings 的 _held[i].take_profit 是「止盈记录」
+             （code/name/entry_date/tp/target_price/tp_note…），**目标与回撤在下一层 `take_profit.tp`**
+             = {target_pct, pullback_pct, time_weeks, note}（5 只全有，如 0.7 / 0.1 / 13 周）。
+             原代码读 take_profit.target_pct 恒 undefined ⇒ 每只持仓「止盈」恒「—」，
+             而同一个 tp 对象在下方止盈信号卡（t.tp）里读得到 ⇒ 只有这一处少读了一层。
+             扁平结构（take_profit 直接带 target_pct）仍兼容回落。 */
+          var tps = (p.take_profit && p.take_profit.tp) || p.take_profit || {};
           var tpTxt = tps.target_pct != null ? '+' + (tps.target_pct * 100).toFixed(0) + '%' : '—';
           var stopTxt = stopPlanTxt(p.stop_plan || p.stop);
           var rl = p.risk_level || p.status || '—';
-          var rlCls = (rl === 'WATCH' || rl === 'watch') ? 'warn' : 'ok';
+          var rlCls = riskCls(rl);   // ★2026-10-06：四档语义配色（BLOCK 红 / WATCH 红 / PASS 绿 / NO_DATA 中性灰）
           // ★#408 收益焦点区：收益率大数字突出（红涨绿跌），现价/入池价并列
           var retCls = p.ret != null ? (p.ret >= 0 ? '#eb5757' : '#27ae60') : '#a1a1aa';
           var retTxt = p.ret != null ? (p.ret >= 0 ? '+' : '') + (p.ret * 100).toFixed(1) + '%' : '—';
-          // ★2026-08-14 实时价来源标注（盘中=新浪实时；盘后=日线收盘）
-          var pxTag = p.price_src === 'realtime' ? '<span class="mini" style="color:var(--green);font-weight:600;font-size:11px">实时</span>'
+          // ★2026-08-14 实时价来源标注；★2026-09-16 区分「实时 / 快照（非交易时段）/ 收盘（源不可用回落日线）」
+          var pxTag = p.price_src === 'realtime'
+                     ? '<span class="mini" style="color:var(--green);font-weight:600;font-size:11px">' + (snap.market_open ? '实时' : '快照') + '</span>'
                      : '<span class="mini" style="color:var(--muted);font-size:11px">收盘</span>';
+          var pxPct = (p.quote_pct != null)
+            ? ' <span style="font-size:12px;font-weight:600;color:' + (p.quote_pct >= 0 ? '#eb5757' : '#27ae60') + '">' +
+              (p.quote_pct >= 0 ? '+' : '') + p.quote_pct.toFixed(2) + '%</span>'
+            : '';
           // ★2026-08-15 信号详情内嵌（合并原"止盈·止损指令"卡——同一批信息不重复出现）
           var sigHtml = '';
           if (state === 'triggered' || state === 'near') {
@@ -232,7 +317,7 @@
               sigHtml = '<div style="margin-top:8px;padding:8px 11px;background:' + (trig ? 'rgba(235,87,87,.16)' : 'rgba(242,201,76,.16)') +
                 ';border:1px solid ' + (trig ? 'rgba(235,87,87,.45)' : 'rgba(242,201,76,.45)') + ';border-left:3px solid ' +
                 (trig ? '#f87171' : '#f2c94c') + ';border-radius:8px;font-size:11px;line-height:1.8;color:' +
-                (trig ? '#fca5a5' : '#fde68a') + '"><b>' + (trig ? '🔴 触发止损' : '🟡 临近止损') + '</b> ' + R._f(rules) +
+                (trig ? '#fca5a5' : '#fde68a') + '"><b>' + (trig ? '🔴 触发止损' : '🟡 临近止损') + '</b> ' + R.esc(R._f(rules)) +
                 (meta ? ' · ' + meta : '') + '</div>';
             }
           } else if (state === 'tp') {
@@ -248,11 +333,11 @@
             }
           }
           return '<div class="pos-card">' +
-            '<div class="pos-top"><div><div class="pos-code">' + R._f(p.name || p.code) + '</div>' +
-            '<div class="pos-sub">' + R._f(p.code) + (p.industry ? ' · ' + R._f(p.industry) : '') + '</div></div>' +
+            '<div class="pos-top"><div><div class="pos-code">' + R.esc(R._f(p.name || p.code)) + '</div>' +
+            '<div class="pos-sub">' + R.esc(R._f(p.code)) + (p.industry ? ' · ' + R.esc(R._f(p.industry)) : '') + '</div></div>' +
             '<div style="display:flex;gap:6px;align-items:center">' +
             '<span class="pos-chip ' + srcCls + '">' + src + '</span>' +
-            '<span class="pos-chip" style="background:#16161a;color:#a1a1aa">' + R._f(otypeCN[p.otype] || p.otype) + '</span>' +
+            '<span class="pos-chip" style="background:#16161a;color:#a1a1aa">' + R.esc(R._f(otypeCN[p.otype] || p.otype)) + '</span>' +
             (state !== 'hold' ? '<span class="pos-chip" style="background:' + (state === 'triggered' ? 'rgba(235,87,87,.15);color:#f87171' : state === 'near' ? 'rgba(242,201,76,.12);color:#f2c94c' : 'rgba(39,174,96,.12);color:#4ade80') + '">' +
               (state === 'triggered' ? '触发止损' : state === 'near' ? '临近止损' : '止盈信号') + '</span>' : '') +
             '</div></div>' +
@@ -260,17 +345,18 @@
               '<div><div style="font-size:12px;color:#a1a1aa;margin-bottom:2px">当前收益</div>' +
                 '<div style="font-size:26px;font-weight:700;font-variant-numeric:tabular-nums;color:' + retCls + ';line-height:1">' + retTxt + '</div></div>' +
               '<div style="text-align:right"><div style="font-size:12px;color:#a1a1aa;margin-bottom:2px">现价 / 入池 ' + pxTag + '</div>' +
-                '<div style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:#d4d4d8">' + (p.last_price != null ? p.last_price : '—') + ' <span style="color:#a1a1aa;font-weight:400">/</span> ' + (p.entry_price != null ? p.entry_price : '—') + '</div></div>' +
+                '<div style="font-size:14px;font-weight:600;font-variant-numeric:tabular-nums;color:#d4d4d8">' + (p.last_price != null ? p.last_price : '—') + pxPct + ' <span style="color:#a1a1aa;font-weight:400">/</span> ' + (p.entry_price != null ? p.entry_price : '—') + '</div>' +
+                (p.quote_src ? '<div class="mini" style="font-size:10px;color:#71717a">' + R.esc(R._f(p.quote_src === 'tencent' ? '腾讯' : '新浪')) + (snap.ts ? ' · ' + R.esc(R._f(snap.ts)) : '') + '</div>' : '') + '</div>' +
             '</div>' +
             sigHtml +
-            '<div class="pos-kv"><span>入池日</span><b>' + R._f(p.entry_date) + '</b></div>' +
+            '<div class="pos-kv"><span>入池日</span><b>' + R.esc(R._f(p.entry_date)) + '</b></div>' +
             '<div class="pos-kv"><span>止盈</span><b>' + tpTxt + (tps.pullback_pct != null ? ' ｜ 回撤 ' + (tps.pullback_pct * 100).toFixed(0) + '%' : '') + '</b></div>' +
-            '<div class="pos-kv"><span style="color:#f87171;font-weight:600">止损</span><b class="warn" style="color:#f87171;font-weight:700">' + R._f(stopTxt) + '</b></div>' +
-            '<div class="pos-kv"><span>风控</span><b class="' + rlCls + '">' + R._f(rl) + '</b></div>' +
-            '<div class="pos-kv" style="border-bottom:none"><span>备注</span><b style="font-weight:400">' + R._f((p.note || '').slice(0, 40)) + '</b></div>' +
+            '<div class="pos-kv"><span style="color:#f87171;font-weight:600">止损</span><b class="warn" style="color:#f87171;font-weight:700">' + R.esc(R._f(stopTxt)) + '</b></div>' +
+            '<div class="pos-kv"><span>风控</span><b class="' + rlCls + '">' + R.esc(R._f(rl)) + '</b></div>' +
+            '<div class="pos-kv" style="border-bottom:none"><span>备注</span><b style="font-weight:400">' + R.esc(R._f((p.note || '').slice(0, 40))) + '</b></div>' +
             '<div style="margin-top:8px;display:flex;justify-content:flex-end;align-items:center;gap:8px">' +
             '<span class="mini" style="color:#a1a1aa">卖出 = 次日开盘执行（T+1 · 当日买入不可卖）</span>' +
-            '<button class="v2-btn neg v2-btn-sell" data-code="' + R._f(p.code) + '" data-name="' + String(p.name || '').replace(/'/g, '') + '" title="T+1：卖出指令次日开盘执行">卖出</button></div>' +
+            '<button class="v2-btn neg v2-btn-sell" data-code="' + R.esc(R._f(p.code)) + '" data-name="' + R.esc(R._f(p.name)) + '" title="T+1：卖出指令次日开盘执行">卖出</button></div>' +
             '</div>';
         }
         // ★P1-2 状态分组（2026-08-15）：止损预警 → 止盈信号 → 持有（替代原"程序/人工"来源分组——
@@ -301,7 +387,7 @@
         if (overPos.length) {
           overHtml = '<div style="margin:10px 0 2px;padding:8px 12px;background:rgba(242,201,76,.12);border:1px solid rgba(242,201,76,.25);border-radius:8px;font-size:12px;color:#f2c94c">' +
             '<b>超限 ' + overPos.length + ' 只（持股≤5 纪律，已拒绝入持仓）</b>：' +
-            overPos.map(function (p) { return R._f(p.code) + (p.name ? ' ' + R._f(p.name) : '') + (p.entry_date ? '（' + p.entry_date + '）' : ''); }).join('、') +
+            overPos.map(function (p) { return R.esc(R._f(p.code)) + (p.name ? ' ' + R.esc(R._f(p.name)) : '') + (p.entry_date ? '（' + R.esc(R._f(p.entry_date)) + '）' : ''); }).join('、') +
             '</div>';
         }
         // ★2026-08-15 状态机摘要条：一眼看清当前持仓分布（持有→临近→触发→止盈→卖出）
@@ -331,15 +417,76 @@
           group('持有', grpHold, 'lv-ok');
         // 全空仓时保留空态
         if (!heldPos.length) posBox.innerHTML = '<div class="empty-hero"><div class="ico">' + (IC.bar || '') + '</div><div class="tx">当前空仓</div>' +
-          '<div class="sub">' + R._f(pf.cleared_note, '无持仓记录') + ' — 宁缺毋滥，等待高质量 Pitch</div></div>';
+          '<div class="sub">' + R.esc(R._f(pf.cleared_note, '无持仓记录')) + ' — 宁缺毋滥，等待高质量 Pitch</div></div>';
       }
 
-      /* 行业敞口 */
+      /* 行业敞口
+         ★2026-10-06 缺陷2 修复：实测 /api/live/holdings 的 industry_exposure 是
+         **「行业名 → 持仓数」映射**（当前 {"未知":5}），**没有 top_industry 键**
+         ⇒ 原代码 ieTxt 恒 '' ⇒ 区块永久空白（textContent 长度 0）。
+         改按实际结构渲染（数量降序「名称 × 数量」）；映射为空时退用同响应的
+         position_risk.top_industry（实测存在："未知"，配 concentration_industry）。
+         ★行业名「未知」是上游未归类的事实，如实显示，不臆造行业名。 */
       var ie = d.industry_exposure || {};
-      var ieTxt = ie.top_industry ? '行业敞口：' + ie.top_industry + (ie.top_industry_pct != null ? ' ' + (ie.top_industry_pct * 100).toFixed(0) + '%' : '') + (ie.flag ? '（' + ie.flag + '）' : '') : '';
-      document.getElementById('industry-box').innerHTML = ieTxt || '';
+      var ieTxt = '';
+      var ieItems = [];
+      Object.keys(ie).forEach(function (k) {
+        var v = Number(ie[k]);
+        // 映射值必须是「整数计数」：非数字/小数/对象一律跳过 ⇒ 不渲染 NaN/undefined
+        if (ie[k] != null && ie[k] !== '' && Number.isInteger(v) && v >= 0) ieItems.push([k, v]);
+      });
+      ieItems.sort(function (a, b) { return b[1] - a[1]; });
+      if (ieItems.length) {
+        var ieTot = ieItems.reduce(function (s, x) { return s + x[1]; }, 0);
+        ieTxt = '行业敞口：' + ieItems.map(function (x) { return R.esc(R._f(x[0])) + ' × ' + x[1]; }).join('、') +
+          (ieItems.length > 1 ? '<span style="opacity:.7"> · 共 ' + ieTot + ' 只</span>' : '');
+      } else if (pr.top_industry) {
+        ieTxt = '行业敞口：' + R.esc(R._f(pr.top_industry)) +
+          (pr.concentration_industry != null ? ' 集中度 ' + (pr.concentration_industry * 100).toFixed(0) + '%' : '');
+      }
+      document.getElementById('industry-box').innerHTML = ieTxt;
     }).catch(function (e) {
       document.getElementById('pos-box').innerHTML = '<div class="mini" style="color:var(--red)"> ' + e + '</div>';
+    });
+  }
+
+  /* ★2026-10-03 决策复盘（自 /data 页迁移）：历史决策记录。
+     数据来自 /api/live/db_view；decisions **按时间升序**返回（实测 09-14 08:09 → 09-16 08:29，最新在最后），
+     所以这里 reverse 一次让"新在前"——别照注释想当然，反了会把最新 30 条折进 details。
+     前端零硬编码，超 200 条只渲染最近 200 条（决策随成交笔数线性增长）。 */
+  var REVIEW_CAP = 200;
+  function loadReview() {
+    var box = document.getElementById('review-box');
+    if (!box) return;
+    LW.api.get('/api/live/db_view', { timeout: 30000 }).then(function (d) {
+      var decs = (d && d.decisions) || [];
+      if (!decs.length) { box.innerHTML = '<span style="color:var(--muted)">暂无决策记录</span>'; return; }
+      var list = decs.slice().reverse().slice(0, REVIEW_CAP);
+      function row(x) {
+        var act = String(x.action || '').toLowerCase();
+        var col = act === 'buy' ? 'var(--red)' : (act === 'sell' ? 'var(--green)' : 'var(--muted)');
+        var pm = x.pitch_meta || {};
+        var risk = pm.risk_level ? ('风险 ' + R.esc(R._f(pm.risk_level)) + (pm.risk_score != null ? '(' + R.esc(R._f(pm.risk_score)) + ')' : '')) : '';
+        return '<div style="display:flex;gap:10px;align-items:baseline;padding:7px 9px;border-bottom:1px solid rgba(255,255,255,.08);font-size:12px;flex-wrap:wrap">' +
+          '<span style="min-width:78px;color:#a1a1aa;font-variant-numeric:tabular-nums">' + R.esc(R._f(x.date)) + '</span>' +
+          '<span style="min-width:84px;font-weight:600;font-variant-numeric:tabular-nums">' + R.esc(R._f(x.code)) + '</span>' +
+          '<span style="min-width:44px;font-weight:700;color:' + col + '">' + R.esc(R._f(x.action)) + '</span>' +
+          '<span style="flex:1;color:#d4d4d8">' + R.esc(R._f(x.note)) + '</span>' +
+          (x.env_level ? '<span class="mini" style="color:#a1a1aa">环境 ' + R.esc(R._f(x.env_level)) + (x.env_score != null ? ' ' + R.esc(R._f(x.env_score)) : '') + '</span>' : '') +
+          (risk ? '<span class="mini" style="color:#f2c94c">' + risk + '</span>' : '') +
+          (pm.otype_name ? '<span class="mini" style="color:#5e6ad2">' + R.esc(R._f(pm.otype_name)) + (pm.score != null ? ' ' + R.esc(R._f(pm.score)) : '') + '</span>' : '') +
+          '</div>';
+      }
+      box.innerHTML = list.slice(0, 30).map(row).join('') +
+        (list.length > 30
+          ? '<details style="margin-top:6px"><summary style="cursor:pointer;font-weight:600;font-size:12px;color:#8b93e8">展开其余 ' + (list.length - 30) + ' 条</summary>' +
+            list.slice(30).map(row).join('') + '</details>'
+          : '') +
+        (decs.length > REVIEW_CAP
+          ? '<div class="mini" style="opacity:.6;margin-top:6px">仅显示最近 ' + REVIEW_CAP + ' 条 / 共 ' + decs.length + ' 条</div>'
+          : '');
+    }).catch(function (e) {
+      box.innerHTML = '<span style="color:var(--red)">决策记录加载失败：' + R.esc(String(e)) + '</span>';
     });
   }
 
@@ -352,10 +499,11 @@
   }
   ensureEnums(function () {
     loadAll();
+    loadReview();
     LW.decide.bind(document.getElementById('pos-box'));
     LW.decide.on(loadAll);
   });
-  setInterval(loadAll, 60000);
+  setInterval(function () { loadAll(); loadReview(); }, 60000);
 })();
 </script>
 </body>

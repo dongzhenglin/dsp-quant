@@ -16,7 +16,7 @@
   deck/ factors/ strategy/ risk/ backtest/ etf/ ui_v2/ scripts/
   data/*.py data/demo/build_demo_db.py config/*.example
   harness/home/profiles/web/cordis.patch.yml harness/home/profiles/web/cordis.yml
-  harness/home/profiles/web/plugins/ harness/home/skills/
+  harness/home/profiles/web/plugins/
   harness/install.cmd launcher.py main.py dev_auto.py
   README.md LICENSE CHANGELOG.md VERSION .gitignore docs/ AGENTS.md
 
@@ -25,6 +25,7 @@
   harness/home/.credentials.yaml harness/home/sessions/ harness/home/storages/
   harness/home/.anonymous-user-id data/cache/ data/factorpool/ data/trash/
   data/demo/ logs/ output/ *.db *.parquet harness/node_modules/
+  ★harness/home/skills/（2026-10-04 起：技能不再随包/更新分发）
 """
 import json
 import os
@@ -40,7 +41,7 @@ ALLOW_ROOTS = (
     "deck", "factors", "strategy", "risk", "backtest", "etf", "ui_v2", "scripts",
     "docs", "harness/home/profiles/web/cordis.patch.yml",
     "harness/home/profiles/web/cordis.yml",
-    "harness/home/profiles/web/plugins", "harness/home/skills",
+    "harness/home/profiles/web/plugins",
 )
 ALLOW_FILES = (
     "launcher.py", "main.py", "dev_auto.py", "README.md", "LICENSE",
@@ -54,6 +55,8 @@ PROTECT_PREFIXES = (
     "harness/home/storages", "harness/home/.anonymous-user-id",
     "data/cache", "data/factorpool", "data/trash", "data/demo",
     "logs", "output", "harness/node_modules",
+    # ★2026-10-04：技能不再随更新包分发（含本机路径/内部档案；用户裁定两边都不发）
+    "harness/home/skills",
 )
 PROTECT_SUFFIXES = (".db", ".parquet", ".pyc")
 
@@ -79,8 +82,6 @@ def allowed(rel: str) -> bool:
     if rel.startswith("data/") and (rel.endswith(".py") or rel.endswith(".example") or rel.endswith(".yaml")):
         return True
     if rel.startswith("config/") and rel.endswith(".example"):
-        return True
-    if rel.startswith("harness/home/skills/"):
         return True
     return False
 

@@ -1,0 +1,1144 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN"><head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 数据</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* ══════════════════════════════════════════════════════════════════════════
+     数据页 v2（2026-10-03 整合；信息架构参照 CNEquity 的数据集目录 / 来源矩阵 /
+     来源健康 / 质量与缺口 / 血缘资产 五分法）
+     三条自我约束（本页存在的理由就是"数据诚实地被看见"）：
+       1. 只读展示 + 触发更新：不探测上游、不改口径、不代业务下结论。
+       2. 接口没就绪 / 没返回 → 一律显示"未知"，**绝不显示绿色健康**。
+       3. 后端三态判定（ok/degraded/no_op…）是唯一权威；本页只补事实（行数/时间/区间），
+          不自行改写结论，也不把"没探测到"说成"没问题"。
+     ══════════════════════════════════════════════════════════════════════════ */
+
+  /* 顶部状态芯片条（替代原先散落在页头 + 卡片里的两处重复摘要） */
+  .d2-chips { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin:12px 0 0; }
+  .d2-chip { display:inline-flex; align-items:center; gap:6px; background:#131316; border:1px solid #2a2a30;
+             border-radius:999px; padding:4px 12px; font-size:12px; color:#a1a1aa; }
+  .d2-chip b { color:#f4f4f5; font-weight:600; font-variant-numeric:tabular-nums; }
+  .d2-chip.ok b { color:#4ade80; } .d2-chip.warn b { color:#f2c94c; } .d2-chip.bad b { color:#eb5757; }
+  .d2-dot { width:8px; height:8px; border-radius:50%; flex:none; background:#52525b;
+            box-shadow:0 0 0 3px rgba(255,255,255,.05); }
+  .d2-dot.ok { background:#4ade80; } .d2-dot.warn { background:#f2c94c; } .d2-dot.bad { background:#eb5757; }
+  .d2-dot.run { background:#f2c94c; animation:d2-pulse 1.1s ease-in-out infinite; }
+  @keyframes d2-pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+  /* 工具条 / 过滤片 */
+  .d2-tools { display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; }
+  .d2-search { padding:7px 10px; border:1px solid #2a2a30; border-radius:8px; background:#1c1c22;
+               color:#d4d4d8; font-size:12px; outline:none; min-width:190px; }
+  .d2-search:focus { border-color:#5e6ad2; }
+  .d2-fchip { font-size:12px; padding:4px 11px; border-radius:999px; background:#16161a; border:1px solid #2a2a30;
+              color:#a1a1aa; cursor:pointer; user-select:none; }
+  .d2-fchip:hover { border-color:#3f3f46; color:#d4d4d8; }
+  .d2-fchip.on { background:rgba(94,106,210,.16); border-color:#5e6ad2; color:#c7cbf5; font-weight:600; }
+
+  /* 数据集目录卡片 */
+  .d2-grid { display:grid; grid-template-columns:repeat(auto-fill, minmax(350px, 1fr)); gap:12px; margin-top:10px; }
+  .d2-card { background:#131316; border:1px solid #2a2a30; border-radius:12px; padding:13px 15px;
+             transition:border-color .18s var(--ease-hover), transform .18s var(--ease-hover); }
+  .d2-card:hover { border-color:rgba(94,106,210,.4); transform:translateY(-2px); }
+  .d2-card h4 { margin:0; font-size:13px; color:#f4f4f5; display:flex; align-items:center; gap:7px; flex-wrap:wrap; }
+  .d2-id { font-size:12px; color:#71717a; font-weight:400; }
+  .d2-badges { display:flex; flex-wrap:wrap; gap:5px; margin:7px 0 4px; }
+  .d2-b { font-size:12px; padding:2px 8px; border-radius:6px; background:#16161a; color:#a1a1aa;
+          white-space:nowrap; font-weight:500; }
+  .d2-b.k { background:rgba(94,106,210,.14); color:#8b93e8; font-weight:600; }
+  .d2-b.g { background:rgba(39,174,96,.12); color:#4ade80; }
+  .d2-b.y { background:rgba(242,201,76,.12); color:#f2c94c; }
+  .d2-b.r { background:rgba(235,87,87,.12); color:#f87171; }
+  .d2-b.grey { background:#111114; color:#71717a; }
+
+  /* 键值行 / 列表行 */
+  .d2-kv { display:flex; gap:8px; font-size:12px; color:#a1a1aa; padding:2px 0; line-height:1.65; }
+  .d2-kv .k { color:#71717a; flex:none; min-width:56px; }
+  .d2-kv .v { color:#d4d4d8; word-break:break-all; }
+  .d2-row { display:flex; gap:10px; align-items:baseline; padding:7px 9px; font-size:12px;
+            border-bottom:1px solid rgba(255,255,255,.08); flex-wrap:wrap; }
+  .d2-row:hover { background:rgba(94,106,210,.10); }
+  .d2-row:last-child { border-bottom:none; }
+  .d2-row .m { font-weight:600; color:#f4f4f5; min-width:120px; }
+  .d2-row .s { min-width:64px; font-weight:600; }
+  .d2-row .t { color:#a1a1aa; font-variant-numeric:tabular-nums; min-width:132px; }
+  .d2-row .x { flex:1; color:#a1a1aa; word-break:break-word; min-width:140px; }
+  .d2-row .a { flex:none; }
+
+  /* 口径说明块（★ 标记高亮——口径边界是这一页最该被看见的东西） */
+  .d2-note { font-size:12px; line-height:1.75; color:#a1a1aa; background:#0f0f12; border:1px solid #23232a;
+             border-radius:8px; padding:8px 10px; margin-top:7px; white-space:pre-wrap;
+             max-height:280px; overflow:auto; }
+  .d2-note em { color:#f2c94c; font-style:normal; font-weight:700; }
+  details.d2-det > summary { cursor:pointer; font-size:12px; font-weight:600; color:#8b93e8; padding:4px 0; }
+  details.d2-det > summary:hover { color:#a5aaf0; }
+
+  /* 小节 / 提示条 / 空态 / 日志 */
+  .d2-sec { margin-top:14px; }
+  .d2-sec h3 { font-size:13px; font-weight:700; color:#8b93e8; margin:12px 0 6px; display:flex; align-items:center; gap:7px; }
+  .d2-hint { font-size:12px; line-height:1.75; color:#a1a1aa; background:#131316; border:1px solid #2a2a30;
+             border-left:3px solid #5e6ad2; border-radius:8px; padding:9px 12px; margin-bottom:10px; }
+  .d2-empty { text-align:center; padding:16px; color:#71717a; font-size:12px; line-height:1.8; }
+  .d2-log { font-family:ui-monospace,Consolas,monospace; font-size:11px; line-height:1.6; color:#a1a1aa;
+            max-height:240px; overflow:auto; background:#0f0f12; border:1px solid #23232a;
+            border-radius:8px; padding:8px; white-space:pre-wrap; margin-top:6px; }
+  .d2-mini-btn { font-size:12px; padding:3px 10px; border-radius:6px; border:1px solid #2a2a30; background:#16161a;
+                 color:#8b93e8; cursor:pointer; font-weight:600; white-space:nowrap; }
+  .d2-mini-btn:hover { border-color:#5e6ad2; }
+  .d2-mini-btn:disabled { opacity:.45; cursor:not-allowed; }
+  .d2-actions { margin-left:auto; display:flex; align-items:center; gap:8px; }
+</style>
+<script src="/live_ticker.js"></script></head>
+<body style="background:var(--bg);margin:0">
+<div id="sidebar"><div class="sb"><div class="sb-brand" title="Deepseek HARNESS Quant"><span class="sb-brand-text">Deepseek HARNESS <span style="font-weight:400">Quant</span></span></div><nav class="sb-nav"><div class="sb-grid"><a class="sb-item" href="/" title="门户"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5L12 3l9 7.5"></path><path d="M5 9.5V21h14V9.5"></path><path d="M10 21v-6h4v6"></path></svg><span class="sb-lb">门户</span></a><a class="sb-item" href="/market" title="大盘"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 16.5l4.5-4.5 3.5 3.5L20 8"></path><path d="M14.5 8H20v5.5"></path></svg><span class="sb-lb">大盘</span></a><a class="sb-item" href="/moneyflow" title="资金"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 19v-5"></path><path d="M9.8 19V5"></path><path d="M15.2 19v-8"></path><path d="M20.5 19V7"></path><path d="M2 21h20"></path></svg><span class="sb-lb">资金</span></a><a class="sb-item" href="/control" title="控制"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="5" width="14" height="14" rx="2"></rect><rect x="9" y="9" width="6" height="6"></rect><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"></path></svg><span class="sb-lb">控制</span></a><a class="sb-item" href="/pitch" title="决策"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"></circle><circle cx="12" cy="12" r="3"></circle><path d="M12 2v3M12 19v3M2 12h3M19 12h3"></path></svg><span class="sb-lb">决策</span></a><a class="sb-item" href="/holdings" title="持仓"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M5 20V10M12 20V4M19 20v-8"></path></svg><span class="sb-lb">持仓</span></a><a class="sb-item" href="/execution" title="执行"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4.5 13.5H11l-1 8.5 8.5-11.5H12z"></path></svg><span class="sb-lb">执行</span></a><a class="sb-item" href="/monitor" title="监控"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5a6 6 0 1112 0v4.2l1.8 3.1H4.2L6 13.7z"></path><path d="M9.8 20.6a2.3 2.3 0 004.4 0"></path></svg><span class="sb-lb">监控</span></a><a class="sb-item" href="/factors" title="因子"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="6" r="2.5"></circle><circle cx="18" cy="6" r="2.5"></circle><circle cx="12" cy="18" r="2.5"></circle><path d="M8 7.5l2.5 8M16 7.5l-2.5 8M7.5 8h9"></path></svg><span class="sb-lb">因子</span></a><a class="sb-item" href="/backtest" title="回测"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M4 20h16"></path><path d="M7 16l4-5 3 3 5-7"></path></svg><span class="sb-lb">回测</span></a><a class="sb-item" href="/pitchtrack" title="远期"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16l-6 7v5l-4 2v-7z"></path></svg><span class="sb-lb">远期</span></a><a class="sb-item" href="/panel" title="大佬"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3"></circle><path d="M3.5 20c0-3 2.5-5 5.5-5s5.5 2 5.5 5"></path><circle cx="17" cy="9" r="2.4"></circle><path d="M15.6 15.3c2.6.2 4.9 2.1 4.9 4.7"></path></svg><span class="sb-lb">大佬</span></a><a class="sb-item" href="/report" title="日报"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6z"></path><path d="M14 3v4h4"></path><path d="M9 12h6M9 16h6"></path></svg><span class="sb-lb">日报</span></a><a class="sb-item active" href="/data" title="数据"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"></ellipse><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5"></path><path d="M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"></path></svg><span class="sb-lb">数据</span></a><a class="sb-item" href="/help" title="说明"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M9.5 9a2.5 2.5 0 114 1.8c-.8.4-1.5 1-1.5 2.2"></path><circle cx="12" cy="17" r="0.4" fill="currentColor"></circle></svg><span class="sb-lb">说明</span></a></div></nav><div class="sb-search" id="sidebar-srch"><div style="display:flex;gap:6px;align-items:center"><input id="srch-in" placeholder="搜索股票代码/名称" style="flex:1;padding:6px 10px;border:1px solid #2a2a30;border-radius:8px;font-size:13px;outline:none;color:#f4f4f5;background:#131316"><button id="srch-btn" class="v2-btn" style="padding:6px 12px">搜索</button></div></div><div class="sb-foot" id="sidebar-foot"><span class="sb-mini">数据日 2026-09-30</span><span class="sb-mini">择时 32.8 · 不适合买入</span></div></div></div>
+<div class="v2-wrap"><div id="lt-inject"><div class="lt-bar" style="margin-bottom:6px"><div class="lt-track"><span class="lt-item"><span class="lt-dot" style="background:#52c41a"></span><b>择时</b> <span class="lt-val" style="color: rgb(82, 196, 26); transition: opacity 0.3s ease 0s; opacity: 1;">32.8</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>温度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>宽度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>拥挤度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#ff4d4f"></span><b>机会</b> <span class="lt-val" style="color: rgb(255, 77, 79); transition: opacity 0.3s ease 0s; opacity: 1;">1453</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#ff4d4f"></span><b>Pitch</b> <span class="lt-val" style="color: rgb(255, 77, 79); transition: opacity 0.3s ease 0s; opacity: 1;">9</span></span><span class="lt-sep">|</span><span class="lt-item lt-msg"><b>环境</b> <span class="lt-val" style="transition: opacity 0.3s ease 0s; opacity: 1;">不适合买入 · </span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#52c41a"></span><b>择时</b> <span class="lt-val" style="color: rgb(82, 196, 26); transition: opacity 0.3s ease 0s; opacity: 1;">32.8</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>温度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>宽度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#64748b"></span><b>拥挤度</b> <span class="lt-val" style="color: rgb(100, 116, 139); transition: opacity 0.3s ease 0s; opacity: 1;">—</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#ff4d4f"></span><b>机会</b> <span class="lt-val" style="color: rgb(255, 77, 79); transition: opacity 0.3s ease 0s; opacity: 1;">1453</span></span><span class="lt-sep">|</span><span class="lt-item"><span class="lt-dot" style="background:#ff4d4f"></span><b>Pitch</b> <span class="lt-val" style="color: rgb(255, 77, 79); transition: opacity 0.3s ease 0s; opacity: 1;">9</span></span><span class="lt-sep">|</span><span class="lt-item lt-msg"><b>环境</b> <span class="lt-val" style="transition: opacity 0.3s ease 0s; opacity: 1;">不适合买入 · </span></span><span class="lt-sep">|</span></div></div></div>
+  <div class="v2-h"><span class="bar"></span><h1>数据</h1><span class="sub">数据集目录 · 数据源矩阵 · 质量与缺口 · 血缘资产（只读面板 · 不探测上游）</span>
+    <span class="d2-actions">
+      <button class="v2-btn" id="ds-update-btn" title="增量更新全部数据域：先走 DSHQuant 既有脚本（口径一致），失败自动切数据源软件备用源">一键更新数据</button>
+    </span>
+  </div>
+
+  <!-- 顶部状态芯片条：唯一的健康摘要来源（原页头 ds-hint + 卡片 ds-summary 两处重复已合并） -->
+  <div class="d2-chips anim-fade-in-up" id="chip-bar"><span class="d2-chip"><span class="d2-dot ok"></span>数据源软件 <b>就绪</b></span><span class="d2-chip">最新交易日 <b>2026-09-30</b></span><span class="d2-chip ok">数据域 <b>38</b> · 正常 36 / 无新增(预期) 2</span><span class="d2-chip ok">跟上最新交易日 <b>38/38</b></span><span class="d2-chip">本次 0 行 <b>7</b> 域</span><span class="d2-chip">上次更新 <b>10-04 00:33</b> · 仅 valuation · 成功 1 / 降级 0 / 失败 0（1 步）</span><span class="d2-chip">决策链 <b>13/13 环节数据已到 2026-09-30</b></span></div>
+
+  <!-- KPI 区（数据域 / 时效 / 缺口 / 决策链 / 数据源） -->
+  <div class="v2-kpi anim-stagger" id="kpi-box" style="margin-top:14px"><div class="kp"><div class="lb">数据域</div><div class="vl">38</div><div class="dt">正常 <b>36</b> · 降级 <b>0</b></div></div><div class="kp"><div class="lb">时效</div><div class="vl">38/38</div><div class="dt">未滞后 · 最新交易日 <b>2026-09-30</b></div></div><div class="kp"><div class="lb">缺口与过期</div><div class="vl">16</div><div class="dt">零资产零写入 <b>16</b> 域（DSHQant 侧未接入 · 软件侧独有） · 滞后 <b>0</b> 域</div></div><div class="kp"><div class="lb">决策链</div><div class="vl">13/13</div><div class="dt">13/13 环节数据已到 2026-09-30 · 无断链</div></div><div class="kp"><div class="lb">数据源</div><div class="vl">63</div><div class="dt">需自备凭据 <b>18</b> · 已停用 <b>0</b></div></div></div>
+
+  <!-- 六个 Tab：一屏一个主题，避免原先 6 张全展开长卡片堆叠 -->
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div id="tabs-data"><div style="display: flex; flex-wrap: wrap; gap: 2px 4px; border-bottom: 2px solid var(--line); margin-bottom: 14px; background: transparent; padding: 0px 2px;"><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--navy); border-bottom-width: 2px; border-bottom-style: solid; border-bottom-color: var(--navy); white-space: nowrap;">总览</button><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap;">数据集目录</button><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap;">数据源</button><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap;">质量 · 缺口</button><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap;">血缘 · 资产</button><button style="padding: 9px 16px; border-top: none; border-right: none; border-left: none; border-image: initial; background: none; cursor: pointer; font-size: 14px; font-weight: 600; color: var(--muted); border-bottom: 2px solid transparent; white-space: nowrap;">因子实战库</button></div><div><div id="tab-ov" class="anim-fade-in-up"><div class="d2-sec"><h3>决策链数据覆盖</h3><div class="d2-hint">13/13 环节数据已到 2026-09-30 · 无断链<br><span style="color:#4ade80">13 个环节均无需补数据</span></div><div class="d2-row"><span class="m">观察池</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">moneyflow</span> <span class="d2-b k">lhb</span> <span class="d2-b k">margin</span> <span class="d2-b k">finance</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">观察池是"日线+估值+资金/两融/龙虎榜"的派生结果；原始数据断了先从这些域补</div></details></div></div><div class="d2-row"><span class="m">新择时</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">index_market</span> <span class="d2-b k">macro</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span></div><div class="d2-row"><span class="m">今日信号</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">moneyflow</span> <span class="d2-b k">sector</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span></div><div class="d2-row"><span class="m">竞价信号</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">auction</span> <span class="d2-b k">auction_raw</span> <span class="d2-b k">minute_bar</span> <span class="d2-b k">tick</span></span><span class="a"><span class="d2-b g">可直补</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note"><em>★</em>2026-10-01 查明：这里长期滞后**不是上游没数据**，而是"有源无管道"—— 供应商 1 分钟源停更后，DSHQuant 已有 auction_sina_backfill.py（新浪 1 分钟，实测可用且到 最新交易日），但它不在任何 pipeline 里。现在 auction 域把它接上，本软件可直接补该环节。</div></details></div></div><div class="d2-row"><span class="m">机会池</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">finance</span> <span class="d2-b k">moneyflow</span> <span class="d2-b k">sector</span> <span class="d2-b k">lhb</span> <span class="d2-b k">margin</span> <span class="d2-b k">holder</span> <span class="d2-b k">dividend</span> <span class="d2-b k">event</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">消费域最多的一环；因子越多，缺一个域就可能整体降级</div></details></div></div><div class="d2-row"><span class="m">Pitch 长线</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">finance</span> <span class="d2-b k">valuation</span> <span class="d2-b k">sector</span> <span class="d2-b k">event</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span></div><div class="d2-row"><span class="m">Pitch 短线</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">minute_bar</span> <span class="d2-b k">tick</span> <span class="d2-b k">moneyflow</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">短线最依赖分钟/逐笔；分钟域不可用时它会退化到日线口径</div></details></div></div><div class="d2-row"><span class="m">持仓</span><span class="s" style="color:var(--green)">✔ 到 2026-10-03</span><span class="t">2026-10-03</span><span class="x"><span class="d2-b k">position_mark</span> <span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">index_market</span></span><span class="a"><span class="d2-b g">可直补</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">持仓 6 只，盯市/风控数据至 2026-10-03（组合快照为成交驱动，末次成交 2026-09-16）
+组合快照只在买卖时写，停在最后一次成交日属正常；判"跟不跟得上"要看盯市数据。 盯市产物由 risk/position_monitor.py 生成；缺价时可用 position_mark 域（腾讯日线 + position_monitor 同一套公式）直接补出 report/position_risk_&lt;ts&gt;.json → 因此本环节是 direct（本软件可直接补）。</div></details></div></div><div class="d2-row"><span class="m">止盈引擎</span><span class="s" style="color:var(--green)">✔ 到 2026-10-03</span><span class="t">2026-10-03</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">minute_bar</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">文件内无数据日期字段，链上 date=2026-10-03 为**生成时刻**而非数据日期（数据基准 latest_td=2026-09-30）</div></details></div></div><div class="d2-row"><span class="m">风控</span><span class="s" style="color:var(--green)">✔ 到 2026-10-03</span><span class="t">2026-10-03</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">valuation</span> <span class="d2-b k">static_basic</span> <span class="d2-b k">finance</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">文件内无数据日期字段，链上 date=2026-10-03 为**生成时刻**而非数据日期（数据基准 latest_td=2026-09-30）
+ST 名单/退市状态来自 static_basic 域；缺了会把风险等级判错</div></details></div></div><div class="d2-row"><span class="m">分钟数据</span><span class="s" style="color:var(--green)">✔ 到 2026-09-30</span><span class="t">2026-09-30</span><span class="x"><span class="d2-b k">minute_bar</span> <span class="d2-b k">tick</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">5m因子至2026-09-30（当日✓）；1m因子至2026-09-30（当日）
+DSHQuant 侧靠 7z/TDX 落地；数据源软件侧有腾讯 m1/m5 与逐笔，可作源头替代</div></details></div></div><div class="d2-row"><span class="m">远期池</span><span class="s" style="color:var(--green)">✔ 到 2026-10-03</span><span class="t">2026-10-03</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">index_market</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">文件内无数据日期字段，链上 date=2026-10-03 为**生成时刻**而非数据日期（数据基准 latest_td=2026-09-30）
+T+1/T+5/T+20 收益计算依赖日线与指数基准</div></details></div></div><div class="d2-row"><span class="m">实盘裁决</span><span class="s" style="color:var(--green)">✔ 到 2026-10-03</span><span class="t">2026-10-03</span><span class="x"><span class="d2-b k">daily_bar</span> <span class="d2-b k">index_market</span></span><span class="a"><span class="d2-b grey">派生（先补上游域）</span></span><div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">无降权类型</div></details></div></div></div><div class="d2-sec"><h3>需要动手</h3><div class="mini" style="opacity:.7;margin-bottom:4px">共 <b>16</b> 项（38 个数据域） · 「尚未接入」指 DSHQant 侧无资产/脚本/接口；若数据源软件有对应适配器，仍可用右侧按钮拉数</div><div class="d2-row"><span class="m">集合竞价原始过程 <span class="d2-id">auction_raw</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 01:24:19</span><span class="a"><button class="d2-mini-btn" data-dom="auction_raw">更新该域</button></span></div><div class="d2-row"><span class="m">可转债 <span class="d2-id">bond</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:15:45</span><span class="a"><button class="d2-mini-btn" data-dom="bond">更新该域</button></span></div><div class="d2-row"><span class="m">港股行情 <span class="d2-id">hk_bar</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-02 08:18:53</span><span class="a"><button class="d2-mini-btn" data-dom="hk_bar">更新该域</button></span></div><div class="d2-row"><span class="m">港股分时 <span class="d2-id">hk_minute</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 21:42:27</span><span class="a"><button class="d2-mini-btn" data-dom="hk_minute">更新该域</button></span></div><div class="d2-row"><span class="m">美股分时 <span class="d2-id">us_minute</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 21:42:27</span><span class="a"><button class="d2-mini-btn" data-dom="us_minute">更新该域</button></span></div><div class="d2-row"><span class="m">人民币汇率 <span class="d2-id">fx</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-02 07:50:38</span><span class="a"><button class="d2-mini-btn" data-dom="fx">更新该域</button></span></div><div class="d2-row"><span class="m">公告 <span class="d2-id">announcement</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 19:19:07</span><span class="a"><button class="d2-mini-btn" data-dom="announcement">更新该域</button></span></div><div class="d2-row"><span class="m">市场情绪/打板 <span class="d2-id">sentiment</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 00:31:00</span><span class="a"><button class="d2-mini-btn" data-dom="sentiment">更新该域</button></span></div><div class="d2-row"><span class="m">指数成分与权重 <span class="d2-id">index_constituents</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:15:31</span><span class="a"><button class="d2-mini-btn" data-dom="index_constituents">更新该域</button></span></div><div class="d2-row"><span class="m">基金净值 <span class="d2-id">fund_nav</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:15:31</span><span class="a"><button class="d2-mini-btn" data-dom="fund_nav">更新该域</button></span></div><div class="d2-row"><span class="m">基金持仓结构 <span class="d2-id">fund_holdings</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:15:31</span><span class="a"><button class="d2-mini-btn" data-dom="fund_holdings">更新该域</button></span></div><div class="d2-row"><span class="m">全市场单季业绩 <span class="d2-id">finance_performance</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:15:31</span><span class="a"><button class="d2-mini-btn" data-dom="finance_performance">更新该域</button></span></div><div class="d2-row"><span class="m">期权与期货 <span class="d2-id">option_future</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="a"><span class="d2-b grey" title="本次运行写入 0 行；是否正常由后端三态判定（no_op 会单列）">本次 0 行</span></span><span class="x">上次成功 2026-10-04 00:18:18</span><span class="a"><button class="d2-mini-btn" data-dom="option_future">更新该域</button></span></div><div class="d2-row"><span class="m">批量实时快照 <span class="d2-id">quote_snapshot</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 22:57:20</span><span class="a"><button class="d2-mini-btn" data-dom="quote_snapshot">更新该域</button></span></div><div class="d2-row"><span class="m">五档盘口 <span class="d2-id">orderbook</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 23:25:32</span><span class="a"><button class="d2-mini-btn" data-dom="orderbook">更新该域</button></span></div><div class="d2-row"><span class="m">问财选股（自然语言） <span class="d2-id">wencai</span></span><span class="s" style="color:#71717a">DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）</span><span class="x">上次成功 2026-10-03 23:54:29</span><span class="a"><button class="d2-mini-btn" data-dom="wencai">更新该域</button></span></div></div></div></div></div>
+  </div>
+
+  <div class="mini" style="text-align:center;margin-top:18px;opacity:.7"><span class="dsq-brand">Deepseek HARNESS Quant</span><span style="color:var(--muted)"> · 作者：LW </span><span style="display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;border-radius:50%;background:#2a2a30;border:1px solid #3a3a44;box-shadow:0 2px 6px rgba(0,0,0,.5)"><svg class="cat-stroll" width="22" height="22" viewBox="0 0 24 24" fill="none"><path class="cat-tail" d="M14.5 17.5c3.2.6 5.2-1.2 5.6-3.8" stroke="#111" stroke-width="2.4" stroke-linecap="round" fill="none"></path><path d="M7.4 6.8L6 2.8l3.6 2.6M16.6 6.8L18 2.8l-3.6 2.6" fill="#111" stroke="#111" stroke-width="1"></path><circle cx="10.5" cy="9.5" r="4.4" fill="#111"></circle><ellipse cx="11" cy="16" rx="6" ry="4.4" fill="#111"></ellipse><circle cx="8.8" cy="9.2" r="0.9" fill="#4ade80"></circle><circle cx="12.2" cy="9.2" r="0.9" fill="#4ade80"></circle><path d="M5.8 10.2h-2.6M6.4 11.6L4 12.8M18.2 10.2h-2.6M17.6 11.6l2.4 1.2" stroke="#555" stroke-width="0.7" stroke-linecap="round"></path></svg></span><span style="opacity:.5"> · 数据底座 unified.db · 因子实测影响 Pitch 优先级</span></div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/search.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script src="/v2/components/tabs.js"></script>
+<script>
+(function () {
+  LW.sidebar.render('sidebar', {active: 'data'});
+  var R = LW.render;
+
+  /* ═══════════════════ 状态 ═══════════════════
+     S.x === null → 还没回来（加载中）；S.err.x 非空 → 接口失败/超时（**不能说健康**）；
+     S.x 非 null → 已就绪，一切判断都从数据推导（前端零硬编码业务口径）。 */
+  var S = { list: null, status: null, cov: null, assets: null, view: null,
+            err: { list: '', status: '', cov: '', assets: '', view: '' } };
+  var T = null;                       // LW.tabs 实例
+  var F = { catQ: '', catRun: 'all', catSem: 'all', invQ: '', invTier: 'real' };
+
+  function el(id) { return document.getElementById(id); }
+  function esc(v) { return R.esc(R._f(v, '')); }
+  function s(v) { return R._f(v, '—'); }
+  function nm(v) { return (v == null || v === '' || isNaN(v)) ? '—' : Number(v).toLocaleString('en-US'); }
+  function ts(v) { return v ? String(v).slice(0, 19) : '—'; }
+  function ts16(v) { return v ? String(v).slice(5, 16) : '—'; }
+  function pv(v, d) { return (v != null && !isNaN(v)) ? (v * 100).toFixed(d == null ? 1 : d) + '%' : '—'; }
+  /* 数字格式化：非数字字符串（'N/A' / '' ）一律 '—'，绝不印 NaN 或静默印 0 */
+  function fx(v, d) { return (v != null && v !== '' && !isNaN(v)) ? Number(v).toFixed(d) : '—'; }
+  function rc(v) {
+    return (v != null && !isNaN(v))
+      ? '<b style="color:' + R.color(v) + '">' + (v > 0 ? '+' : '') + (v * 100).toFixed(2) + '%</b>'
+      : '<span style="opacity:.35">—</span>';
+  }
+  function idxBy(arr, key) { var m = {}; (arr || []).forEach(function (x) { m[x[key]] = x; }); return m; }
+  function noteHtml(txt) {
+    var t0 = esc(txt);
+    if (!t0) return '';
+    return t0.replace(/★+/g, function (m) { return '<em>' + m + '</em>'; });
+  }
+  /* 按列名取下标（接口下发了 columns 就用名字，没下发才退回位置下标）——
+     中间插一列时不会把 t5_avg 标成 "T+1 平均" 而毫无察觉 */
+  function ci(tbl, name, fallback) {
+    var cols = (tbl && tbl.columns) || [];
+    var i = cols.indexOf(name);
+    return i >= 0 ? i : fallback;
+  }
+  function errLine(what, e) {
+    return '<div class="d2-empty" style="color:#f87171">' + esc(what) + '接口不可用：' + esc(String(e || '未知错误')) +
+      '（页面不会用旧值或默认值代替；刷新可重试）</div>';
+  }
+
+  /* ═══════════════════ 口径推导（不写死任何域） ═══════════════════ */
+
+  /* 运行态：接口的 status / empty / no_op / error 归一成「看得懂的一档」。
+     ★ 与「跟上/没跟上」是**两根轴**，分开显示才不会把"今天跑成功但上游没新数据"
+     说成失败，也不会把"慢了一天"说成失败。
+     ★ 后端三态（含 no_op）是权威——本函数不根据 rows 自行改判，只如实呈现。
+     ★ 2026-10-03：新增「上游按规矩没数据」一档。后端 `explained=true` 表示**休市/尚未发布**
+     （实测国庆期间 option_future 的官方来源回报「SHFE 20261003 没有数据：非交易日、尚未发布」）
+     —— 这是正常结果，不该跟"接口坏了"共用红色「空响应」。注意它**只对后端明确标注的**生效：
+     含糊的「源无数据」（如 moneyflow 把东财连接失败吞成空）仍是红色空响应，不会被洗白。 */
+  function runState(f) {
+    if (!f) return { t: '未知', c: 'grey', dot: '' };
+    if (f.status === 'never') return { t: '未更新', c: 'grey', dot: '' };
+    if (f.status === 'failed' || f.error) return { t: '失败', c: 'r', dot: 'bad' };
+    if (f.explained && (f.empty || f.no_op)) return { t: '无新增（预期）', c: 'grey', dot: '' };
+    if (f.empty) return { t: '空响应', c: 'r', dot: 'bad' };
+    if (f.no_op) return { t: '无产出', c: 'y', dot: 'warn' };
+    if (f.status === 'degraded') return { t: '降级', c: 'y', dot: 'warn' };
+    return { t: '正常', c: 'g', dot: 'ok' };
+  }
+  /* 时效态：相对**最新交易日**判（节假日/周末不该飘红），没有记录就是"未知"而不是"跟上" */
+  function freshState(f) {
+    if (!f || !f.last_success) return { t: '未知（无成功记录）', c: 'grey' };
+    if (f.stale) return { t: '滞后 ' + s(f.age_days) + ' 天', c: 'y' };
+    return { t: '未滞后（阈值 ' + s(f.freshness_days) + ' 天）', c: 'g' };
+  }
+  /* 本次 0 行：事实陈述，不改判后端结论（无产出由后端标 no_op；0 行也可能是节假日正常） */
+  function zeroRow(f) { return !!f && f.rows === 0 && f.last_success; }
+
+  /* 回补语义（CNEquity 的 fetch_semantics）：载荷里**没有**这个字段，本页是从各域自己的
+     口径说明里读关键词。因此只给两个诚实档位——能读出"快照/不可回补"就标出来，
+     读不出就明说"未标注"，**绝不用"没有说明"当成"可以回补"**。 */
+  var SNAP_RE = /(不提供历史序列|不保留长历史|无法回补|无源可补|无法自建|只能向前累积|只能往前累积|只能按日累积|漏一天即永久缺口|不提供历史回补|只给最近|快照类|不提供长历史|只收最近|无法补)/;
+  function semantics(d) {
+    var n = String(d.notes || '');
+    if (!n.trim()) return 'unknown';
+    return SNAP_RE.test(n) ? 'snap' : 'unknown';
+  }
+  var SEM_TXT = { snap: '仅快照累积 · 漏一天即永久缺口', unknown: '回补语义未标注' };
+  function semBadge(d) {
+    var k = semantics(d);
+    return '<span class="d2-b ' + (k === 'snap' ? 'y' : 'grey') +
+      '" title="依据：该域口径说明的关键词。载荷无 fetch_semantics 字段，读不出就标未标注——不猜。">' + SEM_TXT[k] + '</span>';
+  }
+  /* 缺口域 = 零资产 · 零写入脚本 · 零消费接口（三个条件都判，与行内文案一致） */
+  function isGap(d) {
+    return !(d.assets || []).length && !(d.writers || []).length && !(d.api_readers || []).length;
+  }
+
+  /* 「需要动手」的唯一判据（总览与目录筛选共用——两套判据必然互相打架） */
+  function issueOf(d, f) {
+    if (isGap(d)) return { why: 'DSHQant 侧尚未接入（零资产 · 零写入脚本 · 零消费接口）', lvl: 'grey' };
+    if (!f) return null;                                   // 状态未就绪由调用方统一说明
+    if (f.status === 'failed' || f.error) return { why: '更新失败：' + (f.error || f.message || '—'), lvl: 'r' };
+    /* ★上游按规矩没数据（休市/尚未发布）不是"要动手的事"，不进待办清单——否则长假里
+       每个交易类域都会挂一条假待办。事实仍在卡片里显示（无新增（非交易日/尚未发布））。 */
+    if (f.explained && (f.empty || f.no_op)) return null;
+    if (f.empty) return { why: '空响应：连上了但没有数据（回填会静默截断）', lvl: 'r' };
+    if (f.no_op) return { why: '主脚本无产出：' + (f.message || '—'), lvl: 'y' };
+    if (!f.last_success || f.status === 'never') return { why: '从未更新', lvl: 'grey' };
+    if (f.stale) return { why: '滞后 ' + s(f.age_days) + ' 天（' + runState(f).t + '）· 阈值 ' + s(d.freshness_days) + ' 天', lvl: 'y' };
+    return null;
+  }
+
+  /* ═══════════════════ 取数（带真实超时——api.js 的 opts.timeout 不生效） ═══════════════════ */
+  function getJson(url, ms) {
+    return new Promise(function (resolve, reject) {
+      var done = false;
+      var t = setTimeout(function () {
+        if (!done) { done = true; reject(new Error('无响应超过 ' + Math.round(ms / 1000) + 's')); }
+      }, ms || 20000);
+      LW.api.get(url).then(function (d) {
+        if (!done) { done = true; clearTimeout(t); resolve(d); }
+      }, function (e) {
+        if (!done) { done = true; clearTimeout(t); reject(e); }
+      });
+    });
+  }
+  function load(key, url, ms, after) {
+    getJson(url, ms).then(function (d) {
+      S[key] = d || {}; S.err[key] = '';
+      refresh(after);
+    }).catch(function (e) {
+      S[key] = null; S.err[key] = String(e && e.message || e);
+      refresh(after);
+    });
+  }
+  function refresh(after) {
+    renderChips(); renderKpi();
+    if (after) after();
+    safeReload();
+  }
+
+  /* ═══════════════════ 一键更新（全站唯一入口） ═══════════════════ */
+  var pollTimer = null;
+  var pollFails = 0;
+  var alertMsg = null;
+  var pendingTrigger = false;      // 本次点击触发的更新是否还在途（决定状态点：运行中 / 已失败）
+  function dsBtn(txt, dis) { var b = el('ds-update-btn'); if (b) { b.textContent = txt; b.disabled = !!dis; } }
+  /* 判断「这次触发到底跑没跑」必须比对运行记录本身，不能只看 last_run.ok：
+     后端在并发锁/刚触发过时会**拒绝**启动，此时 last_run 仍是上一次成功那笔（ok=true），
+     照抄就会把"没跑"报成"完成"。 */
+  function lastRunTs() { return (S.status && S.status.last_run && S.status.last_run.ts) || null; }
+
+  function doUpdate(only, onDone) {
+    var before = lastRunTs();
+    dsBtn('启动中…', true);
+    LW.api.post('/api/datasource/update', only && only.length ? { only: only } : {}).then(function (r) {
+      if (!r || r.ok === false) {
+        alertMsg = (r && r.reason) || '触发失败';
+        renderChips();
+        dsBtn('一键更新数据', false);
+        if (onDone) onDone(false);
+      } else {
+        pendingTrigger = true;
+        renderChips('更新已启动…');
+        dsBtn('更新中…', true);
+        pollStatus(onDone, before);
+      }
+    }).catch(function (e) {
+      dsBtn('一键更新数据', false);
+      alertMsg = '触发失败：' + e;
+      renderChips();
+      if (onDone) onDone(false);
+    });
+  }
+
+  function pollStatus(onDone, before) {
+    clearTimeout(pollTimer);
+    LW.api.get('/api/datasource/status', { bypass: true }).then(function (st) {
+      pollFails = 0;
+      S.status = st || S.status;
+      S.err.status = '';
+      renderChips(); renderKpi();
+      if (st && st.running) {
+        dsBtn('更新中…', true);
+        if (T) T.reload();                     // 更新中只在"当前 Tab"刷新，由 safeReload 兜输入焦点
+        pollTimer = setTimeout(function () { pollStatus(onDone, before); }, 3000);
+      } else {
+        dsBtn('一键更新数据', false);
+        pendingTrigger = false;
+        var now = lastRunTs();
+        var fresh = !!now && now !== before;          // 出现了**新的**运行记录才算这次跑过
+        var okk = fresh && !(st && st.last_run && st.last_run.ok === false);
+        alertMsg = fresh
+          ? (okk ? null : '本次更新失败：' + (((st || {}).last_run || {}).note || '见更新日志'))
+          : '未产生新的运行记录（后端拒绝了触发：并发锁 / 刚触发过 / 未启动），这不是"完成"';
+        renderChips(); renderKpi(); safeReload(true);
+        if (onDone) onDone(okk);
+      }
+    }).catch(function () {
+      // 状态接口连续失败不再无限轮询（一个挂掉的接口不该被每 8 秒敲一次）
+      pollFails++;
+      if (pollFails >= 8) {
+        dsBtn('一键更新数据', false);
+        pendingTrigger = false;
+        alertMsg = '状态接口连续 ' + pollFails + ' 次不可用，已停止轮询';
+        renderChips();
+        if (onDone) onDone(false);
+        return;
+      }
+      pollTimer = setTimeout(function () { pollStatus(onDone, before); }, 8000);
+    });
+  }
+
+  function bindUpdateBtn() {
+    var b = el('ds-update-btn');
+    if (!b) return;
+    b.addEventListener('click', function () { doUpdate(null, null); });
+  }
+
+  /* ═══════════════════ 顶部芯片条 + KPI ═══════════════════ */
+
+  /* 两根轴各自独立统计：fresh + stale + never === total（口径不自洽的数字比没有数字更糟）。
+     ready=false（状态接口没就绪）时不要编造任何健康数字。 */
+  function counts() {
+    var c = { ready: S.status !== null, total: 0, ok: 0, degraded: 0, failed: 0, never: 0,
+              empty: 0, noop: 0, stale: 0, fresh: 0, zero: 0, nonew: 0 };
+    if (!c.ready) return c;
+    ((S.status && S.status.freshness) || []).forEach(function (f) {
+      c.total++;
+      if (zeroRow(f)) c.zero++;
+      if (!f.last_success || f.status === 'never') { c.never++; return; }
+      if (f.stale) c.stale++; else c.fresh++;
+      if (f.status === 'failed' || f.error) { c.failed++; return; }
+      /* ★上游按规矩没数据（休市/尚未发布）：既不是空响应（红）也不是无产出（黄），
+         单列一档，且**不进任何告警计数**——否则长假里每个交易类域都会把顶部芯片点红。 */
+      if (f.explained && (f.empty || f.no_op)) { c.nonew++; return; }
+      if (f.empty) { c.empty++; return; }
+      if (f.no_op) { c.noop++; }
+      else if (f.status === 'degraded') { c.degraded++; }
+      else { c.ok++; }
+    });
+    return c;
+  }
+
+  function renderChips(override) {
+    var box = el('chip-bar');
+    if (!box) return;
+    var st = S.status || {};
+    var c = counts();
+    var domN = S.list ? ((S.list.domains || []).length) : null;
+    var ch = [];
+
+    /* ① 数据源软件：状态点与文字必须同源（否则会出现"红点 + 就绪"） */
+    var lastOk = (st.last_run && st.last_run.ok === false) ? false : true;
+    var dotCls = pendingTrigger ? 'run'
+      : ((alertMsg || override) ? 'bad'
+      : (S.err.status ? 'bad'
+      : (st.available === false ? 'bad' : (st.running ? 'run' : (lastOk ? 'ok' : 'bad')))));
+    var swTxt = S.err.status ? '<b>状态接口不可用</b>'
+      : (st.available === false ? '<b>不可用</b>'
+      : (pendingTrigger || st.running ? '<b>更新中</b>'
+      : (lastOk ? '<b>就绪</b>' : '<b>上次更新失败</b>')));
+    ch.push('<span class="d2-chip"><span class="d2-dot ' + dotCls + '"></span>数据源软件 ' + swTxt + '</span>');
+
+    ch.push('<span class="d2-chip">最新交易日 <b>' + esc((S.cov && S.cov.latest_td) || '—') + '</b></span>');
+
+    /* ② 数据域：数量以 list 为准（list 才有全域清单），健康分布以 status 为准 */
+    if (domN == null) {
+      ch.push('<span class="d2-chip ' + (S.err.list ? 'bad' : '') + '">数据域 <b>' + (S.err.list ? '清单不可用' : '…') + '</b></span>');
+    } else if (!c.ready) {
+      ch.push('<span class="d2-chip ' + (S.err.status ? 'bad' : '') + '">数据域 <b>' + domN + '</b> · 状态' +
+        (S.err.status ? '<b>不可用</b>' : '…') + '</span>');
+    } else {
+      ch.push('<span class="d2-chip ' + (c.failed || c.empty ? 'bad' : (c.degraded || c.stale || c.noop ? 'warn' : 'ok')) + '">数据域 <b>' + c.total + '</b> · 正常 ' + c.ok +
+        (c.degraded ? ' / 降级 ' + c.degraded : '') +
+        (c.noop ? ' / 无产出 ' + c.noop : '') +
+        (c.empty ? ' / 空响应 ' + c.empty : '') +
+        (c.failed ? ' / 失败 ' + c.failed : '') +
+        (c.nonew ? ' / 无新增(预期) ' + c.nonew : '') +
+        (c.never ? ' / 未更新 ' + c.never : '') + '</span>');
+    }
+
+    /* ③ 时效：状态没就绪就是"未知"，不写成绿色的 0/0 */
+    if (!c.ready) {
+      ch.push('<span class="d2-chip ' + (S.err.status ? 'bad' : '') + '">跟上最新交易日 <b>' +
+        (S.err.status ? '状态不可用' : '…') + '</b></span>');
+    } else {
+      ch.push('<span class="d2-chip ' + (c.stale ? 'warn' : 'ok') + '">跟上最新交易日 <b>' + c.fresh + '/' + c.total + '</b></span>');
+    }
+    if (c.ready && c.zero) ch.push('<span class="d2-chip">本次 0 行 <b>' + c.zero + '</b> 域</span>');
+
+    /* ④ 上次更新：把 only/full/steps 说清楚——单域更新与全量更新不能长得一样 */
+    var lr = st.last_run || {};
+    ch.push('<span class="d2-chip">上次更新 <b>' + (lr.finished ? esc(ts16(lr.finished)) : '从未运行') + '</b>' +
+      (lr.only && lr.only.length ? ' · 仅 ' + esc(lr.only.join(',')) : (lr.ts ? ' · 全量' : '')) +
+      (lr.ts ? ' · 成功 ' + (lr.steps_ok || 0) + ' / 降级 ' + (lr.steps_degraded || 0) + ' / 失败 ' + (lr.steps_failed || 0) +
+        '（' + (lr.steps_total || 0) + ' 步）' : '') + '</span>');
+
+    if (S.cov && S.cov.chain_summary) ch.push('<span class="d2-chip">决策链 <b>' + esc(S.cov.chain_summary.split(' · ')[0]) + '</b></span>');
+    if (override || alertMsg) ch.push('<span class="d2-chip bad"><b>' + esc(override || alertMsg) + '</b></span>');
+    box.innerHTML = ch.join('');
+  }
+
+  function kpiHtml(lb, val, dt, warn) {
+    return '<div class="kp"><div class="lb">' + lb + '</div>' +
+      '<div class="vl"' + (warn ? ' style="color:' + warn + '"' : '') + '>' + val + '</div>' +
+      '<div class="dt">' + dt + '</div></div>';
+  }
+
+  function renderKpi() {
+    var box = el('kpi-box');
+    if (!box) return;
+    var c = counts();
+    var doms = (S.list && S.list.domains) || [];
+    var domN = S.list ? doms.length : null;
+    var gaps = doms.filter(isGap).length;
+    var srcs = (S.list && S.list.sources) || [];
+    var needCred = srcs.filter(function (x) { return (x.requires || []).length; }).length;
+    var cov = S.cov;
+    var nodes = (cov && cov.coverage) || [];
+    var okNodes = nodes.filter(function (n) { return n.live_ok; }).length;
+
+    box.innerHTML =
+      kpiHtml('数据域', domN == null ? '—' : String(domN),
+        !c.ready ? ('状态分布' + (S.err.status ? '不可用' : '加载中…'))
+                 : ('正常 <b>' + c.ok + '</b> · 降级 <b>' + c.degraded + '</b>' + (c.never ? ' · 未更新 <b>' + c.never + '</b>' : '')),
+        (c.ready && (c.failed || c.empty)) ? 'var(--red)' : '') +
+      kpiHtml('时效', c.ready ? (c.fresh + '/' + c.total) : '—',
+        c.ready ? ('未滞后 · 最新交易日 <b>' + esc((cov && cov.latest_td) || '—') + '</b>') : '状态接口未就绪，不判定',
+        (c.ready && c.stale) ? '#f2c94c' : '') +
+      kpiHtml('缺口与过期', S.list ? String(gaps) : '—',
+        S.list ? ('零资产零写入 <b>' + gaps + '</b> 域（DSHQant 侧未接入 · 软件侧独有）' + (c.ready ? ' · 滞后 <b>' + c.stale + '</b> 域' : ' · 滞后未知')) : '清单未就绪',
+        /* ★2026-10-03：**未接入 ≠ 出问题**。这 16 个域是「数据源软件」侧独有（bond/hk_bar/fx/…），
+           它们本来就不在 DSHQuant 侧登记 assets/writers/readers，属**设计边界**而非故障；
+           过去只要 gaps>0 就整格染黄，让人以为页面上挂着 16 个告警。现在只有**真滞后**（c.stale）
+           才染黄，未接入只如实陈述、不报警。 */
+        (c.ready && c.stale) ? '#f2c94c' : '') +
+      kpiHtml('决策链', nodes.length ? (okNodes + '/' + nodes.length) : '—',
+        cov ? esc(cov.chain_summary || '—') : (S.err.cov ? '接口不可用' : '加载中…'),
+        (nodes.length && okNodes < nodes.length) ? '#f2c94c' : '') +
+      kpiHtml('数据源', srcs.length ? String(srcs.length) : '—',
+        srcs.length ? ('需自备凭据 <b>' + needCred + '</b> · 已停用 <b>' + srcs.filter(function (x) { return x.enabled === false; }).length + '</b>') : '清单未就绪', '');
+
+    // 数字滚动只对纯数字生效（"13/28" 这类复合值会被 countUp 拆错符号 → 静态显示）
+    box.querySelectorAll('.kp').forEach(function (k) {
+      var v = k.querySelector('.vl');
+      if (v && /^\d+(\.\d+)?$/.test(v.textContent)) R.countUp(v, v.textContent, { duration: 900 });
+    });
+  }
+
+  /* ═══════════════════ Tab 1 · 总览 ═══════════════════ */
+
+  function renderOverview(box) {
+    var out = '';
+
+    /* —— 决策链 × 数据域 互补视图（原只在门户出现；数据页才是它的主场）—— */
+    out += '<div class="d2-sec"><h3>决策链数据覆盖</h3>';
+    var cov = S.cov;
+    if (S.err.cov) {
+      out += errLine('决策链覆盖', S.err.cov);
+    } else if (!cov) {
+      out += '<div class="d2-empty">互补视图加载中…（该接口较慢，约 10~40s）</div>';
+    } else if (cov.available === false) {
+      out += '<div class="d2-empty" style="color:#f87171">数据源软件不可用' +
+        (cov.reason || cov.error ? '：' + esc(cov.reason || cov.error) : '（接口返回 available=false，未给原因）') + '</div>';
+    } else if (cov.chain_available === false) {
+      out += '<div class="d2-empty" style="color:#f87171">决策链不可用（chain_available=false）——检查数据源软件的 chain_map.yaml 与链环节产物</div>';
+    } else if (!((cov.coverage || []).length)) {
+      out += '<div class="d2-empty">接口返回空环节清单——检查数据源软件的 config/chain_map.yaml</div>';
+    } else {
+      var nodes = cov.coverage || [];
+      var plan = cov.plan || {};
+      var pdom = plan.domains || [];
+      out += '<div class="d2-hint">' + esc(cov.chain_summary || '') +
+        (pdom.length ? '<br><span style="color:#f2c94c">待补 ' + ((plan.detail || []).length) + ' 环节 → 建议更新数据域：' + esc(pdom.join(', ')) + '</span>'
+                     : '<br><span style="color:#4ade80">' + nodes.length + ' 个环节均无需补数据</span>') +
+        (plan.unfixable && plan.unfixable.length ? '<br><span style="color:#71717a">上游受限、补不了：' + esc(plan.unfixable.join(', ')) + '</span>' : '') +
+        '</div>';
+      if (pdom.length) {
+        out += '<div class="d2-tools"><button class="d2-mini-btn" id="d2-fixgap">按缺口更新（' + pdom.length + ' 个域）</button>' +
+          '<span class="mini" id="d2-fixmsg" style="opacity:.7"></span></div>';
+      }
+      out += nodes.map(function (n) {
+        var ok = !!n.live_ok;
+        var stateTxt = ok ? ('到 ' + esc(s(n.live_date))) : esc(s(n.live_state || '滞后'));
+        var fx = n.fixable === 'direct' ? '<span class="d2-b g">可直补</span>'
+               : (n.fixable === 'derived' ? '<span class="d2-b grey">派生（先补上游域）</span>'
+               : (n.fixable ? '<span class="d2-b y">' + esc(n.fixable) + '</span>' : ''));
+        return '<div class="d2-row">' +
+          '<span class="m">' + esc(n.node) + '</span>' +
+          '<span class="s" style="color:' + (ok ? 'var(--green)' : '#f2c94c') + '">' + (ok ? '✔ ' : '⚠ ') + stateTxt + '</span>' +
+          '<span class="t">' + esc(s(n.live_date)) + '</span>' +
+          '<span class="x">' + (n.domains || []).map(function (d) { return '<span class="d2-b k">' + esc(d) + '</span>'; }).join(' ') + '</span>' +
+          '<span class="a">' + fx + '</span>' +
+          (n.live_note || n.note ? '<div style="flex-basis:100%"><details class="d2-det"><summary>说明</summary><div class="d2-note">' +
+            noteHtml([n.live_note, n.note].filter(Boolean).join('\n')) + '</div></details></div>' : '') +
+          '</div>';
+      }).join('');
+    }
+    out += '</div>';
+
+    /* —— 需要动手：把三根轴（没跟上 / 没产出 / 没接入）平铺成行动清单 —— */
+    out += '<div class="d2-sec"><h3>需要动手</h3>';
+    if (S.err.list) {
+      out += errLine('数据域清单', S.err.list);
+    } else if (!S.list) {
+      out += '<div class="d2-empty">数据域清单加载中…</div>';
+    } else if (S.err.status) {
+      out += errLine('数据域状态', S.err.status) +
+        '<div class="d2-empty">状态接口不可用时，本页<b>不判定</b>任何域"是否跟上/是否失败"——避免把"没读到"显示成"没问题"。</div>';
+    } else if (S.status === null) {
+      out += '<div class="d2-empty">数据域状态加载中…</div>';
+    } else {
+      var doms = S.list.domains || [];
+      var fs = idxBy((S.status && S.status.freshness) || [], 'domain');
+      var updatable = updatableDomains();
+      var attn = [];
+      doms.forEach(function (d) {
+        var iss = issueOf(d, fs[d.id]);
+        if (iss) attn.push({ d: d, f: fs[d.id], why: iss.why, lvl: iss.lvl });
+      });
+      out += '<div class="mini" style="opacity:.7;margin-bottom:4px">共 <b>' + attn.length + '</b> 项（' + doms.length + ' 个数据域）' +
+        ' · 「尚未接入」指 DSHQant 侧无资产/脚本/接口；若数据源软件有对应适配器，仍可用右侧按钮拉数</div>';
+      out += attn.length ? attn.map(function (a) {
+        var can = updatable[a.d.id];
+        return '<div class="d2-row">' +
+          '<span class="m">' + esc(a.d.name) + ' <span class="d2-id">' + esc(a.d.id) + '</span></span>' +
+          '<span class="s" style="color:' + (a.lvl === 'r' ? 'var(--red)' : a.lvl === 'y' ? '#f2c94c' : '#71717a') + '">' + esc(a.why) + '</span>' +
+          (zeroRow(a.f) ? '<span class="a"><span class="d2-b grey" title="本次运行写入 0 行；是否正常由后端三态判定（no_op 会单列）">本次 0 行</span></span>' : '') +
+          '<span class="x">' + (a.f && a.f.last_success ? '上次成功 ' + esc(ts(a.f.last_success)) : '') + '</span>' +
+          '<span class="a">' + (can ? '<button class="d2-mini-btn" data-dom="' + esc(a.d.id) + '">更新该域</button>' : '') + '</span>' +
+          '</div>';
+      }).join('') : '<div class="d2-empty" style="color:var(--green)">全部数据域都跟上了最新交易日 ✔</div>';
+    }
+    out += '</div>';
+
+    box.innerHTML = out;
+
+    box.querySelectorAll('button[data-dom]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        b.disabled = true; b.textContent = '更新中…';
+        doUpdate([b.getAttribute('data-dom')], function (okk) { b.textContent = okk ? '完成' : '失败'; b.disabled = okk; });
+      });
+    });
+    var fb = el('d2-fixgap');
+    if (fb) fb.addEventListener('click', function () {
+      var plan = (cov && cov.plan) || {};
+      fb.disabled = true; fb.textContent = '更新中…';
+      var msg = el('d2-fixmsg');
+      if (msg) msg.textContent = (plan.domains || []).join(', ');
+      doUpdate(plan.domains || [], function (okk) {
+        fb.textContent = okk ? '完成' : '失败'; fb.disabled = okk;
+        if (!okk) return;
+        getJson('/api/datasource/chain_coverage', 60000).then(function (c) {
+          S.cov = c; S.err.cov = ''; safeReload(true);
+        }).catch(function () {});
+      });
+    });
+  }
+
+  /* 哪个域是「数据源软件」真的能替我们更新的（有启用的适配器覆盖它） */
+  function updatableDomains() {
+    var m = {};
+    (((S.list || {}).sources) || []).forEach(function (sr) {
+      if (sr.enabled === false) return;
+      (sr.domains || []).forEach(function (d) { m[d] = true; });
+    });
+    return m;
+  }
+
+  /* ═══════════════════ Tab 2 · 数据集目录 ═══════════════════ */
+
+  function renderCatalog(box) {
+    if (S.err.list) { box.innerHTML = errLine('数据域清单', S.err.list); return; }
+    if (!S.list) { box.innerHTML = '<div class="d2-empty">数据集目录加载中…</div>'; return; }
+    var doms = S.list.domains || [];
+    if (!doms.length) {
+      box.innerHTML = '<div class="d2-empty">接口返回空数据域清单——检查数据源软件的 config/sources.yaml 与 dshquant_map.yaml</div>';
+      return;
+    }
+    var fr = idxBy((S.status && S.status.freshness) || [], 'domain');
+    var stReady = S.status !== null;
+    var updatable = updatableDomains();
+
+    function pick() {
+      var q = F.catQ.toLowerCase();
+      var rows = doms.filter(function (d) {
+        var f = stReady ? fr[d.id] : null;
+        var iss = issueOf(d, f);
+        if (F.catRun === 'attn' && !iss) return false;
+        if (F.catRun === 'gap' && !isGap(d)) return false;
+        if (F.catRun === 'ok' && iss) return false;
+        if (F.catSem !== 'all' && semantics(d) !== F.catSem) return false;
+        if (!q) return true;
+        return [d.id, d.name, d.desc, d.notes, (d.chain || []).map(function (c) { return c.id + ' ' + c.name; }).join(' ')]
+          .join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+      rows.sort(function (a, b) {
+        var x = ((b.chain || []).length) - ((a.chain || []).length);
+        return x !== 0 ? x : String(a.name).localeCompare(String(b.name));
+      });
+      return rows;
+    }
+
+    function card(d) {
+      var f = stReady ? fr[d.id] : null;
+      var rs = stReady ? runState(f) : { t: '状态未知', c: 'grey', dot: '' };
+      var fsx = stReady ? freshState(f) : { t: '未知（状态接口未就绪）', c: 'grey' };
+      var stars = (String(d.notes || '').match(/★/g) || []).length;
+      var chain = (d.chain || []);
+      return '<div class="d2-card">' +
+        '<h4><span class="d2-dot ' + rs.dot + '"></span>' + esc(d.name) + ' <span class="d2-id">' + esc(d.id) + '</span>' +
+          '<span style="margin-left:auto" class="d2-b ' + rs.c + '">' + esc(rs.t) + '</span></h4>' +
+        '<div class="d2-badges">' +
+          '<span class="d2-b k">' + esc(d.cadence || '—') + '</span>' +
+          '<span class="d2-b grey" title="新鲜度阈值（天）：由后端判定 stale 用">阈值 ' + s(d.freshness_days) + ' 天</span>' +
+          semBadge(d) +
+          (isGap(d) ? '<span class="d2-b grey" title="DSHQant 侧无资产/写入脚本/消费接口">DSHQant 侧尚未接入</span>' : '') +
+          (stReady && zeroRow(f) ? '<span class="d2-b grey" title="本次运行写入 0 行；是否正常由后端三态判定（no_op 会单列）">本次 0 行</span>' : '') +
+        '</div>' +
+        '<div class="d2-kv"><span class="k">时效</span><span class="v" style="color:' + (fsx.c === 'g' ? 'var(--green)' : (fsx.c === 'y' ? '#f2c94c' : '#a1a1aa')) + '">' +
+          esc(fsx.t) + (f && f.last_success ? ' · 上次成功 ' + esc(ts(f.last_success)) : '') + '</span></div>' +
+        '<div class="d2-kv"><span class="k">来源</span><span class="v">' + esc((f && f.source) || ((chain[0] || {}).software) || '—') + '</span></div>' +
+        '<div class="d2-kv"><span class="k">契约</span><span class="v">资产 <b>' + (d.assets || []).length + '</b> · 写入脚本 <b>' + (d.writers || []).length +
+          '</b> · 消费接口 <b>' + (d.api_readers || []).length + '</b> · 决策链环节 <b>' + chain.length + '</b>' +
+          (f && f.rows != null ? ' · 本次行数 <b>' + nm(f.rows) + '</b>' : '') + '</span></div>' +
+        (d.desc ? '<div class="d2-kv"><span class="k">说明</span><span class="v">' + esc(d.desc) + '</span></div>' : '') +
+        (f && (f.message || f.error) ? '<div class="d2-kv"><span class="k">本次</span><span class="v" style="color:' +
+          (f.error ? 'var(--red)' : '#a1a1aa') + '">' + esc(f.error || f.message) + '</span></div>' : '') +
+        (d.notes ? '<details class="d2-det"><summary>口径与边界' + (stars ? '（★ ' + stars + ' 处需留意）' : '') + '</summary>' +
+          '<div class="d2-note">' + noteHtml(d.notes) + '</div></details>' : '') +
+        (chain.length ? '<details class="d2-det"><summary>来源链路（' + chain.length + '）</summary>' +
+          chain.map(function (c) {
+            return '<div class="d2-kv"><span class="k">' + esc(c.id) + '</span><span class="v">' + esc(c.name) +
+              (c.adapter ? ' <span class="d2-b grey">' + esc(c.adapter) + '</span>' : '') + '</span></div>';
+          }).join('') + '</details>' : '') +
+        ((d.assets || []).length ? '<details class="d2-det"><summary>数据资产（' + d.assets.length + '）</summary>' +
+          '<div class="d2-note">' + (d.assets || []).map(function (a) { return esc(a); }).join('\n') + '</div></details>' : '') +
+        ((d.writers || []).length ? '<details class="d2-det"><summary>写入脚本（' + d.writers.length + '）</summary>' +
+          '<div class="d2-note">' + (d.writers || []).map(function (a) { return esc(a); }).join('\n') + '</div></details>' : '') +
+        ((d.api_readers || []).length ? '<details class="d2-det"><summary>消费接口（' + d.api_readers.length + '）</summary>' +
+          '<div class="d2-note">' + (d.api_readers || []).map(function (a) { return esc(a); }).join('\n') + '</div></details>' : '') +
+        (updatable[d.id] ? '<div style="text-align:right;margin-top:8px"><button class="d2-mini-btn" data-dom="' + esc(d.id) + '">更新该域</button></div>' : '') +
+        '</div>';
+    }
+
+    /* 只重画列表区：搜索框/筛选片保持同一个 DOM 节点，中文输入法组字不会被重绘打断 */
+    function paint() {
+      var rows = pick();
+      var list = el('d2-catlist');
+      var cnt = el('d2-catcount');
+      if (cnt) cnt.textContent = rows.length + ' / ' + doms.length + ' 个数据域';
+      if (!list) return;
+      list.innerHTML = '<div class="d2-grid">' + rows.map(card).join('') + '</div>' +
+        (rows.length ? '' : '<div class="d2-empty">没有匹配的数据域（换个关键词，或把筛选切回「全部」）</div>');
+      list.querySelectorAll('button[data-dom]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          b.disabled = true; b.textContent = '更新中…';
+          doUpdate([b.getAttribute('data-dom')], function (okk) { b.textContent = okk ? '完成' : '失败'; b.disabled = okk; });
+        });
+      });
+    }
+
+    box.innerHTML =
+      '<div class="d2-tools">' +
+        '<input class="d2-search" id="d2-catq" placeholder="搜索数据域 / 口径关键词（如 单位、PIT、回补）" value="' + esc(F.catQ) + '">' +
+        ['all:全部', 'ok:无需动手', 'attn:需关注', 'gap:缺口'].map(function (x) {
+          var k = x.split(':')[0];
+          return '<span class="d2-fchip' + (F.catRun === k ? ' on' : '') + '" data-catrun="' + k + '">' + x.split(':')[1] + '</span>';
+        }).join('') +
+        '<span style="width:10px"></span>' +
+        ['all:全部语义', 'snap:仅快照累积', 'unknown:回补语义未标注'].map(function (x) {
+          var k = x.split(':')[0];
+          return '<span class="d2-fchip' + (F.catSem === k ? ' on' : '') + '" data-catsem="' + k + '">' + x.split(':')[1] + '</span>';
+        }).join('') +
+        '<span class="mini" style="margin-left:auto;opacity:.7" id="d2-catcount"></span>' +
+      '</div><div id="d2-catlist"></div>' +
+      (stReady ? '' : '<div class="d2-empty">状态接口未就绪：卡片暂不显示"正常/滞后"判定</div>');
+
+    var qi = el('d2-catq');
+    if (qi) qi.addEventListener('input', debounce(function () { F.catQ = qi.value; paint(); }, 120));
+    box.querySelectorAll('[data-catrun]').forEach(function (c) {
+      c.addEventListener('click', function () {
+        F.catRun = c.getAttribute('data-catrun');
+        box.querySelectorAll('[data-catrun]').forEach(function (o) { o.classList.toggle('on', o === c); });
+        paint();
+      });
+    });
+    box.querySelectorAll('[data-catsem]').forEach(function (c) {
+      c.addEventListener('click', function () {
+        F.catSem = c.getAttribute('data-catsem');
+        box.querySelectorAll('[data-catsem]').forEach(function (o) { o.classList.toggle('on', o === c); });
+        paint();
+      });
+    });
+    paint();
+  }
+
+  /* ═══════════════════ Tab 3 · 数据源 ═══════════════════ */
+
+  function renderSources(box) {
+    if (S.err.list) { box.innerHTML = errLine('数据源清单', S.err.list); return; }
+    if (!S.list) { box.innerHTML = '<div class="d2-empty">数据源清单加载中…</div>'; return; }
+    var srcs = S.list.sources || [];
+    if (!srcs.length) { box.innerHTML = '<div class="d2-empty">接口返回空数据源清单——检查数据源软件的 config/sources.yaml</div>'; return; }
+    var stReady = S.status !== null;
+    var fr = idxBy((S.status && S.status.freshness) || [], 'domain');
+
+    /* 源的可用性由「它养的域上一次更新结果」体现——本页不做主动探测，
+       没有状态数据时一律"未知"，不冒充"正常"。 */
+    function healthOf(sr) {
+      if (!stReady) return { t: '状态未知', c: 'grey' };
+      var seen = { ok: 0, warn: 0, bad: 0, none: 0 };
+      (sr.domains || []).forEach(function (id) {
+        var f = fr[id];
+        if (!f || !f.last_success) { seen.none++; return; }
+        if (f.status === 'failed' || f.error || f.empty) { seen.bad++; return; }
+        if (f.stale || f.no_op || f.status === 'degraded') { seen.warn++; return; }
+        seen.ok++;
+      });
+      if (seen.bad) return { t: '有失败/空响应', c: 'r' };
+      if (seen.warn) return { t: '有滞后/降级', c: 'y' };
+      if (seen.ok) return { t: '正常', c: 'g' };
+      return { t: '未更新', c: 'grey' };
+    }
+
+    var needCred = srcs.filter(function (x) { return (x.requires || []).length; });
+    var domSet = {};
+    srcs.forEach(function (x) { (x.domains || []).forEach(function (d) { domSet[d] = 1; }); });
+    var h = '<div class="d2-hint">' +
+      '共 <b>' + srcs.length + '</b> 个数据源 · 覆盖 <b>' + Object.keys(domSet).length + '</b> 个数据域' +
+      (needCred.length ? ' · <span style="color:#f2c94c">需自备凭据 ' + needCred.length + ' 个：' + esc(needCred.map(function (x) { return x.id; }).join(', ')) + '</span>' : '') +
+      '<br>健康度按「该源所服务的域上一次更新结果」聚合，<b>不是</b>本次页面探测结果——本页只读、不主动请求上游，因此"能连上"这件事本页无从断言。' +
+      '行情数据来自第三方，<b>禁止再分发</b>；开源包只含代码 + 获取脚本 + 合成 demo。' +
+      '</div>';
+
+    h += '<table><thead><tr><th>数据源</th><th>类型</th><th>上游</th><th>适配器</th><th>服务域</th><th style="text-align:right">优先级</th><th>凭据</th><th>健康</th></tr></thead><tbody>' +
+      srcs.map(function (sr) {
+        var hh = healthOf(sr);
+        return '<tr>' +
+          '<td><b>' + esc(sr.name) + '</b><div class="mini" style="opacity:.6">' + esc(sr.id) + (sr.enabled === false ? ' · 已停用' : '') + '</div></td>' +
+          '<td>' + esc(sr.kind) + '</td>' +
+          '<td>' + esc(sr.software) + '</td>' +
+          '<td><span class="d2-b grey">' + esc(sr.adapter) + '</span></td>' +
+          '<td>' + (sr.domains || []).map(function (d) { return '<span class="d2-b k">' + esc(d) + '</span>'; }).join(' ') + '</td>' +
+          '<td class="td-num">' + s(sr.priority) + '</td>' +
+          '<td>' + ((sr.requires || []).length ? '<span class="d2-b y">' + esc((sr.requires || []).join(',')) + '</span>' : '<span style="opacity:.35">—</span>') + '</td>' +
+          '<td><span class="d2-b ' + hh.c + '">' + esc(hh.t) + '</span></td>' +
+          '</tr>';
+      }).join('') + '</tbody></table>';
+
+    /* 来源自身的限制说明单列一块：原先把长文塞进表格单元格，会把「上游」列挤成一行几个字 */
+    var noted = srcs.filter(function (x) { return String(x.note || '').trim(); });
+    h += '<div class="d2-sec"><details class="d2-det"' + (noted.length ? '' : ' style="display:none"') +
+      '><summary>来源限制与说明（' + noted.length + ' 个来源自带说明）</summary>';
+    h += noted.map(function (sr) {
+      return '<div style="margin-top:8px"><div class="mini" style="font-weight:700;color:#8b93e8">' + esc(sr.name) + ' · ' + esc(sr.id) + '</div>' +
+        '<div class="d2-note">' + noteHtml(sr.note) + '</div></div>';
+    }).join('');
+    h += '</details></div>';
+
+    h += '<div class="d2-sec"><h3>更新日志</h3>';
+    if (S.err.status) {
+      h += errLine('更新状态', S.err.status);
+    } else if (S.status === null) {
+      h += '<div class="d2-empty">加载中…</div>';
+    } else {
+      h += '<div class="mini" style="opacity:.7">' + esc(ts(S.status.checked_at)) + ' 检查 · 日志文件 ' + esc(s(S.status.log_file)) + '</div>' +
+        '<div class="d2-log">' + esc((S.status.log_tail || []).join('\n') || '（无日志）') + '</div>';
+    }
+    h += '</div>';
+
+    box.innerHTML = h;
+  }
+
+  /* ═══════════════════ Tab 4 · 质量与缺口 ═══════════════════ */
+
+  function renderQuality(box) {
+    if (S.err.list) { box.innerHTML = errLine('数据域清单', S.err.list); return; }
+    if (!S.list) { box.innerHTML = '<div class="d2-empty">加载中…</div>'; return; }
+    var doms = S.list.domains || [];
+    if (!doms.length) { box.innerHTML = '<div class="d2-empty">接口返回空数据域清单——缺口 / 过期 / 口径三项都无从判断</div>'; return; }
+    var stReady = S.status !== null && !S.err.status;
+    var fr = idxBy((S.status && S.status.freshness) || [], 'domain');
+
+    var h = '<div class="d2-hint">' +
+      '<b>新鲜度 ≠ 历史完整</b>：未滞后只说明"今天这轮跑通了"，不代表覆盖区间连续、没有静默截断。' +
+      '单位口径不同的同域数据（元 / 亿元 / 万元、未复权 / 前复权）<b>禁止合并</b>；' +
+      '制度边界（开闸日、上游最早可得日）只登记不伪造。' +
+      '</div>';
+
+    if (!stReady) {
+      h += '<div class="d2-hint" style="border-left-color:#f87171;color:#f87171">' +
+        '数据域状态<b>未就绪</b>' + (S.err.status ? '（' + esc(S.err.status) + '）' : '（加载中）') +
+        '——「快照类 / 失败 / 滞后」三项均<b>不判定</b>，避免把"没读到"显示成"全部正常"。' +
+        '<br>刷新页面可重试。</div>';
+    }
+
+    /* 缺口域：优先级最高——决策链上「有源无管道」的那几环就藏在这里 */
+    var gaps = doms.filter(isGap);
+    h += '<div class="d2-sec"><h3>缺口数据域（' + gaps.length + '）</h3>';
+    h += gaps.length ? gaps.map(function (d) {
+      return '<div class="d2-row"><span class="m">' + esc(d.name) + ' <span class="d2-id">' + esc(d.id) + '</span></span>' +
+        '<span class="s" style="color:#71717a">零资产 · 零写入 · 零接口</span>' +
+        '<span class="x">' + esc(String(d.notes || '').slice(0, 160)) + '</span></div>';
+    }).join('') : '<div class="d2-empty" style="color:var(--green)">无缺口数据域 ✔</div>';
+    h += '</div>';
+
+    if (stReady) {
+      var snaps = doms.filter(function (d) { return semantics(d) === 'snap' && !isGap(d); });
+      var staleArr = [], badArr = [];
+      doms.forEach(function (d) {
+        var f = fr[d.id];
+        if (!f) return;
+        if (f.status === 'failed' || f.error || f.empty) badArr.push({ d: d, f: f });
+        else if (f.stale) staleArr.push({ d: d, f: f });
+      });
+
+      /* 快照类：漏一天即永久缺口 → 日更稳定性第一优先级 */
+      h += '<div class="d2-sec"><h3>快照类数据域（' + snaps.length + '）<span class="mini" style="font-weight:400">口径说明里写明不可回补；漏一天即永久缺口</span></h3>';
+      h += snaps.length ? snaps.map(function (d) {
+        var f = fr[d.id] || {};
+        var fsx = freshState(f);
+        return '<div class="d2-row"><span class="m">' + esc(d.name) + ' <span class="d2-id">' + esc(d.id) + '</span></span>' +
+          '<span class="s" style="color:' + (fsx.c === 'y' ? '#f2c94c' : (fsx.c === 'g' ? 'var(--green)' : '#71717a')) + '">' + esc(fsx.t) + '</span>' +
+          '<span class="t">' + esc(ts(f.last_success)) + '</span>' +
+          '<span class="x">' + (zeroRow(f) ? '本次 0 行 · ' : '') + '上游只给当期快照，历史无法回补</span></div>';
+      }).join('') : '<div class="d2-empty">无快照类数据域</div>';
+      h += '</div>';
+
+      h += '<div class="d2-sec"><h3>失败 / 空响应（' + badArr.length + '）</h3>';
+      h += badArr.length ? badArr.map(function (x) {
+        return '<div class="d2-row"><span class="m">' + esc(x.d.name) + '</span>' +
+          '<span class="s" style="color:var(--red)">' + esc(runState(x.f).t) + '</span>' +
+          '<span class="x">' + esc(x.f.error || x.f.message || '—') + '</span></div>';
+      }).join('') : '<div class="d2-empty" style="color:var(--green)">无失败、无空响应 ✔</div>';
+      h += '</div>';
+
+      h += '<div class="d2-sec"><h3>滞后于最新交易日（' + staleArr.length + '）</h3>';
+      h += staleArr.length ? staleArr.map(function (x) {
+        return '<div class="d2-row"><span class="m">' + esc(x.d.name) + '</span>' +
+          '<span class="s" style="color:#f2c94c">滞后 ' + s(x.f.age_days) + ' 天</span>' +
+          '<span class="t">' + esc(ts(x.f.last_success)) + '</span>' +
+          '<span class="x">阈值 ' + s(x.d.freshness_days) + ' 天 · 主源 ' + esc(x.f.source || '—') + '</span></div>';
+      }).join('') : '<div class="d2-empty" style="color:var(--green)">全部未滞后 ✔</div>';
+      h += '</div>';
+    }
+
+    /* 口径要点：从各域自己的说明里汇总，不做人工摘编 */
+    var warns = doms.filter(function (d) { return /★/.test(String(d.notes || '')); });
+    h += '<div class="d2-sec"><details class="d2-det" style="margin-top:10px"><summary>口径要点汇总（' + warns.length + ' 个域自带 ★ 提示）</summary>';
+    h += warns.map(function (d) {
+      return '<div style="margin-top:8px"><div class="mini" style="font-weight:700;color:#8b93e8">' + esc(d.name) + ' · ' + esc(d.id) +
+        (isGap(d) ? ' <span class="d2-b grey">缺口</span>' : '') + '</div>' +
+        '<div class="d2-note">' + noteHtml(d.notes) + '</div></div>';
+    }).join('') || '<div class="d2-empty">无</div>';
+    h += '</details></div>';
+
+    /* 整合库表统计 */
+    if (S.err.assets) {
+      h += '<div class="d2-sec"><h3>整合库表统计</h3>' + errLine('资产接口', S.err.assets) + '</div>';
+    } else if (S.assets) {
+      var tb = S.assets.tables || [];
+      h += '<div class="d2-sec"><h3>整合库表统计（unified.db · ' + tb.length + ' 张）</h3>';
+      h += '<div class="d2-grid">' + tb.map(function (t) {
+        return '<div class="d2-card" style="padding:11px 13px"><h4>' + esc(t.name) +
+          '<span style="margin-left:auto;font-variant-numeric:tabular-nums;color:#f4f4f5">' + nm(t.rows) + '</span></h4></div>';
+      }).join('') + '</div></div>';
+    }
+    box.innerHTML = h;
+  }
+
+  /* ═══════════════════ Tab 5 · 血缘与资产 ═══════════════════ */
+
+  var TIER_TXT = { core: '核心', derived: '派生', archive: '归档', support: '支撑', junk: '待清' };
+  var INV_CAP = 400;
+
+  function renderLineage(box) {
+    if (S.err.assets) { box.innerHTML = errLine('资产与血缘', S.err.assets); return; }
+    if (!S.assets) { box.innerHTML = '<div class="d2-empty">血缘与资产加载中…</div>'; return; }
+    var inv = S.assets.inventory || [];
+    var lin = S.assets.lineage || [];
+    if (!inv.length && !lin.length) {
+      box.innerHTML = '<div class="d2-empty">接口返回空资产与血缘清单——unified.db 可能未构建（data/build_asset_inventory.py）</div>';
+      return;
+    }
+    function tierCount(t) { return inv.filter(function (x) { return x.tier === t; }).length; }
+
+    var h = '<div class="d2-hint">资产清单是 unified.db::asset_inventory 的镜像（<b>' + inv.length + '</b> 条），' +
+      '血缘是 data_lineage（<b>' + lin.length + '</b> 条）。用途是 <b>防删错</b>：改库前先看这里的「消费端」。' +
+      '「支撑 / 待清」档多为探测/临时产物，默认收在筛选片后面。</div>';
+
+    h += '<div class="d2-tools">' +
+      '<input class="d2-search" id="d2-invq" placeholder="搜索资产路径 / 来源 / 更新脚本" value="' + esc(F.invQ) + '">' +
+      [['real', '核心+派生+归档'], ['core', '仅核心'], ['support', '支撑'], ['junk', '待清'], ['all', '全部']].map(function (x) {
+        return '<span class="d2-fchip' + (F.invTier === x[0] ? ' on' : '') + '" data-invtier="' + x[0] + '">' + x[1] +
+          (x[0] === 'core' ? ' ' + tierCount('core') : (x[0] === 'support' ? ' ' + tierCount('support') : (x[0] === 'junk' ? ' ' + tierCount('junk') : ''))) + '</span>';
+      }).join('') +
+      '<span class="mini" style="margin-left:auto;opacity:.7" id="d2-invcount"></span></div>';
+
+    h += '<div id="d2-invlist"></div>';
+
+    h += '<div class="d2-sec"><h3>数据链路（' + lin.length + ' · 源库 → 消费端）</h3>';
+    h += lin.map(function (l) {
+      var cons = String(l.consumers || '').split(';').filter(Boolean);
+      return '<div class="d2-row"><span class="m">' + esc(l.db_name) + '</span>' +
+        '<span class="s" style="color:#8b93e8">消费端 ' + cons.length + '</span>' +
+        '<span class="t">' + esc(s(l.updated)) + '</span>' +
+        '<span class="x">' + cons.slice(0, 3).map(function (c) { return '<span class="d2-b grey">' + esc(c) + '</span>'; }).join(' ') +
+        (cons.length > 3 ? ' <span class="mini" style="opacity:.6">+' + (cons.length - 3) + '</span>' : '') + '</span></div>' +
+        '<details class="d2-det" style="margin:-4px 0 6px 9px"><summary>全部消费端</summary><div class="d2-note">' +
+        cons.map(function (c) { return esc(c); }).join('\n') + '</div></details>';
+    }).join('') || '<div class="d2-empty">无链路数据</div>';
+    h += '</div>';
+
+    box.innerHTML = h;
+
+    /* 只重画资产表：搜索框保持同一个 DOM 节点（中文输入法组字不被打断） */
+    function pick() {
+      var q = F.invQ.toLowerCase();
+      return inv.filter(function (x) {
+        if (F.invTier === 'real' && (x.tier === 'support' || x.tier === 'junk')) return false;
+        if (F.invTier === 'support' && x.tier !== 'support') return false;
+        if (F.invTier === 'junk' && x.tier !== 'junk') return false;
+        if (F.invTier === 'core' && x.tier !== 'core') return false;
+        if (!q) return true;
+        return [x.name, x.kind, x.scope, x.source, x.updater, x.freq, x.detail, x.redundancy_group]
+          .join(' ').toLowerCase().indexOf(q) >= 0;
+      });
+    }
+    function paint() {
+      var rows = pick();
+      var shown = rows.slice(0, INV_CAP);
+      var cnt = el('d2-invcount');
+      if (cnt) cnt.textContent = rows.length > INV_CAP
+        ? ('显示 ' + shown.length + ' / 匹配 ' + rows.length + ' / 共 ' + inv.length + ' 条')
+        : (rows.length + ' / ' + inv.length + ' 条');
+      var list = el('d2-invlist');
+      if (!list) return;
+      list.innerHTML = '<table><thead><tr><th>资产</th><th>类型</th><th>档位</th><th style="text-align:right">行数</th><th>最新数据</th><th>来源</th><th>更新脚本</th><th>频率</th></tr></thead><tbody>' +
+        shown.map(function (x) {
+          return '<tr>' +
+            '<td><b>' + esc(x.name) + '</b>' + (x.redundancy_group ? '<div class="mini" style="color:#f2c94c">冗余组 ' + esc(x.redundancy_group) + '</div>' : '') +
+              (x.detail ? '<div class="mini" style="opacity:.6">' + esc(String(x.detail).slice(0, 70)) + '</div>' : '') + '</td>' +
+            '<td>' + esc(x.kind) + '<div class="mini" style="opacity:.6">' + esc(x.scope) + '</div></td>' +
+            '<td><span class="d2-b ' + (x.tier === 'core' ? 'k' : (x.tier === 'junk' ? 'r' : 'grey')) + '">' + esc(TIER_TXT[x.tier] || s(x.tier)) + '</span></td>' +
+            '<td class="td-num">' + nm(x.rows) + '</td>' +
+            '<td>' + esc(s(x.max_date)) + '</td>' +
+            '<td>' + esc(s(x.source)) + '</td>' +
+            '<td class="mini">' + esc(s(x.updater)) + '</td>' +
+            '<td class="mini">' + esc(s(x.freq)) + '</td>' +
+            '</tr>';
+        }).join('') + '</tbody></table>' +
+        (rows.length > INV_CAP ? '<div class="mini" style="opacity:.6;margin-top:6px">仅显示前 ' + INV_CAP + ' 条，请用搜索/筛选缩小范围</div>' : '') +
+        (rows.length ? '' : '<div class="d2-empty">没有匹配的资产</div>');
+    }
+
+    var qi = el('d2-invq');
+    if (qi) qi.addEventListener('input', debounce(function () { F.invQ = qi.value; paint(); }, 120));
+    box.querySelectorAll('[data-invtier]').forEach(function (c) {
+      c.addEventListener('click', function () {
+        F.invTier = c.getAttribute('data-invtier');
+        box.querySelectorAll('[data-invtier]').forEach(function (o) { o.classList.toggle('on', o === c); });
+        paint();
+      });
+    });
+    paint();
+  }
+
+  /* ═══════════════════ Tab 6 · 因子实战库 ═══════════════════ */
+
+  var FP_CAP = 200;
+
+  function renderFactors(box) {
+    if (S.err.view) { box.innerHTML = errLine('因子库', S.err.view); return; }
+    if (!S.view) { box.innerHTML = '<div class="d2-empty">因子实战库加载中…</div>'; return; }
+    var d = S.view;
+    var tb = d.tables || {};
+    var h = '<div class="d2-hint">实战远期效果入库（factor_agg）→ 与全量回测排名融合成加权结果（ranking）。' +
+      '样本区间短时，<b>以「回测ICIR120」为准</b>，不要看短窗口的 T+1 均值。</div>';
+
+    var agg = tb.factor_agg || {}, aggRows = agg.rows || [];
+    var aF = ci(agg, 'factor', 0), aN = ci(agg, 'n_pitch', 1), aD = ci(agg, 'n_done_t5', 2),
+        aT1 = ci(agg, 't1_avg', 3), aT5 = ci(agg, 't5_avg', 4), aW = ci(agg, 't5_win', 5), aEx = ci(agg, 'excess_avg', 6);
+    h += '<div class="d2-sec"><h3>因子实战聚合（factor_agg · ' + aggRows.length + '）</h3>';
+    h += aggRows.length ? R.table(
+      ['因子', 'pitch', 'T+5到期', 'T+1 平均', 'T+5 平均', 'T+5 胜率', '超额'],
+      aggRows.map(function (r) {
+        return '<tr><td><b>' + esc(r[aF]) + '</b></td><td class="td-num">' + esc(s(r[aN])) + '</td>' +
+          '<td class="td-num">' + esc(s(r[aD])) + '</td><td class="td-num">' + rc(r[aT1]) + '</td>' +
+          '<td class="td-num">' + rc(r[aT5]) + '</td><td class="td-num">' + (r[aW] != null ? pv(r[aW], 0) : '—') + '</td>' +
+          '<td class="td-num">' + rc(r[aEx]) + '</td></tr>';
+      }).join('')) : '<div class="d2-empty">暂无实战数据（因子被 pitch 后自动入此库）</div>';
+    h += '</div>';
+
+    var bt = tb.factor_backtest || {};
+    var btRows = (bt.rows || []).slice().sort(function (a, b) { return (b[2] || -9) - (a[2] || -9); }).slice(0, 30);
+    var bF = ci(bt, 'factor', 0), bT1 = ci(bt, 't1_avg', 2), bW = ci(bt, 'win_rate', 3),
+        bN = ci(bt, 'n', 4), bIC = ci(bt, 'ic', 5), bR = ci(bt, 'date_range', 6);
+    h += '<div class="d2-sec"><h3>因子全量回测（factor_backtest · top20% → T+1 · 前 30）</h3>';
+    var btHint = '';
+    if (btRows.length) {
+      var mm = String(btRows[0][bR] || '').match(/(\d{4}-\d{2}-\d{2})~(\d{4}-\d{2}-\d{2})/);
+      if (mm) {
+        var days = Math.round((new Date(mm[2]) - new Date(mm[1])) / 86400000) + 1;
+        if (days < 30) btHint = '<div class="d2-hint" style="border-left-color:#f2c94c;color:#f2c94c">样本区间 ' + esc(btRows[0][bR]) +
+          '（约 ' + days + ' 天）——代表性有限，因子有效性请看下方「加权结果 · 回测ICIR120」。</div>';
+      }
+    }
+    h += btHint + (btRows.length ? R.table(
+      ['因子', 'T+1 平均', '胜率', '样本', 'IC', '区间'],
+      btRows.map(function (r) {
+        return '<tr><td><b>' + esc(r[bF]) + '</b></td><td class="td-num">' + rc(r[bT1]) + '</td>' +
+          '<td class="td-num">' + (r[bW] != null ? pv(r[bW], 0) : '—') + '</td><td class="td-num">' + esc(s(r[bN])) + '</td>' +
+          '<td class="td-num">' + fx(r[bIC], 3) + '</td><td>' + esc(s(r[bR])) + '</td></tr>';
+      }).join('')) : '<div class="d2-empty">暂无回测数据（factor_backtest 当前为空表）</div>');
+    h += '</div>';
+
+    var rk = d.ranking || [];
+    var liveAllNull = rk.length && rk.every(function (x) { return x.live_metric == null; });
+    h += '<div class="d2-sec"><h3>加权结果（回测排名 × 实战排名 · 前 30）</h3>';
+    if (liveAllNull) {
+      h += '<div class="d2-hint" style="border-left-color:#f2c94c;color:#f2c94c">' +
+        '当前 <b>实战样本为空</b>（' + rk.length + ' 行的 live_metric 全为 null / live_eff 全为 0）→ ' +
+        '此表的「综合分」实际等于回测排名，<b>尚未发生融合</b>，请不要当作实战验证过的权重。</div>';
+    }
+    h += rk.length ? R.table(
+      ['排名', '因子', '回测ICIR120', 'pitch样本', '实战业绩', '综合分', '实测权重'],
+      rk.slice(0, 30).map(function (x) {
+        var live = (x.live_metric != null && !isNaN(x.live_metric))
+          ? '<b style="color:' + R.color(x.live_metric) + '">' + (x.live_metric > 0 ? '+' : '') + (x.live_metric * 100).toFixed(2) + '%</b>'
+          : '<span style="opacity:.35">—</span>';
+        var eff = x.live_eff > 0 ? '<span class="d2-b k">实测 ' + Math.round(x.live_eff * 100) + '%</span>' : '<span style="opacity:.35">—</span>';
+        return '<tr><td class="td-num"><b>' + esc(x.rank) + '</b></td><td><b>' + esc(x.factor) + '</b></td>' +
+          '<td class="td-num">' + fx(x.icir120, 2) + '</td>' +
+          '<td class="td-num">' + esc(s(x.n_pitch)) + '</td><td class="td-num">' + live + '</td>' +
+          '<td class="td-num"><b>' + fx(x.composite, 1) + '</b></td>' +
+          '<td>' + eff + '</td></tr>';
+      }).join('')) : '<div class="d2-empty">无排名数据</div>';
+    h += '</div>';
+
+    var fp = tb.factor_pitch || {}, fpRows = fp.rows || [];
+    var fF = ci(fp, 'factor', 0), fC = ci(fp, 'code', 1), fD = ci(fp, 'entry_date', 2), fO = ci(fp, 'otype', 3),
+        fT1 = ci(fp, 't1', 8), fT5 = ci(fp, 't5', 9), fEx = ci(fp, 'excess_t1', 14);
+    h += '<div class="d2-sec"><details class="d2-det"><summary>因子 × Pitch 明细（factor_pitch · ' + fpRows.length + ' 行）</summary>';
+    h += fpRows.length ? R.table(
+      ['因子', '股票', '入池日', '类型', 'T+1', 'T+5', '超额'],
+      fpRows.slice(0, FP_CAP).map(function (r) {
+        return '<tr><td><b>' + esc(r[fF]) + '</b></td><td>' + esc(r[fC]) + '</td><td class="td-num">' + esc(s(r[fD])) + '</td>' +
+          '<td>' + esc(s(r[fO])) + '</td><td class="td-num">' + rc(r[fT1]) + '</td><td class="td-num">' + rc(r[fT5]) + '</td>' +
+          '<td class="td-num">' + rc(r[fEx]) + '</td></tr>';
+      }).join('') +
+      (fpRows.length > FP_CAP ? '<tr><td colspan="7" class="mini" style="text-align:center;opacity:.6">仅显示前 ' + FP_CAP + ' 行 / 共 ' + fpRows.length + ' 行</td></tr>' : '')
+      ) : '<div class="d2-empty">暂无明细</div>';
+    h += '</details></div>';
+
+    var ew = tb.evidence_weights || {}, ewRows = ew.rows || [];
+    h += '<div class="d2-sec"><details class="d2-det"><summary>证据权重配置（evidence_weights · ' + ewRows.length + '）</summary>';
+    h += ewRows.length ? ewRows.map(function (r) {
+      return '<div class="d2-kv"><span class="k">' + esc(r[0]) + '</span><span class="v">' + esc(r[1]) + ' · ' + esc(r[2]) + ' · ' + esc(r[3]) + '</span></div>';
+    }).join('') : '<div class="d2-empty">无配置（该表当前为空）</div>';
+    h += '</details></div>';
+
+    box.innerHTML = h;
+  }
+
+  /* ═══════════════════ 装配 ═══════════════════ */
+
+  function debounce(fn, ms) {
+    var t = null;
+    return function () {
+      var args = arguments, self = this;
+      clearTimeout(t);
+      t = setTimeout(function () { fn.apply(self, args); }, ms || 120);
+    };
+  }
+
+  /* 自动刷新时不要把用户正在输入的搜索框整块重建（组字/光标会被打断）；
+     显式刷新（force）用于"更新刚结束"这类必须看到新数据的时刻。 */
+  function safeReload(force) {
+    if (!T) return;
+    var ae = document.activeElement;
+    if (!force && ae && ae.tagName === 'INPUT') return;
+    T.reload();
+  }
+
+  function initTabs() {
+    /* 不挂 badge：计数是异步到的，tab 头只画一次，挂上去就会长期显示过期数字；
+       各 Tab 内部自带计数，数字永远与内容同源。 */
+    T = LW.tabs.init('tabs-data', [
+      { id: 'ov', label: '总览', load: renderOverview },
+      { id: 'cat', label: '数据集目录', load: renderCatalog },
+      { id: 'src', label: '数据源', load: renderSources },
+      { id: 'q', label: '质量 · 缺口', load: renderQuality },
+      { id: 'lin', label: '血缘 · 资产', load: renderLineage },
+      { id: 'fac', label: '因子实战库', load: renderFactors }
+    ]);
+  }
+
+  function boot() {
+    bindUpdateBtn();
+    renderChips();
+    renderKpi();
+    initTabs();                                  // 先出骨架（各 Tab 自带"加载中/接口不可用"分支）
+    load('list', '/api/datasource/list', 20000);
+    load('status', '/api/datasource/status', 30000, function () {
+      if (S.status && S.status.running) pollStatus(null, lastRunTs());
+    });
+    load('assets', '/api/live/data_assets', 30000);
+    load('view', '/api/live/db_view', 20000);
+    load('cov', '/api/datasource/chain_coverage', 60000);   // 慢接口单独拉
+  }
+
+  boot();
+})();
+</script>
+
+
+<div class="sb-resize" title="拖拽调整侧栏宽度"></div><button id="sb-toggle-menu" class="sb-toggle" type="button" aria-controls="sb" title="隐藏菜单栏" aria-expanded="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none"><path d="M14.5 6.5L9 12l5.5 5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"></path></svg></button></body></html>

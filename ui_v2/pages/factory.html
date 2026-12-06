@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 因子工厂</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* 因子工厂页专用（页面级样式；业务数据全部来自 /api/live/factory，前端零硬编码） */
+  .ff-kpis { display:flex; flex-wrap:wrap; gap:10px; margin-top:6px; }
+  .ff-kpi { flex:1 1 150px; background:#16161a; border:1px solid #2a2a30; border-radius:8px; padding:10px 12px; }
+  .ff-kpi .k { font-size:11px; color:var(--muted); letter-spacing:.3px; }
+  .ff-kpi .v { font-size:19px; font-weight:700; color:#f4f4f5; margin-top:2px; font-variant-numeric:tabular-nums; }
+  .ff-kpi .s { font-size:11px; color:var(--muted); margin-top:2px; }
+  .ff-g { display:inline-block; min-width:20px; text-align:center; padding:1px 5px; border-radius:4px;
+          font-size:11px; margin:1px 2px 1px 0; border:1px solid #2a2a30; }
+  .ff-g.ok { background:rgba(74,222,128,.13); color:#4ade80; border-color:rgba(74,222,128,.35); }
+  .ff-g.no { background:rgba(248,113,113,.10); color:#f87171; border-color:rgba(248,113,113,.30); }
+  .ff-code { font-family:ui-monospace,Consolas,Menlo,monospace; font-size:11.5px; color:#a5b4fc; word-break:break-all; }
+  .ff-tag { font-size:11px; padding:1px 6px; border-radius:4px; border:1px solid #2a2a30; color:var(--muted); margin-left:6px; }
+  .ff-tag.pass { color:#4ade80; border-color:rgba(74,222,128,.4); }
+  .ff-tag.watch { color:#fbbf24; border-color:rgba(251,191,36,.4); }
+  .ff-tag.rej { color:#f87171; border-color:rgba(248,113,113,.4); }
+  .ff-scroll { overflow-x:auto; }
+  .ff-note { font-size:12px; color:var(--muted); line-height:1.75; }
+  .ff-cmd { font-family:ui-monospace,Consolas,Menlo,monospace; font-size:11.5px; background:#0e0e11;
+            border:1px solid #2a2a30; border-radius:6px; padding:8px 10px; color:#a5b4fc; overflow-x:auto; white-space:pre; }
+</style>
+</head>
+<body>
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h"><span class="bar"></span><h1>因子工厂</h1>
+    <span class="sub">AlphaGPT 蒸馏 · 公式生成 → 三态求值 → 奖励反馈 → 组合层 T+1 裁决</span>
+    <a class="v2-btn" href="/factors" style="margin-left:auto" title="因子页：因子池体检/排名 + 「因子链」页签（工厂候选在同口径下的成绩单）">因子页 →</a>
+    <a class="v2-btn" href="/backtest" style="margin-left:8px" title="回测页：参数化运行策略回测 + 历史归档（工厂候选通过因子链后的组合层验证）">回测 →</a>
+    <button id="ff-refresh" class="v2-btn" style="margin-left:8px">刷新</button>
+  </div>
+
+  <div id="ff-alert" class="mini" style="margin-top:8px"></div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>最新一轮 <span class="tag" id="ff-latest-tag">—</span></h2>
+    <div id="ff-summary" class="mini">加载中…</div>
+    <div class="ff-kpis" id="ff-kpis"></div>
+    <div id="ff-verdict" class="ff-note" style="margin-top:10px"></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>组合层裁决（Stage B，唯一裁决） <span class="tag">净超额按成本摊销后的每期口径</span></h2>
+    <div class="ff-scroll"><table id="ff-stageb"><thead>
+      <tr><th>公式（可读 / tokens）</th><th>ICIR</th><th>方向</th><th>去重max</th>
+          <th>净超额/期</th><th>中位超额/期</th><th>年化</th><th>夏普</th><th>holdout</th><th>正交(turn_low)</th>
+          <th>并列比</th><th>八道门槛</th><th>判定</th></tr>
+    </thead><tbody></tbody></table></div>
+    <div class="ff-note" id="ff-stageb-note" style="margin-top:8px"></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>海选榜（Stage A，代理分排序） <span class="tag">只展示前置闸门，不代表可交易</span></h2>
+    <div class="ff-scroll"><table id="ff-top"><thead>
+      <tr><th>#</th><th>可读式</th><th>ICIR</th><th>t</th><th>去重max</th><th>覆盖率</th>
+          <th>并列比</th><th>ICIR过闸</th><th>去重过闸</th><th>综合过闸</th><th>状态 / 备注</th></tr>
+    </thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>历史轮次 <span class="tag">同一页可看回归：改词表后是否真的变好</span></h2>
+    <div class="ff-scroll"><table id="ff-runs"><thead>
+      <tr><th>时间</th><th>主题</th><th>引擎</th><th>求值</th><th>合法</th><th>StageA过闸</th>
+          <th>✅/🟡/❌</th><th>对照净超额/期</th><th>窗口</th></tr>
+    </thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>词表（配置驱动） <span class="tag" id="ff-vocab-tag">—</span></h2>
+    <div id="ff-vocab" class="ff-note">加载中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>因子链回测成绩单 <span class="tag">五阶段 · 与「因子」页同口径互链</span></h2>
+    <div class="ff-note" id="ff-chain-note">加载中…</div>
+    <div class="ff-kpis" id="ff-chain-kpis" style="margin-top:8px"></div>
+    <div class="ff-scroll" style="margin-top:10px"><table id="ff-chain"><thead>
+      <tr><th>工厂候选</th><th>IC均值</th><th>ICIR</th><th>t(NW)</th><th>分层单调</th><th>换手</th>
+          <th>年化</th><th>夏普</th><th>DSR</th><th>样本外裁决</th><th>因子链</th></tr>
+    </thead><tbody></tbody></table></div>
+    <div class="ff-note" id="ff-chain-foot" style="margin-top:8px"></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>池内登记（工厂产出） <span class="tag">一律 candidate，未过人工评审不得 active</span></h2>
+    <div class="ff-scroll"><table id="ff-reg"><thead>
+      <tr><th>因子名</th><th>状态</th><th>方向</th><th>score(ICIR)</th><th>最近评估</th><th>说明</th></tr>
+    </thead><tbody></tbody></table></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>怎么跑一轮 <span class="tag">挖矿是 CLI 动作，页面只读展示（不卡 HTTP）</span></h2>
+    <div class="ff-note">
+      一轮全量约 8~12 分钟、会写回测归档与池登记，因此**不在页面里触发**。在仓库根执行：
+    </div>
+    <div class="ff-cmd" id="ff-cmd"></div>
+    <div class="ff-note" style="margin-top:10px">
+      <b>口径边界（与结论同页，勿删）</b>：
+      ① 股票池由 <b>2020-12 流通市值</b>排序确定（主系统既有口径，含事后信息，非 point-in-time）；
+      ② IC 为收盘→N 日收盘口径（学术），组合层为 T+1 开盘口径（裁决）；两者不可互相替代；
+      ③ Stage A 的 reward 只是代理分，<b>唯一裁决是 Stage B 组合层</b>；
+      ④ 生成器是「奖励驱动进化搜索」，是本机无 torch 情况下对 REINFORCE 的<b>替代实现</b>，不是复刻；
+      ⑤ 并列比 &gt; 3 的组合层数字<b>不构成证据</b>（会退化成按代码序取前 N）；
+      ⑥ <b>全灭是有效输出</b>——记录已覆盖赛道，换词表再迭代。
+    </div>
+  </div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/search.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  'use strict';
+  LW.sidebar.render('sidebar', {active: 'factory'});
+  var R = LW.render;
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function n2(v, d) { return (v == null || v === '' || isNaN(v)) ? '—' : Number(v).toFixed(d == null ? 3 : d); }
+  function pp(v, d) { return (v == null || isNaN(v)) ? '—' : (Number(v) >= 0 ? '+' : '') + Number(v).toFixed(d == null ? 2 : d) + 'pp'; }
+  function vtag(v) {
+    var s = String(v || '');
+    var c = s.indexOf('✅') === 0 ? 'pass' : (s.indexOf('🟡') === 0 ? 'watch' : 'rej');
+    return '<span class="ff-tag ' + c + '">' + esc(s.split('（')[0]) + '</span>';
+  }
+  function gates(g) {
+    if (!g) return '—';
+    var names = {step1:'数据',step2:'ICIR',step3:'去重',step4:'组合',step5:'分年',step6:'曲线',step7:'正交',step8:'容量'};
+    var h = '';
+    for (var i = 1; i <= 8; i++) {
+      var k = 'step' + i, ok = g[k];
+      h += '<span class="ff-g ' + (ok ? 'ok' : 'no') + '" title="' + k + '">' + names[k] + '</span>';
+    }
+    return h;
+  }
+
+  /* 2026-10-06 fix: commands are delivered by the API (/api/live/factory .run_cmd),
+     sourced from config/ui_run_cmds.yaml (+ .example template); the text below is only a fallback. */
+  var CMD_FALLBACK = 'python -X utf8 factors/factory/cli.py selftest        # 离线自检（9 项，秒级）\n'
+          + 'python -X utf8 factors/factory/cli.py run --stocks 300 --population 120 --generations 4 --topk 8 --theme 量价结构\n'
+          + 'python -X utf8 factors/factory/cli.py run --engine random --stocks 150 --population 30 --generations 4   # 随机基线对照\n'
+          + 'python -X utf8 factors/factory/cli.py prompt --out _factory_tmp/llm_prompt.txt   # 生成 LLM 提示词（LLM 引擎）\n'
+          + 'python -X utf8 factors/factory/cli.py run --engine mixed --candidates _factory_tmp/cands.json';
+
+  function ffCmd(d) {
+    var rc = (d && d.run_cmd) || null;
+    if (rc && rc.join) { return rc.join('\n'); }
+    if (typeof rc === 'string' && rc) { return rc; }
+    return CMD_FALLBACK;
+  }
+
+  function load(force) {
+    LW.api.get('/api/live/factory', force ? {bypass: true} : undefined).then(function (d) {
+      document.getElementById('ff-cmd').textContent = ffCmd(d);   // 2026-10-06 fix: prefer the API-delivered command list
+      if (!d || !d.ok) { document.getElementById('ff-alert').textContent = (d && d.error) || '接口不可用'; return; }
+      if (!d.runs || !d.runs.length) {
+        document.getElementById('ff-alert').innerHTML = '<span style="color:#fbbf24">尚未有挖掘记录</span>：'
+          + esc(d.hint || '先跑一轮');
+        return;
+      }
+      document.getElementById('ff-alert').textContent = '';
+      var L = d.latest || {};
+      document.getElementById('ff-latest-tag').textContent =
+        (L.ts || '') + ' · 主题 ' + (L.theme || '—') + ' · 引擎 ' + ((L.engine || {}).name || '—');
+
+      var sa = L.stage_a || {}, ctl = L.control || {}, w = L.window || {}, p = L.panel || {};
+      var gs = L.gate_set || {};
+      var gsTxt = (gs.icir_gate == null) ? '—'
+        : ('ICIR&gt;' + gs.icir_gate + ' · 去重≤' + gs.dedup_gate + ' · 净超额&gt;' + gs.excess_gate_pp + 'pp/期 · 最差年≥'
+           + (gs.worst_year_floor_pp == null ? '对照锚定' : gs.worst_year_floor_pp + 'pp')
+           + ' · 保持率≥' + gs.keep_gate + ' · 正交&lt;' + gs.ortho_gate);
+      var ex = (L.vocabulary || {}).extras || {};
+      var exLoaded = ex.loaded || [], exFailed = ex.failed || {};
+      var exTxt = exLoaded.length
+        ? '<span class="ff-code">' + esc(exLoaded.join(', ')) + '</span>' + (ex.requested ? '（请求 ' + ex.requested.length + ' 个）' : '')
+        : '<span class="mini">未启用扩域（仅 OHLCV+换手）</span>';
+      document.getElementById('ff-summary').innerHTML =
+        '词表 <b>' + ((L.vocabulary || {}).n_features || '—') + '</b> 特征 × <b>'
+        + ((L.vocabulary || {}).n_ops || '—') + '</b> 算子 · 配置 <span class="ff-code">'
+        + esc((L.vocabulary || {}).config || '') + '</span><br>'
+        + '面板 <b>' + (p.stocks || '—') + '</b> 只 × <b>' + (p.days || '—') + '</b> 交易日（' + esc(p.start || '') + ' ~ ' + esc(p.end || '') + '）· '
+        + '评估窗口 <b>' + esc(w.eval_start || '') + ' ~ ' + esc(w.eval_end || '') + '</b>（' + (w.n_days || '—') + ' 日）· '
+        + '组合层 ' + (w.rebalance || '—') + ' 日调仓 Top' + (w.topn || '—')
+        + '<br>★本轮数据域：' + exTxt
+        + (Object.keys(exFailed).length ? ' · <b>不可用 ' + esc(JSON.stringify(exFailed)) + '</b>' : '')
+        + '<br>★本轮门槛集：<span class="ff-code">' + gsTxt + '</span>'
+        + '<br>本轮引擎：' + esc((L.engine || {}).name || '—')
+        + (((L.engine || {}).llm_seeded) ? '（LLM 种子 ' + (L.engine || {}).llm_seeded + ' 条）' : '')
+        + ' · 主题 ' + esc(L.theme || '—') + ' · 生成于 ' + esc(L.ts || '');
+
+      var sb = L.stage_b || [];
+      var nP = 0, nW = 0, nR = 0;
+      sb.forEach(function (r) {
+        var v = String(r.verdict || '');
+        if (v.indexOf('✅') === 0) nP++; else if (v.indexOf('🟡') === 0) nW++; else nR++;
+      });
+      var kpi = [
+        ['求值候选', sa.evaluated, '去重后（合法 ' + (sa.valid == null ? '—' : sa.valid) + ' 条）'],
+        ['ICIR 过闸', sa.pass_icir, '|ICIR| > 门槛 且分年不翻转'],
+        ['去重过闸', sa.pass_dedup, '与 6 个池内锚点 |相关| ≤ 0.50'],
+        ['StageA 综合过闸', sa.pass_all, 'ICIR × 去重 × 非退化'],
+        ['组合层裁决', nP + ' / ' + nW + ' / ' + nR, '✅通过 / 🟡观察 / ❌淘汰'],
+        ['对照 turn_low', pp(ctl.excess_per_period_pp), '年化 ' + n2((ctl.annual_return || 0) * 100, 1) + '% · 夏普 ' + n2(ctl.sharpe)
+          + (ctl.gate_discriminative ? '' : ' · ★超额门槛不具判别力')]
+      ];
+      document.getElementById('ff-kpis').innerHTML = kpi.map(function (k) {
+        return '<div class="ff-kpi"><div class="k">' + esc(k[0]) + '</div><div class="v">'
+          + esc(k[1] == null ? '—' : k[1]) + '</div><div class="s">' + esc(k[2] || '') + '</div></div>';
+      }).join('');
+
+      var vv = L.verdict || {};
+      document.getElementById('ff-verdict').innerHTML =
+        '<b>结论：</b>' + esc(vv.conclusion || '—')
+        + '<br><b>对照（管线自证）：</b>' + esc(ctl.name || '—') + ' → 每期净超额 ' + pp(ctl.excess_per_period_pp)
+        + '、年化 ' + n2((ctl.annual_return || 0) * 100, 2) + '%、夏普 ' + n2(ctl.sharpe)
+        + (ctl.gate_discriminative ? '（门槛具判别力）' : '（<b>对照自己也不过门槛 ⇒ 改用绝对口径：年化&gt;0 且夏普&gt;0.5</b>）');
+
+      // Stage B 表
+      var tb = document.querySelector('#ff-stageb tbody');
+      tb.innerHTML = sb.length ? sb.map(function (r) {
+        return '<tr>'
+          + '<td><div class="ff-code">' + esc(r.readable || '') + '</div>'
+          + '<div class="mini" style="opacity:.55">' + esc(JSON.stringify(r.tokens || [])) + '</div></td>'
+          + '<td>' + n2(r.icir) + '</td><td>' + ((r.direction || 0) > 0 ? '+1' : '-1') + '</td>'
+          + '<td>' + n2(r.dedup_max) + '</td>'
+          + '<td><b>' + pp(r.excess_pp) + '</b></td>'
+          // ★2026-10-06：并列报**中位口径**（等权均值会被横截面长尾拉高 ⇒ 跨窗口不可单看均值口径）
+          + '<td>' + pp(r.excess_median_pp) + (r.excess_median_gap_pp == null ? ''
+              : ' <span class="mini">(差 ' + pp(r.excess_median_gap_pp) + ')</span>') + '</td>'
+          + '<td>' + n2((r.annual || 0) * 100, 1) + '%</td><td>' + n2(r.sharpe) + '</td>'
+          + '<td>' + pp(r.holdout_pp) + (r.keep_rate == null ? '' : ' / ' + n2(r.keep_rate, 2)) + '</td>'
+          + '<td>' + n2(r.corr_turn_low) + '</td>'
+          + '<td>' + n2(r.tie_ratio, 2) + (r.degenerate ? ' ⚠' : '') + '</td>'
+          + '<td>' + gates(r.gates) + '</td>'
+          + '<td>' + vtag(r.verdict) + '</td></tr>';
+      }).join('') : '<tr><td colspan="13" class="mini">本轮无候选进入组合层</td></tr>';
+      document.getElementById('ff-stageb-note').innerHTML =
+        '门槛口径：数据1(覆盖率≥60%) · ICIR2(|ICIR|&gt;0.30) · 去重3(≤0.50) · 组合4(每期净超额&gt;0.30pp 或 绝对口径) · '
+        + '分年5(holdout&gt;0 且保持率≥70% <b>且最差年 ≥ 对照锚定下限</b>) · '
+        + '曲线6(<b>w&gt;0 过门槛点数 ≥3 且存在 w&gt;0 优于纯锚点</b>＝不得只是稀释锚点) · '
+        + '正交7(&lt;0.30) · 容量8(一字板不可买≤35%)。'
+        + '⚠ = 并列比 &gt;3，组合层数字不构成证据。'
+        + '<br>★<b>两种基准口径并列</b>：「净超额/期」= 对**等权均值**基准；「中位超额/期」= 对**池内收益中位数**基准'
+        + '（括号内为两者差）。等权均值会被横截面**长尾**拉高（实测短窗 2024-06 起：均值年化 +12.6% vs 中位 −23.2%），'
+        + '⇒ <b>跨窗口比较必须同时看两列</b>，且<b>不得</b>由均值口径不具判别力推断策略无效（见数据边界第 33 条）。';
+
+      // Stage A 榜
+      var t2 = document.querySelector('#ff-top tbody');
+      var top = L.top_candidates || [];
+      t2.innerHTML = top.length ? top.map(function (c, i) {
+        var st = c.status === 'ok' ? '合法' : esc(c.status || '');
+        return '<tr><td>' + (i + 1) + '</td>'
+          + '<td><div class="ff-code">' + esc((c.readable || '').slice(0, 90)) + '</div></td>'
+          + '<td>' + n2(c.icir) + '</td><td>' + n2(c.t, 2) + '</td><td>' + n2(c.max_abs_corr) + '</td>'
+          + '<td>' + n2(c.min_coverage, 2) + '</td><td>' + n2(c.tie_ratio, 2) + '</td>'
+          + '<td>' + (c.pass_icir ? '✓' : '·') + '</td><td>' + (c.pass_dedup ? '✓' : '·') + '</td>'
+          + '<td>' + (c.pass_stage_a ? '<b style="color:#4ade80">✓</b>' : '·') + '</td>'
+          + '<td class="mini">' + st + (c.note ? ' — ' + esc(String(c.note).slice(0, 60)) : '') + '</td></tr>';
+      }).join('') : '<tr><td colspan="11" class="mini">—</td></tr>';
+
+      // 历史轮次
+      var t3 = document.querySelector('#ff-runs tbody');
+      t3.innerHTML = (d.runs || []).slice().reverse().map(function (r0) {
+        var v = r0.verdict || {};
+        return '<tr><td class="mini">' + esc(r0.ts || '') + '</td><td>' + esc(r0.theme || '') + '</td>'
+          + '<td>' + esc(r0.engine || '') + '</td><td>' + (r0.n_eval == null ? '—' : r0.n_eval) + '</td>'
+          + '<td>' + (r0.n_valid == null ? '—' : r0.n_valid) + '</td>'
+          + '<td>' + (r0.n_pass_a == null ? '—' : r0.n_pass_a) + '</td>'
+          + '<td>' + (v.pass || 0) + ' / ' + (v.watch || 0) + ' / ' + (v.reject || 0) + '</td>'
+          + '<td>' + pp(r0.excess_per_period_pp) + '</td><td class="mini">' + esc(r0.window || '') + '</td></tr>';
+      }).join('') || '<tr><td colspan="9" class="mini">—</td></tr>';
+
+      // 词表
+      var voc = d.vocab || {};
+      document.getElementById('ff-vocab-tag').textContent = voc.config ? ('源 ' + voc.config) : '';
+      document.getElementById('ff-vocab').innerHTML = voc.n_features == null ? esc(d.vocab_error || '词表不可用')
+        : ('特征叶子 <b>' + voc.n_features + '</b> 个：<span class="ff-code">' + esc((voc.features || []).join(', ')) + '</span><br><br>'
+           + '算子 <b>' + voc.n_ops + '</b> 个：<span class="ff-code">' + esc((voc.operators || []).join(', ')) + '</span><br><br>'
+           + '硬门槛：<span class="ff-code">' + esc(JSON.stringify(voc.gates || {})) + '</span><br>'
+           + '搜索参数：<span class="ff-code">' + esc(JSON.stringify(voc.search || {})) + '</span>'
+           + ((voc.warnings || []).length ? '<br><span style="color:#fbbf24">配置告警：' + esc(voc.warnings.join(' / ')) + '</span>' : ''));
+
+      // 池登记（★2026-10-06：接口只下发最近 N 条 ⇒ 表尾必须披露"共多少条、显示多少条"）
+      var t4 = document.querySelector('#ff-reg tbody');
+      var regTotal = (d.registry_total == null) ? (d.registry || []).length : d.registry_total;
+      var regCap = (d.registry || []).length;
+      t4.innerHTML = regCap ? (d.registry.map(function (f) {
+        return '<tr><td class="ff-code">' + esc(f.name) + '</td><td>' + esc(f.status) + '</td>'
+          + '<td>' + ((f.direction || 0) > 0 ? '+1' : (f.direction < 0 ? '-1' : '0')) + '</td>'
+          + '<td>' + n2(f.score) + '</td><td class="mini">' + esc(f.last_eval_at || '') + '</td>'
+          + '<td class="mini">' + esc(String(f.note || '').slice(0, 160)) + '</td></tr>';
+      }).join('') + '<tr><td colspan="6" class="mini">池内「因子工厂」族共 <b>' + regTotal
+        + '</b> 条；本表只显示<b>最近 ' + regCap + ' 条</b>（按最近评估时间）'
+        + (regTotal > regCap ? ' —— 完整明细见 `factor_pool.db` 或 /factors 页' : '') + (function () {
+          var rs = d.registry_stats || {};
+          var bs = rs.by_status || {}, bk = rs.by_kind || {};
+          function kv(o) { return Object.keys(o).map(function (k) { return o[k] + ' 个 ' + k; }).join(' / '); }
+          if (!Object.keys(bs).length && !Object.keys(bk).length) { return ''; }
+          return '<br>口径：这是因子池全量 factors 表统计（共 <b>' + esc(String(rs.total == null ? '—' : rs.total))
+            + '</b> 条，含全部来源），与上表「因子工厂」族子集不是同一口径 —— 状态：' + esc(kv(bs))
+            + '；类型：' + esc(kv(bk)) + '。';
+        })() + '</td></tr>')
+        : '<tr><td colspan="6" class="mini">尚无工厂产出的池登记</td></tr>';
+
+      renderChain(d.chain);
+    }).catch(function (e) {
+      document.getElementById('ff-alert').textContent = '加载失败：' + e;
+    });
+  }
+
+  /* ★2026-10-05 因子链回测成绩单（与「因子」页 /factors 的「因子链」页签同源）
+     为什么放在工厂页：工厂挖出的候选此前**只在本页**可见，页面上没有"离开工厂之后"的
+     同口径成绩（IC/分层/换手/T+1 组合层/DSR/样本外）。因子链把两者放到同一面板同一口径
+     上跑完五阶段，这里直接消费其结果（数据来自 /api/live/factory 的 chain 块）。 */
+  function chainVTag(v) {
+    var s = String(v || '');
+    var c = s.indexOf('LIKELY_REAL') === 0 ? 'pass'
+      : (s.indexOf('FAILS') === 0 ? 'rej' : (s.indexOf('OVERFIT') >= 0 ? 'watch' : ''));
+    return '<span class="ff-tag ' + c + '">' + esc(s || '—') + '</span>';
+  }
+  function chainGateChips(r) {
+    /* 2026-10-06 fix: read the gates delivered by the factor chain (keys ic_mean_gt_0.03 /
+       layered_monotone / turnover_lt_50pct / no_year_flip) so this page and the factors page
+       judge the same row identically; only fall back to recomputing when gates are absent. */
+    var G = (r && r.gates) || null;
+    var ic, mono, to, flip = null;
+    if (G) {
+      ic = !!G['ic_mean_gt_0.03']; mono = !!G['layered_monotone'];
+      to = !!G['turnover_lt_50pct']; flip = (G['no_year_flip'] === false);
+    } else {
+      ic = Math.abs(r.ic_mean || 0) > 0.03; mono = Math.abs(r.monotonic_spearman || 0) >= 0.6;
+      to = (r.turnover_mean != null && r.turnover_mean < 0.5);
+    }
+    function chip(ok, lb, tp) { return '<span class="ff-g ' + (ok ? 'ok' : 'no') + '" title="' + esc(tp || lb) + '">' + lb + '</span>'; }
+    var h = chip(ic, 'IC', '截面 RankIC 均值绝对值 > 0.03') + chip(mono, '分层', '分层单调性 |Spearman| >= 0.6')
+      + chip(to, '换手', 'top 分位换手率 < 50%');
+    if (G) { h += chip(!flip, '年翻', flip ? '存在年度反向' : '无年度反向'); }
+    return h;
+  }
+  function renderChain(c) {
+    var note = document.getElementById('ff-chain-note');
+    var tb = document.querySelector('#ff-chain tbody');
+    var kp = document.getElementById('ff-chain-kpis');
+    var ft = document.getElementById('ff-chain-foot');
+    if (!c || !c.available) {
+      var rc0 = (c && c.run_cmd) || 'python -X utf8 validation/factor_chain/cli.py all --stocks 300';
+      note.innerHTML = '<span style="color:#fbbf24">尚无因子链回测记录</span>：'
+        + '在仓库根执行 <span class="ff-code">' + esc(String(rc0)) + '</span>'
+        + '（五阶段：体检→存储→IC/分层→全量回测→样本外/过拟合）。跑完后本卡与'
+        + ' <a href="/factors" style="color:#a5b4fc">因子页「因子链」页签</a> 同时可见。';
+      tb.innerHTML = '<tr><td colspan="11" class="mini">—</td></tr>';
+      kp.innerHTML = '';
+      ft.innerHTML = '';
+      return;
+    }
+    var wf = c.walk_forward || {}, rc = c.rc || {}, idp = c.independent || {}, aud = c.audit || {};
+    var links = c.links || {};
+    note.innerHTML = '数据体检 <b>' + (aud.health == null ? '—' : aud.health + '/100') + '</b>'
+      + (aud.n_fail ? '（<span style="color:#f87171">FAIL ' + aud.n_fail + ' ⇒ 下列结论须视为「数据未过检」</span>）' : '')
+      + ' · 独立方向 <b>' + (idp.n_independent == null ? '—' : idp.n_independent) + '</b>/' + (idp.n_tested == null ? '—' : idp.n_tested)
+      + ' · Walk-Forward 测试 ICIR <b>' + n2(wf.test_icir_mean) + '</b>（训练 ' + n2(wf.train_icir_mean) + '）'
+      + ' · White&rsquo;s RC p = <b>' + (rc.p_value == null ? '—' : Number(rc.p_value).toFixed(4)) + '</b>'
+      + (rc.significant_5pct ? '（5% 显著）' : '（不显著）')
+      + '<br>五阶段产物：<a href="' + esc(links.factors || '/factors') + '" style="color:#a5b4fc">因子页</a> · '
+      + '<a href="' + esc(links.backtest || '/backtest') + '" style="color:#a5b4fc">回测档案</a> · '
+      + '<a href="' + esc(links.data || '/data') + '" style="color:#a5b4fc">数据</a>'
+      + (c.generated_at ? ' · 生成于 ' + esc(c.generated_at) : '');
+    var kpi = [
+      ['工厂候选进链', c.factory_n, '入选 ' + ((c.factory_selected || []).length) + ' 条'],
+      ['因子入选', c.factor_selected_n, '与工厂同口径'],
+      ['WF OOS 保持比', n2(wf.oos_ratio, 2), '测试/训练 ICIR'],
+      ['方向一致率', n2(wf.sign_consistency, 3), '训练定向 vs 测试实测'],
+      ['Bonferroni', n2(idp.bonferroni_M, 5), '0.05/N=' + n2(idp.bonferroni_N, 5) + '（未去同源）'],
+      ['密封样本外', '最后 30%', '只在结论时评估一次']
+    ].map(function (k) {
+      return '<div class="ff-kpi"><div class="k">' + esc(k[0]) + '</div><div class="v">'
+        + esc(k[1] == null ? '—' : k[1]) + '</div><div class="s">' + esc(k[2] || '') + '</div></div>';
+    }).join('');
+    kp.innerHTML = kpi;
+    var rows = (c.factory_top || []).slice();
+    // 全量工厂行（digest 只下发 top6 明细；若接口给全量则优先用全量）
+    if ((c.factory || []).length) { rows = c.factory; }
+    rows.sort(function (a, b) { return Math.abs(b.icir || 0) - Math.abs(a.icir || 0); });
+    tb.innerHTML = rows.length ? rows.map(function (r) {
+      return '<tr><td class="ff-code">' + esc(r.factor) + '</td>'
+        + '<td>' + n2(r.ic_mean, 4) + '</td><td>' + n2(r.icir) + '</td><td>' + n2(r.t_nw, 2) + '</td>'
+        + '<td>' + n2(r.monotonic_spearman) + '</td><td>' + n2(r.turnover_mean) + '</td>'
+        + '<td>' + (r.annual_return == null ? '—' : n2(r.annual_return * 100, 2) + '%') + '</td>'
+        + '<td>' + n2(r.sharpe, 2) + '</td><td>' + n2(r.dsr) + '</td>'
+        + '<td>' + chainVTag(r.verdict_oos) + '</td>'
+        + '<td>' + chainGateChips(r) + (r.selected ? ' <span class="ff-tag pass">入选</span>' : '') + '</td></tr>';
+    }).join('') : '<tr><td colspan="11" class="mini">本轮无工厂候选进入因子链（digest 未含明细）</td></tr>';
+    ft.innerHTML = '口径：IC = 截面 RankIC 均值（|IC|&gt;0.03）· 分层 = |Spearman(组序,组均)| ≥0.6 · '
+      + '换手 = top 分位成分变动率 &lt;50% · t(NW) = Newey-West 调整（朴素 t 会高估显著性）· '
+      + 'DSR = Deflated Sharpe（对搜索宽度惩罚）· 样本外 = Walk-Forward + 密封 30% 留出。'
+      + '<br>★「全灭」是有效输出：0 条通过全部检验 = 当前搜索空间无可上线因子，不是流程失败。';
+  }
+
+  document.getElementById('ff-refresh').addEventListener('click', function () { load(true); });
+  load(false);
+  setInterval(function () { load(false); }, 60000);
+})();
+</script>
+
+<div class="mini" style="text-align:center;margin-top:18px;opacity:.7"><span class="dsq-brand">Deepseek HARNESS Quant</span><span style="color:var(--muted)"> · 作者：LW </span><span style="opacity:.5"> · 低频主观量化 · 宁缺毋滥</span></div>
+</body>
+</html>

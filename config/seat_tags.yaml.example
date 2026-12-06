@@ -1,0 +1,155 @@
+# 龙虎榜席位标签库（唯一真源；读：data/build_seat_flow.py）
+# 来源：uzi-investor-panel/references/seats_23.yaml（MIT；wbh604/UZI-Skill）
+# 用途：把 lhb_dept_daily 的 dept_name 分为 机构/北向/游资/散户/其他，输出股票×日期的分类净买。
+# 边界：这是「席位行为分类」的公开代理，不是账户级投资者分类（见数据边界第 94 条）。
+version: 1
+source: uzi-investor-panel/references/seats_23.yaml (MIT; wbh604/UZI-Skill)
+institution:
+- 机构专用
+northbound:
+- 股通
+retail:
+- 东方财富
+- 拉萨
+aggregate_blocklist:
+- 自然人
+- 中小投资者
+- 机构
+hot_money:
+- nickname: 章盟主
+  real_name: 章建平
+  premium: neutral
+  seats:
+  - 国泰君安证券股份有限公司上海江苏路证券营业部
+  - 国泰君安证券股份有限公司宁波彩虹北路证券营业部
+  - 中信证券股份有限公司杭州延安路证券营业部
+- nickname: 孙哥
+  real_name: 孙煜
+  premium: neutral_positive
+  seats:
+  - 中信证券股份有限公司上海溧阳路证券营业部
+  - 中信证券股份有限公司上海古北路证券营业部
+  - 中信证券股份有限公司上海分公司
+- nickname: 赵老哥
+  real_name: 赵强
+  premium: positive
+  seats:
+  - 浙商证券股份有限公司绍兴解放北路证券营业部
+  - 中国银河证券股份有限公司绍兴证券营业部
+  - 中国银河证券股份有限公司北京阜成路证券营业部
+- nickname: 佛山无影脚
+  real_name: 廖国沛
+  premium: negative
+  seats:
+  - 光大证券股份有限公司佛山绿景路证券营业部
+  - 光大证券股份有限公司佛山季华六路证券营业部
+  - 湘财证券股份有限公司佛山祖庙路证券营业部
+- nickname: 炒股养家
+  real_name: null
+  premium: next_day_70
+  seats:
+  - 华鑫证券有限责任公司上海红宝石路证券营业部
+  - 华鑫证券有限责任公司上海宛平南路证券营业部
+- nickname: 陈小群
+  real_name: 陈宴群
+  premium: next_day_57
+  seats:
+  - 中国银河证券股份有限公司大连黄河路证券营业部
+- nickname: 呼家楼
+  real_name: null
+  premium: null
+  seats:
+  - 中信证券股份有限公司上海凯滨路证券营业部
+  - 中信证券股份有限公司北京总部
+  - 中信建投证券股份有限公司北京朝外大街证券营业部
+- nickname: 方新侠
+  real_name: null
+  premium: null
+  seats:
+  - 兴业证券股份有限公司陕西分公司
+  - 中信证券股份有限公司西安朱雀大街证券营业部
+- nickname: 作手新一
+  real_name: 严冬
+  premium: null
+  seats:
+  - 国泰君安证券股份有限公司南京太平南路证券营业部
+- nickname: 小鳄鱼
+  real_name: null
+  premium: null
+  seats:
+  - 南京证券股份有限公司南京大钟亭证券营业部
+  - 中金财富证券有限公司南京龙蟠中路证券营业部
+- nickname: 交易猿
+  real_name: null
+  premium: null
+  seats:
+  - 华泰证券股份有限公司天津东丽开发区二纬路证券营业部
+  - 招商证券股份有限公司福州六一中路证券营业部
+- nickname: 毛老板
+  real_name: null
+  premium: null
+  seats:
+  - 国泰君安证券股份有限公司北京光华路证券营业部
+  - 方正证券股份有限公司乐山龙游路证券营业部
+  - 广发证券股份有限公司上海东方路证券营业部
+- nickname: 消闲派
+  real_name: null
+  premium: null
+  seats:
+  - 华泰证券股份有限公司浙江分公司
+- nickname: 拉萨天团
+  real_name: null
+  premium: negative
+  seats:
+  - 东方财富证券股份有限公司拉萨
+- nickname: 成都帮
+  real_name: null
+  premium: null
+  seats:
+  - 华泰证券股份有限公司成都南一环路第二证券营业部
+- nickname: 苏南帮
+  real_name: null
+  premium: null
+  seats:
+  - 华泰证券股份有限公司无锡
+  - 华泰证券股份有限公司镇江
+  - 华泰证券股份有限公司南京
+- nickname: 宁波桑田路
+  real_name: null
+  premium: null
+  seats:
+  - 国盛证券有限责任公司宁波桑田路证券营业部
+- nickname: 六一中路
+  real_name: null
+  premium: null
+  seats:
+  - 招商证券股份有限公司福州六一中路证券营业部
+- nickname: 流沙河
+  real_name: null
+  premium: null
+  seats:
+  - 招商证券股份有限公司北京车公庄西路证券营业部
+  - 华泰证券股份有限公司上海武定路证券营业部
+- nickname: 古北路
+  real_name: null
+  premium: null
+  seats:
+  - 中信证券股份有限公司上海古北路证券营业部
+- nickname: 北京炒家
+  real_name: null
+  premium: null
+  seats:
+  - 首板专精，无固定席位
+- nickname: 瑞鹤仙
+  real_name: null
+  premium: null
+  seats:
+  - 银河证券
+  - 招商证券深圳
+- nickname: 鑫多多
+  real_name: null
+  premium: null
+  seats:
+  - 华鑫证券
+  - 招商证券
+  - 中信证券

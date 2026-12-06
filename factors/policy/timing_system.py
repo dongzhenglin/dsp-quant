@@ -33,9 +33,18 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent.parent
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
-BARS_DB = r"data/cache/bars.db"
+BARS_DB = str(_CACHE_DIR / "bars.db")
 OUT_DIR = BASE / "output"
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接统一走 data/ro_connect.py::connect_ro（唯一判据来源，
+#   守卫 ro_connect.py:71）：`-wal`/`-journal` 非空或库文件头第 18/19 字节=2 ⇒ 拒绝 immutable、
+#   回落 mode=ro。理由：`immutable=1` **完全不读 `-wal`** ⇒ 有未 checkpoint 的 WAL 时**静默少读
+#   已提交行**（受控实验 1000+500 行只读到 1000 行且不报错；证据 fixes_D.md §D1）。本文件原 3 处
+#   硬写 immutable（bars.db ×2 处 + macro.db）：择时是买入决策入口，读旧值＝按过期市场打分。
+from data.ro_connect import connect_ro
 
 
 def _f(v):
@@ -48,7 +57,7 @@ def _f(v):
 
 
 def _bars_conn():
-    return sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+    return connect_ro(BARS_DB, timeout=3)       # ★D1/B1：见文件头（bars.db WAL 库）
 
 
 # ★2026-08-12 #135：双库合并探测（#102 教训复发点修复）
@@ -73,14 +82,16 @@ def _merged_max_date() -> str:
         from pathlib import Path as _P
         for _p in sorted(_P(BARS_DB).parent.glob("bars_incr_*.db"))[-3:]:
             try:
-                conns.append(sqlite3.connect(f"file:{_p}?mode=ro&immutable=1", uri=True, timeout=3))
+                conns.append(connect_ro(_p, timeout=3))     # ★D1/B1：见文件头（增量库）
             except Exception:
                 pass
     except Exception:
         pass
     for _c in conns:
         try:
-            r = _c.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
+            # ★2026-10-05 同下面两处兜底：锁 adjust='qfq'，避免 hfq/none 变体把最新交易日
+            #   推到没有 qfq 行的那一天（会让兜底查询命中 0 行 → 误报"bars 无数据（中性）"）。
+            r = _c.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
             if r and (mx is None or r > mx):
                 mx = r
         except Exception:
@@ -95,35 +106,81 @@ def _merged_max_date() -> str:
     return mx or ""
 
 
+# ★2026-10-06 快照通道表（供应商 → 本地兜底），与 `deck/live_api.py::_breadth_files` **同一条纪律**：
+#   ① 供应商交付件 `data/factorpool/output/market_snapshot_ext*.json`（含 daily_scores 子目录）**优先**；
+#   ② 本仓自产的本地兜底在 `data/cache/breadth/`（`scripts/build_breadth_cache.py`，
+#      `formula_version=breadth_local_v1`，产物自带 `source=local_fallback`；**目录物理隔离、不冒充供应商**）。
+#   缺陷背景（用户 2026-10-06 报障：门户「市场择时 · 风格」恒显示「未知（外包快照缺失）」）：
+#   原 `_snapshot_fresh()` 只 glob 上面两个**供应商**目录 ⇒ 本机供应商件从未到场 ⇒ `snap=None`
+#   ⇒ `_style_state()` 永远走「外包快照缺失」分支；而**同一份响应**里 `snapshot`（由 live_api 的
+#   供应商→本地解析顺序下发）早已带 `ind_breadth_60=0.6452 / divergence_60=-0.0147` 与
+#   `source=local_fallback` —— 即**数据在、判定路径看不见它**。
+#   `factors/policy/breadth_local.py` 模块文档第 57-60 行本就写明这些字段「都能被
+#   `timing_system.py::breadth_score/_style_state` 与页面直接消费」⇒ 本模块是该通道的**既定消费方**，
+#   属实现漏读，不是口径变更（本地兜底只在供应商件缺席时生效，到位即自动让位）。
+_SNAPSHOT_CHANNELS = (
+    ("vendor", "data/factorpool/output", "market_snapshot_ext*.json"),
+    ("vendor", "data/factorpool/output/daily_scores", "market_snapshot_ext*.json"),
+    ("local", "data/cache/breadth", "market_snapshot_ext_????????.json"),
+)
+
+
+def _snap_date_of(path, d: dict) -> str:
+    """快照的**内容口径日期**：优先 JSON `date`，缺失时回落到文件名里的 YYYYMMDD。"""
+    s = str((d or {}).get("date") or "").strip()
+    if s:
+        return s
+    import re as _re, os as _os
+    _m = _re.search(r"(\d{4})(\d{2})(\d{2})", _os.path.basename(str(path)))
+    return f"{_m.group(1)}-{_m.group(2)}-{_m.group(3)}" if _m else ""
+
+
 def _snapshot_fresh() -> dict:
-    """外包 market_snapshot_ext 内容日期新鲜度检查（#135 新增，与 #123 内容滞后感知同款）
-    返回 {snap: 快照 dict 或 None, fresh: bool, lag_days: int, file: str}
-    滞后 > 3 个交易日 → 视为过期（H27 降档/风格判定跳过，note 标注）"""
+    """market_snapshot_ext 内容日期新鲜度检查（#135 新增，与 #123 内容滞后感知同款）
+    返回 {snap: 快照 dict 或 None, fresh: bool, lag_days: int, file: str, channel: str}
+    滞后 > 3 个交易日 → 视为过期（H27 降档/风格判定跳过，note 标注）
+
+    ★2026-10-06：改为**双通道**读取（供应商 → 本地兜底，见 _SNAPSHOT_CHANNELS），
+    并按**内容日期**取最新。为什么不能按 mtime 取：本地兜底目录里逐日产物是**同一批**写出的，
+    mtime 只差毫秒且顺序不可靠——实测按 mtime 取到的是 `market_snapshot_ext_20260923.json`
+    而非 `_20260930.json`（会误判「滞后 7 天 ⇒ 过期」）。
+    """
     import glob as _g
     from pathlib import Path as _P
-    for _sd in ("data/factorpool/output",
-                "data/factorpool/output/daily_scores"):
-        _fs = sorted(_g.glob(_sd + "/market_snapshot_ext*.json"), key=lambda p: _P(p).stat().st_mtime)
-        if not _fs:
+    for _ch, _rel, _pat in _SNAPSHOT_CHANNELS:
+        _best = None   # (内容日期, mtime, 路径, dict)
+        for _p in _g.glob(str(BASE / _rel / _pat)):
+            try:
+                _d = json.loads(_P(_p).read_text(encoding="utf-8"))
+            except Exception:
+                continue
+            if not isinstance(_d, dict):
+                continue
+            try:
+                _mt = _P(_p).stat().st_mtime
+            except Exception:
+                _mt = 0.0
+            _cand = (_snap_date_of(_p, _d), _mt, _p, _d)
+            if _best is None or (_cand[0], _cand[1]) > (_best[0], _best[1]):
+                _best = _cand
+        if _best is None:
             continue
-        try:
-            d = json.loads(_P(_fs[-1]).read_text(encoding="utf-8"))
-            sdate = str(d.get("date") or "")
-            mx = _merged_max_date()
-            lag = 0
-            if sdate and mx:
-                try:
-                    from datetime import date as _D
-                    _d0, _d1 = _D.fromisoformat(sdate), _D.fromisoformat(mx)
-                    # 简单日历日差（交易日近似，滞后 3 日历日 ≈ 3 交易日足够防御）
-                    lag = ( _d1 - _d0).days
-                except Exception:
-                    lag = 0
-            fresh = lag <= 3
-            return {"snap": d, "fresh": fresh, "lag_days": lag, "file": _P(_fs[-1]).name}
-        except Exception:
-            continue
-    return {"snap": None, "fresh": False, "lag_days": 999, "file": ""}
+        _key, _mt, _p, d = _best
+        sdate = str(d.get("date") or _key or "")
+        mx = _merged_max_date()
+        lag = 0
+        if sdate and mx:
+            try:
+                from datetime import date as _D
+                _d0, _d1 = _D.fromisoformat(sdate), _D.fromisoformat(mx)
+                # 简单日历日差（交易日近似，滞后 3 日历日 ≈ 3 交易日足够防御）
+                lag = (_d1 - _d0).days
+            except Exception:
+                lag = 0
+        fresh = lag <= 3
+        return {"snap": d, "fresh": fresh, "lag_days": lag, "file": _P(_p).name, "channel": _ch}
+    return {"snap": None, "fresh": False, "lag_days": 999, "file": "",
+            "channel": "", "tried": [c[1] for c in _SNAPSHOT_CHANNELS]}
 
 
 def policy_score() -> dict:
@@ -186,11 +243,10 @@ def macro_score() -> dict:
         _rl_cn = {"strong_uptrend": "强势上行", "uptrend": "上行", "choppy": "震荡",
                   "downtrend": "下行", "strong_downtrend": "弱势下行"}.get(rl, "中性")
         note = f"Regime={rl}"
-        # ★#105 真实宏观库修正（macro.db immutable）
+        # ★#105 真实宏观库修正（★2026-10-04 D1/B1：改走 connect_ro —— 原硬写 immutable，
+        #   而 macro.db 带 -wal 时会漏读最新社融/利率；相对路径字面量保持不变以免改变取库口径）
         try:
-            import sqlite3 as _sq
-            _con = _sq.connect("file:data/cache/macro.db?mode=ro&immutable=1",
-                               uri=True, timeout=3)
+            _con = connect_ro("data/cache/macro.db", timeout=3)
             # 社融趋势（近3月均 vs 近6月均；1 月季节性冲高用 6 月整体基准平滑）
             _sf = [r[0] for r in _con.execute(
                 "SELECT sf_increment FROM social_finance ORDER BY month DESC LIMIT 6").fetchall()]
@@ -250,8 +306,8 @@ def sentiment_score() -> dict:
     zone 映射：恐慌底部90 / 偏冷70 / 中性50 / 偏热30 / 过热15。外包缺失 → bars 兜底。"""
     # ★外包温度计优先（五指标：宽度/行业轮动/涨停情绪/动量/分化修正）
     try:
-        for _sd in ("data/factorpool/output",
-                    "data/factorpool/output/daily_scores"):
+        for _sd in (str(BASE / "data" / "factorpool" / "output"),
+                    str(BASE / "data" / "factorpool" / "output" / "daily_scores")):
             _fs = sorted(glob.glob(_sd + "/market_emotion_temp*.json"), key=os.path.getmtime)
             if _fs:
                 d = json.loads(Path(_fs[-1]).read_text(encoding="utf-8"))
@@ -279,8 +335,15 @@ def sentiment_score() -> dict:
     try:
         con = _bars_conn()
         mx = _merged_max_date()   # ★#135 双库合并探测（增量库可能含更新日）
+        # ★2026-10-05 【数据边界】必须锁 adjust='qfq'：daily_bar 主键是 (code,date,**adjust**)，
+        #   同一天同时存在 qfq / none / hfq 三份（hfq 由 eltdx:hfq_aligned 写入，且**只有 close、
+        #   preclose 为 NULL**）。原查询不带 adjust ⇒ n = 三份行数之和（2026-09-30 = 16,662），
+        #   而分子 `close and preclose` 只统计到 qfq+none 两份 ⇒ 涨停密度被系统性低估
+        #   （实测 0.9% vs 正确 1.33%）。全仓其余模块（breadth_local/pitch/scan…）都带 adjust，
+        #   本文件 3 处兜底是唯一漏网（详见 docs/数据边界全量明细.md 第 28 条）。
         rows = con.execute(
-            "SELECT close, preclose, volume, amount FROM daily_bar WHERE date=?", (mx,)).fetchall()
+            "SELECT close, preclose, volume, amount FROM daily_bar WHERE date=? AND adjust='qfq'",
+            (mx,)).fetchall()
         con.close()
         if not rows:
             return {"score": 50, "note": "bars 无数据（中性）"}
@@ -318,8 +381,8 @@ def breadth_score() -> dict:
     ind_breadth_60（H30 阈值型：<0.2=🔥恐慌底部加仓 1 档 / >0.8=高位钝化）。
     行业宽度优先（H30 比个股宽度强 2 倍，权重 0.6）。外包缺失 → bars 兜底。"""
     try:
-        for _sd in ("data/factorpool/output",
-                    "data/factorpool/output/daily_scores"):
+        for _sd in (str(BASE / "data" / "factorpool" / "output"),
+                    str(BASE / "data" / "factorpool" / "output" / "daily_scores")):
             _fs = sorted(glob.glob(_sd + "/market_snapshot_ext*.json"), key=os.path.getmtime)
             if _fs:
                 d = json.loads(Path(_fs[-1]).read_text(encoding="utf-8"))
@@ -362,8 +425,12 @@ def breadth_score() -> dict:
     try:
         con = _bars_conn()
         mx = _merged_max_date()   # ★#135 双库合并探测
+        # ★2026-10-05 【数据边界】同 sentiment_score：必须锁 adjust='qfq'。
+        #   否则 n = 16,662（三份 adjust 之和）而 up 只来自 qfq+none 两份
+        #   ⇒ 宽度占比被系统性低估（实测 30.8%/33.9 分 vs 正确 46.2%/50.7 分），
+        #   直接污染择时四维中的「宽度」→ 影响 L0 买入适宜度总分。
         rows = con.execute(
-            "SELECT close, preclose FROM daily_bar WHERE date=?", (mx,)).fetchall()
+            "SELECT close, preclose FROM daily_bar WHERE date=? AND adjust='qfq'", (mx,)).fetchall()
         con.close()
         if not rows:
             return {"score": 50, "note": "bars 无数据（中性）"}
@@ -372,9 +439,13 @@ def breadth_score() -> dict:
         pct = up / n
         sc = max(10, min(95, pct * 100 * 1.1))   # 50% 宽度 → 55 分
         state = "普涨" if pct >= 0.6 else ("涨多跌少" if pct >= 0.5 else ("跌多涨少" if pct >= 0.4 else "普跌"))
-        return {"score": round(sc, 1), "note": f"上涨 {up}/{n}（{pct:.0%}）{state}（bars 兜底）"}
+        # ★2026-10-05 补 short（#351「reason 用 short 短结论」）：原兜底缺该键 ⇒
+        #   evaluate() 的 reason 退化成整段 note（"宽度 51（上涨 2565/5554（46%）跌多涨少（bars 兜底））"），
+        #   门户摘要条因此被截断成半句话。分档口径与上面外包路径的 _short 严格一致。
+        _short = "恐慌" if sc >= 80 else ("偏冷" if sc >= 60 else ("中性" if sc >= 40 else ("偏热" if sc >= 30 else "亢奋")))
+        return {"score": round(sc, 1), "note": f"上涨 {up}/{n}（{pct:.0%}）{state}（bars 兜底）", "short": _short}
     except Exception as e:
-        return {"score": 50, "note": f"宽度分异常（{str(e)[:40]}）"}
+        return {"score": 50, "note": f"宽度分异常（{str(e)[:40]}）", "short": "中性"}
 
 
 def _style_state() -> dict:
@@ -390,20 +461,30 @@ def _style_state() -> dict:
     try:
         _sf = _snapshot_fresh()   # ★#135 快照内容日期新鲜度检查（复用，统一读取点）
         d = _sf.get("snap")
+        _ch = _sf.get("channel") or ""
+        # ★2026-10-06 通道人话标签（note 只描述事实，页面不再写死「外包快照缺失」字样）
+        _chn = "本地兜底" if _ch == "local" else "外包快照"
         if not d:
-            return {"style": "未知", "note": "外包快照缺失", "divergence_60": None, "ind_breadth_60": None,
-                    "fresh": False}
+            _tried = "、".join(_sf.get("tried") or [c[1] for c in _SNAPSHOT_CHANNELS])
+            return {"style": "未知", "note": f"快照缺失（供应商与本地兜底目录均无产物：{_tried}）",
+                    "note_short": "快照缺失",
+                    "divergence_60": None, "ind_breadth_60": None,
+                    "fresh": False, "channel": "", "source": ""}
         if not _sf.get("fresh"):
-            return {"style": "未知", "note": f"外包快照内容滞后 {_sf.get('lag_days')} 天（{d.get('date')}），风格暂不判定",
+            return {"style": "未知", "note": f"{_chn}内容滞后 {_sf.get('lag_days')} 天（{d.get('date')}），风格暂不判定",
+                    "note_short": f"{_chn}内容滞后 {_sf.get('lag_days')} 天",
                     "divergence_60": _f(d.get("divergence_60")), "ind_breadth_60": _f(d.get("ind_breadth_60")),
-                    "fresh": False, "snap_file": _sf.get("file")}
+                    "fresh": False, "snap_file": _sf.get("file"), "channel": _ch,
+                    "source": d.get("source") or ""}
         ib = _f(d.get("ind_breadth_60"))
         dv = _f(d.get("divergence_60"))
         # ★2026-08-12 C-10 量化拥挤度（外包 crowding_signal → market_snapshot_ext 字段）：
         #   crowding_pctile>0.8=市场过热（C-10 实证：拥挤度 Q5 未来20日仅 +0.19% vs Q1 +2.45%）
         cp = _f(d.get("crowding_pctile"))
         if ib is None and dv is None and cp is None:
-            return {"style": "未知", "note": "外包快照无风格字段", "divergence_60": dv, "ind_breadth_60": ib}
+            return {"style": "未知", "note": f"{_chn}无风格字段", "note_short": f"{_chn}无风格字段",
+                    "divergence_60": dv, "ind_breadth_60": ib,
+                    "channel": _ch, "source": d.get("source") or ""}
         # 判小盘/大盘相对强弱：divergence_60>0 = 大盘强（前50>等权），<0 = 小盘强
         small_strong = (dv is not None and dv < -0.02)
         big_strong = (dv is not None and dv > 0.02)
@@ -424,13 +505,20 @@ def _style_state() -> dict:
             note = (note + f"；拥挤度分位 {cp:.0%} 过热（C-10：Q5 未来20日仅 +0.19%）")
         elif cp is not None and cp > 0.6:
             note = (note + f"；拥挤度分位 {cp:.0%} 偏高")
-        return {"style": style, "note": note,
+        if _ch == "local":
+            # 纪律（AGENTS「不伪造数字」/breadth_local.py）：本地兜底必须显式标注，不冒充供应商口径
+            note = note + "（本地兜底口径 breadth_local_v1，非供应商原口径）"
+        # ★2026-10-06 展示用短标签（note_short）：note 含判定依据+口径声明共 40+ 字，门户「风格」行
+        #   只能容下一小段，前端硬截会把「本地兜底口径」这半句切掉 ⇒ 由后端给一句可截的短标签，
+        #   全文仍走 note（前端 title 悬停可见）。供应商通道无需口径声明 ⇒ 空串（前端不显示）。
+        return {"style": style, "note": note, "note_short": "本地兜底口径" if _ch == "local" else "",
                 "divergence_60": dv, "ind_breadth_60": ib, "crowding_pctile": cp,
-                "fresh": True, "snap_file": _sf.get("file"),
-                "evidence": "H30 行业轮动 + H27 大小盘分化 + C-10 量化拥挤（外包快照）"}
+                "fresh": True, "snap_file": _sf.get("file"), "channel": _ch,
+                "source": d.get("source") or "",
+                "evidence": "H30 行业轮动 + H27 大小盘分化 + C-10 量化拥挤（%s）" % _chn}
     except Exception:
         pass
-    return {"style": "未知", "note": "快照读取失败"}
+    return {"style": "未知", "note": "快照读取失败", "note_short": "快照读取失败"}
 
 
 def _style_adjust(fit: dict, style: str) -> dict:

@@ -10,6 +10,17 @@
   var DOWN_LABELS = {}; // 类型降权提示
   var CODE_OTYPE = {};  // code  otype（降权确认用）
   var _doneLoaded = false;  // ★2026-08-14 审批状态预填只做一次
+  /* ★2026-10-06 P-F-4：code → 决策日（'YYYY-MM-DD'，与后端 rec.date 同源）。
+     /api/decisions 是 **append 账本**，同一 code 可跨日多次买入（实测 002595.SZ 于
+     2026-09-14 / 2026-09-16 各一条）——仅按 code 判重会让历史买入把今天的卡片永久锁成
+     "已买入"并阻断当天审批。故新增按「决策日 >= 卡片数据日」的判定 isDone()。 */
+  var _doneAt = {};
+
+  function todayStr() {
+    var n = new Date();
+    function p(x) { return (x < 10 ? '0' : '') + x; }
+    return n.getFullYear() + '-' + p(n.getMonth() + 1) + '-' + p(n.getDate());
+  }
 
   function toast(msg) {
     var t = document.getElementById('lw-toast');
@@ -46,26 +57,53 @@
     //   ★实测 /api/decisions 直接返回数组（非 {decisions:[...]}），两形态都兼容
     if (!_doneLoaded) {
       _doneLoaded = true;
-      LW.api.get('/api/decisions').then(function (d) {
-        var list = Array.isArray(d) ? d : ((d && d.decisions) || []);
-        list.forEach(function (r) {
-          if (r && r.code) {
-            var a = (r.action || '').toLowerCase();
-            if (a === 'buy' || a === 'drop') LW.decide._done[r.code] = a;
-          }
-        });
-        LW.decide._emit('__loaded');
-      }).catch(function () {});
+      _reloadDone();
     }
+  }
+
+  /* ★2026-10-06 P-F-11：把 /api/decisions 账本灌进 _done/_doneAt（就地清空后重建）。
+     抽成独立函数是为了撤回后能**按剩余账本重建**——撤回一笔后同 code 可能仍有历史记录，
+     若沿用「delete _done[code]」会把它一并抹掉（历史卡片判重状态错乱）。 */
+  function _applyDone(d) {
+    var list = Array.isArray(d) ? d : ((d && d.decisions) || []);
+    var done = LW.decide._done, at = LW.decide._doneAt;
+    Object.keys(done).forEach(function (k) { delete done[k]; });
+    Object.keys(at).forEach(function (k) { delete at[k]; });
+    list.forEach(function (r) {
+      if (r && r.code) {
+        var a = (r.action || '').toLowerCase();
+        if (a === 'buy' || a === 'drop') {
+          done[r.code] = a;
+          at[r.code] = r.date || '';
+        }
+      }
+    });
+    LW.decide._emit('__loaded');
+    return list.length;
+  }
+
+  function _reloadDone() {
+    return LW.api.get('/api/decisions').then(_applyDone).catch(function () {});
+  }
+
+  /* 该卡片是否已决策：返回 'buy' / 'drop' / null。
+     day = 卡片数据日（pitch_date / add_date）；决策日 >= day 才算"本卡片已决策"，
+     否则视为**历史决策（过期）**，允许重新审批。缺 day 或缺决策日时退回旧行为（只看 code）。 */
+  function isDone(code, day) {
+    var a = LW.decide._done[code];
+    if (!a) return null;
+    var d = LW.decide._doneAt[code];
+    if (!day || !d) return a;
+    return d >= day ? a : null;
   }
 
   function confirmIf(msg) {
     return window.confirm(msg);
   }
 
-  function approve(code, action, name, otype) {
+  function approve(code, action, name, otype, day) {
     init();
-    var d = LW.decide._done[code];
+    var d = isDone(code, day);   // ★2026-10-06 P-F-4：按数据日判定（day 由按钮 data-day 回传）
     if (action !== 'undo' && d) return Promise.resolve({ skipped: true });
 
     // 环境不适合买入  二次确认（择时结论传导到审批）
@@ -97,14 +135,24 @@
     return fetch('/api/decide', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code: code, action: action, note: note })
+      // ★2026-10-06 P-F-11：撤回带 **该笔决策日**（_doneAt，来自 /api/decisions），不是卡片数据日
+      //   ⇒ 后端只删这一笔；同 code 的其余历史记录与远期池 decided 标记/未成交持仓不被连带回退。
+      //   无日期时传空串，后端退回旧行为（删该 code 全部）。
+      body: JSON.stringify(action === 'undo'
+        ? { code: code, action: action, note: note, date: (LW.decide._doneAt || {})[code] || '' }
+        : { code: code, action: action, note: note })
     }).then(function (r) { return r.json(); }).then(function (res) {
       if (res.ok) {
         if (action === 'undo') {
+          // ★2026-10-06 P-F-11：先乐观清除（防连点），响应后按剩余账本重建 _done/_doneAt
           delete LW.decide._done[code];
-          toast(code + ' 审批已撤回');
+          delete LW.decide._doneAt[code];
+          var _rm = (res.removed != null) ? res.removed : 1;
+          toast(code + (_rm ? ' 审批已撤回' : ' 无可撤回记录')
+                + (res.kept ? '（该股保留 ' + res.kept + ' 条历史记录）' : ''));
         } else {
           LW.decide._done[code] = action;
+          LW.decide._doneAt[code] = res.date || todayStr();   // ★2026-10-06 P-F-4：记决策日（后端回显优先）
           // ★2026-08-15 周一 UX：持仓满 5/5 时 buy 会进超限（被拒）而非入持仓——
           //   toast 明示，避免用户误以为已买到（决策页持仓条同步刷新显示名额/超限）
           toast(code + (action === 'buy'
@@ -112,6 +160,7 @@
             : ' 已放弃'));
         }
         if (LW.api && LW.api.clear) LW.api.clear();   // 清缓存，reload 时强制拉最新
+        if (action === 'undo') _reloadDone();         // ★P-F-11：按剩余账本重建（可能仍有历史记录）
         LW.decide._emit(code);
         return res;
       }
@@ -127,7 +176,10 @@
   var _listeners = {};
   LW.decide = {
     _done: {},
+    _doneAt: _doneAt,
     _listeners: _listeners,
+    init: init,          // ★2026-10-06 P-F-3：显式导出（此前 init 是 IIFE 私有，页面无从调用）
+    isDone: isDone,      // ★2026-10-06 P-F-4：按数据日判定
     approve: approve,
     toast: toast,
     on: function (fn) { var k = Date.now() + '' + Math.random(); _listeners[k] = fn; return k; },
@@ -171,8 +223,19 @@
           return;
         }
         var act = b.classList.contains('v2-btn-buy') ? 'buy' : (b.classList.contains('v2-btn-drop') ? 'drop' : 'undo');
-        approve(b.getAttribute('data-code'), act, b.getAttribute('data-name'), b.getAttribute('data-otype'));
+        approve(b.getAttribute('data-code'), act, b.getAttribute('data-name'), b.getAttribute('data-otype'),
+                b.getAttribute('data-day'));   // ★2026-10-06 P-F-4：卡片数据日（判重按决策日 >= 数据日）
       });
     }
   };
+
+  /* ★2026-10-06 P-F-3 修复（HIGH）：L44-59 注释声称"页面加载时从 /api/decisions 预填 _done"，
+     但 init() 此前**既未导出、也无任何调用点**（全仓 grep 无 LW.decide.init）⇒
+       ① 预填从未执行：刷新后已审批的股票仍显示"买入/放弃"，指令卡的"待审批"计数虚高；
+       ② 首击防重失效：approve() 内部才 init()，而 fetch 未返回前 _done 仍空 → 可重复 POST
+          （服务端 /api/decide 为 append 语义；撤回是破坏性写——★2026-10-06 P-F-11 起
+          撤回携带 _doneAt[code] 决策日，后端只删该日一笔，历史记录与联动标记保留）。
+     init() 幂等（TM 缓存 + _doneLoaded），且本组件依赖 LW.api（api.js 先于本文件加载），
+     故在此兜底自动初始化；显式调用仍可用 LW.decide.init()。 */
+  try { if (window.LW && LW.api && LW.api.get) init(); } catch (e) {}
 })();

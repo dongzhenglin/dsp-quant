@@ -22,21 +22,45 @@
 import glob
 import json
 import os
-import sqlite3
 import sys
 from datetime import datetime
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent.parent   # risk/ → deepseek-harness-quant
+# ★2026-09-25：本机控制台默认 GBK，直接 print emoji 会 UnicodeEncodeError（退出码 1）
+#   → 统一强制 UTF-8（惯例同 scripts/install_tasks.py:26-30）；不删 emoji（它们写入 JSON/前端可见文案）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+BASE = Path(__file__).resolve().parent.parent   # risk/ → DSHQuant
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-BARS_DB = r"data/cache/bars.db"
-FIN_TS_DB = r"data/cache/finance_ts.db"
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data/cache/..."：工作目录非仓库根时会**静默新建空库**并返回 0 行
+#   → 止损监测全部 NO_DATA、财务证伪失效，同时污染 CWD。改走 data/cache.py 规范解析器
+#   （优先 LWQUANT_CACHE_DIR，其次 params.yaml data.cache_dir）——写法同 risk/stock_risk.py:40-44。
+#   注意：_ro() 用 file: URI，故取 posix 形式（与 execution/paper_broker.py 同惯例）。
+from data.cache import CACHE_DIR as _CACHE_DIR, DEFAULT_DB as _DEFAULT_BARS_DB   # noqa: E402
+from data.ro_connect import connect_ro   # noqa: E402  ★G-a：_ro() 的守卫式只读连接（见 _ro 注释）
+
+BARS_DB = _DEFAULT_BARS_DB.as_posix()
+FIN_TS_DB = (_CACHE_DIR / "finance_ts.db").as_posix()
 
 
 def _ro(db):
-    return sqlite3.connect(f"file:{db}?mode=ro&immutable=1", uri=True, timeout=3)
+    """只读连接（★2026-10-04 G-a：原 `?mode=ro&immutable=1` → data/ro_connect.connect_ro）。
+
+    为什么必须换（task-7 / D1 同款 BLOCKER）：本函数喂给 `bars.db`（WAL 库）与 `finance_ts.db`
+    —— 止损监测与财务证伪都是**实盘读路径**，`immutable=1` 让 SQLite 完全不读未 checkpoint 的
+    `-wal`，写入窗口内会**静默用到陈旧行**（受控实验：主库 1000 行 + -wal 500 行 ⇒ immutable
+    读到 1000 行且不报错，见 `_verify/audit_reports/fixes_D.md` §D1）。
+    守卫（`data/ro_connect.py:71`）在 `-wal` 非空或文件头第 18/19 字节=WAL 时拒绝 immutable
+    ⇒ 回落 `mode=ro`（能看到 `-wal` 里的已提交行）。
+    """
+    return connect_ro(db, timeout=3)
 
 
 def _latest(files):

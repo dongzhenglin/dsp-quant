@@ -18,11 +18,28 @@ from datetime import datetime
 from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
+
+# ★2026-09-13：子步骤解释器必须优先仓库自带 Python（系统 Python 常无 numpy/pandas
+#   → 子步骤全崩、产物全空；见 data/py_runtime.py 记载的 2026-09-12 事故）。
+try:
+    from data.py_runtime import repo_python as _repo_python
+    PY = _repo_python()
+except Exception:
+    PY = sys.executable
 if str(BASE) not in sys.path:
     sys.path.insert(0, str(BASE))
 
-EXT_DAILY = Path(r"data/factorpool/output/daily_scores")
+EXT_DAILY = BASE / "data" / "factorpool" / "output" / "daily_scores"
 F5 = ("turn_mid_prox", "sentiment", "turnover", "reversal20", "lowvol")
+
+
+class _SupplierLag(Exception):
+    """外部因子池（data/factorpool/，供应商交付）未接入/未运行 → 该项跳过而非硬故障。
+
+    ★2026-09-13：与 check_consistency #392 的 supplier-lag 约定一致（"内容滞后/供应商"
+    不算系统故障）。原实现在外部目录为空时对 fs[-1] 抛 IndexError，被计入硬故障数，
+    导致"系统坏了"的误判（真实原因是外部因子池未安装）。
+    """
 
 
 def _latest(pattern: str, subdir: str = "logs") -> Path:
@@ -48,12 +65,19 @@ def main() -> int:
     try:
         import pandas as pd
         fs = sorted(glob.glob(str(EXT_DAILY / "daily_*.csv")), key=os.path.getmtime)
+        # ★2026-09-13 supplier-lag：外部因子池 (data/factorpool/) 未接入/未运行时
+        #   目录为空 → 原实现 fs[-1] 抛 IndexError，被当成硬故障（系统性误报）。
+        if not fs:
+            print("2) daily: 外部因子池未接入（daily_scores 为空，供应商缺口）→ 跳过（非系统故障）", flush=True)
+            raise _SupplierLag()
         f = Path(fs[-1])
         df = pd.read_csv(f, nrows=3000)
         ok = sum(1 for ft in F5 if f"{ft}_rank" in df.columns and df[f"{ft}_rank"].notna().mean() >= 0.5)
         print(f"2) 最新 daily: {f.name} | 五强列可用 {ok}/5", flush=True)
         if ok < 4:
             print("   ⚠️ 五强 rank 缺失（需检查 scheduler 产出）", flush=True); fails += 1
+    except _SupplierLag:
+        pass
     except Exception as e:
         print(f"2) daily 读取失败: {str(e)[:60]}", flush=True); fails += 1
 
@@ -80,11 +104,16 @@ def main() -> int:
     try:
         import csv as _csv
         fs = sorted(glob.glob(str(EXT_DAILY / "market_*.csv")), key=os.path.getmtime)
+        if not fs:
+            print("5) market crowding: 外部因子池未接入 → 跳过（非系统故障）", flush=True)
+            raise _SupplierLag()
         with open(fs[-1], encoding="utf-8") as fh:
             rd = _csv.DictReader(fh)
             row = next(rd)
         filled = sum(1 for ft in F5 if row.get(f"crowding_{ft}", "").strip())
         print(f"5) market crowding: {os.path.basename(fs[-1])} 填充 {filled}/5", flush=True)
+    except _SupplierLag:
+        pass
     except Exception as e:
         print(f"5) crowding 失败: {str(e)[:60]}", flush=True)
 
@@ -146,8 +175,16 @@ def main() -> int:
     # 10) ★2026-08-11 百轮#46：数据一致性交叉校验（Pitch/机会池/持仓/短线/决策链/止盈多来源一致）
     try:
         import subprocess as _sp
-        _r = _sp.run([sys.executable, str(BASE / "data" / "check_consistency.py")],
-                     capture_output=True, text=True, timeout=120)
+        # ★2026-09-13 修复：原 text=True 未指定 encoding → Windows 下用本地编码，
+        #   而子进程（含其嵌套 subprocess）混有 GBK 字节 → reader 线程 UnicodeDecodeError、
+        #   父进程阻塞到 timeout，第 10 项结果不可信。统一 utf-8 + errors=replace。
+        # ★R549（2026-11-24 实证）：这里原来没给子进程传 -X utf8 ⇒ Windows 下子进程 stdout
+        #   是 GBK 管道，而 check_consistency.py 会打印 ✅/⚠️ ⇒ UnicodeEncodeError ⇒ rc=1
+        #   ⇒ 本脚本误报「数据一致性 ⚠️」⇒ 直接影响「管道落地验证」判失败（假失败）。
+        #   直接跑（控制台）时看不出问题，只有"被捕获输出"时才炸 —— 所以必须显式 -X utf8。
+        _r = _sp.run([PY, "-X", "utf8", str(BASE / "data" / "check_consistency.py")],
+                     capture_output=True, text=True, timeout=180,
+                     encoding="utf-8", errors="replace")
         _ok = _r.returncode == 0
         _line = [l for l in (_r.stdout or "").splitlines() if "结果:" in l]
         print(f"10) 数据一致性: {'✅' if _ok else '⚠️'} {_line[0] if _line else '（见 check_consistency 输出）'}", flush=True)
@@ -179,7 +216,8 @@ def main() -> int:
         _ch = live_chain()
         _chain = _ch.get("chain") or []
         _names = [n.get("name") for n in _chain]
-        _bad = [n for n in _chain if not n.get("ok")
+        #   ★R158：state=updating（完整管道运行中 · 待重算）不算硬故障——管道还没跑到那一步
+        _bad = [n for n in _chain if not n.get("ok") and n.get("state") != "updating"
                 and not ("内容滞后" in (n.get("note") or "") or "供应商" in (n.get("note") or ""))]
         _ok12 = len(_names) >= 13 and "实盘裁决" in _names and not _bad
         print(f"12) 决策链 13 环节: {'✅' if _ok12 else '⚠️'} {len(_names)} 环节（含实盘裁决）"

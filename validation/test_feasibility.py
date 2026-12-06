@@ -47,8 +47,17 @@ def main():
     print(f"共同交易日: {len(common)} 天")
 
     eng = BtEngine(start=START, end=END)
-    r_cls = eng.backtest_classified(panel, closes, use_mv_pool=True, use_breakout=True,
-                                    mv_map=eng._load_mv_map())
+    # ★2026-10-06（③ 口径收敛）：**不传** `mv_map`（原为 `mv_map=eng._load_mv_map()`）。
+    #   · 原口径 = **单一 as-of 静态快照**（as-of `self.end`=2025-12-31 → hist_mv 月 2025-11，
+    #     5,414 只，**面板** mv_median=86.41 亿，20 个调仓日**全程恒定**，CS-03 降级 104 只）
+    #     —— 旧 CSV 缺失时本来整段跳过，属"改文件后自动生效"的兼容口径，含前视风险；
+    #   · 现口径 = 引擎内 `_mv_pit(day)` 的**逐调仓日 PIT**（hist_mv 月 2020-12…2025-09 逐月变化），
+    #     与 `backtest/bt_engine.py --mode classified` / `test_mv_pool_classified.py` **同口径**。
+    r_cls = eng.backtest_classified(panel, closes, use_mv_pool=True, use_breakout=True)
+    _mm = r_cls.get("mv_months_used") or []
+    print(f"CS-03 口径 = {r_cls.get('mv_pool_caliber')} | PIT 月 {len(_mm)} 个"
+          f"（{_mm[0] if _mm else '—'}~{_mm[-1] if _mm else '—'}）| 调仓日"
+          f" {r_cls.get('mv_rebalance_days')} 个 | right→left 降级累计 {r_cls.get('mv_demoted_total')} 只")
     r_rev = eng.backtest_direction(closes, {"rps_120": -1, "lowvol_60": -1, "mom_20": -1})
 
     bench_ret = closes.pct_change().fillna(0).mean(axis=1)
@@ -69,8 +78,6 @@ def main():
 
     show("买入持有 沪深300", hs300_ret)
     show("买入持有 全池等权(200只)", bench_ret)
-    show("反转+低波（方向化）", pd.Series(r_rev["total"], index=[common[-1]]) if False else
-         pd.Series(0, index=[common[0]]))  # 占位避免出错
     # 直接显示引擎结果
     print(f"{'反转+低波（引擎）':<22s} {r_rev['annual']:>8.1%} {r_rev['max_dd']:>8.1%} {r_rev['sharpe']:>7.2f}")
     print(f"{'分类策略（引擎）':<22s} {r_cls['annual']:>8.1%} {r_cls['max_dd']:>8.1%} {r_cls['sharpe']:>7.2f}")

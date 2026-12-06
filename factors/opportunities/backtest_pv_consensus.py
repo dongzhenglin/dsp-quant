@@ -28,7 +28,10 @@ import pandas as pd
 
 from factors.opportunities.backtest_winrate import _add_months
 
-BARS_DB = r"data\cache\bars.db"
+# ★2026 审计修复：数据库路径走 data.cache 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+BARS_DB = _CACHE_DIR / "bars.db"
 OUT = BASE / "logs" / "pv_consensus_winrates.json"
 
 FIVE = ["turn_mid_prox", "sentiment", "turnover", "reversal20", "lowvol"]
@@ -37,10 +40,15 @@ START = "2020-01-01"
 
 
 def load_bars() -> pd.DataFrame:
-    """qfq 日线：code/date/close/turn/volume（轻量，只取回测需要列）"""
-    con = sqlite3.connect(BARS_DB)
+    """qfq 日线：code/date/open/high/close/turn/volume（T+1 开盘成交 + 一字板过滤所需列）
+
+    ★2026 审计修复：原 SELECT 未取 open/high → 下方 `if "open" in g.columns` 恒假 →
+    回退按 T+1 **收盘**成交，而 meta.note 与 _holding_stats_light docstring 都宣称「T+1 开盘买入」
+    （披露口径与实际计算不符，胜率与 backtest_winrate 不可比）。现补齐 open/high。
+    """
+    con = sqlite3.connect(str(BARS_DB))
     df = pd.read_sql(
-        "SELECT code, date, close, turn, volume FROM daily_bar "
+        "SELECT code, date, open, high, close, turn, volume FROM daily_bar "
         "WHERE adjust='qfq' AND date>='2019-06-01' "
         "AND code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'", con)
     con.close()
@@ -68,9 +76,13 @@ def five_factor_ranks(win: pd.DataFrame) -> pd.DataFrame:
     # sentiment（direction=+1，换手异动大=值大）
     base = turn.rolling(60, min_periods=30).mean()
     f["sentiment"] = (t20 / base.replace(0, np.nan)).iloc[-1]
-    # turn_mid_prox（direction=-1 → 取负，接近中位=值大）
-    med = t20.median(axis=1)
-    f["turn_mid_prox"] = -(t20.sub(med, axis=0)).iloc[-1]
+    # turn_mid_prox（★2026 审计语义定稿：**靠近度**，值越大越好 → direction=+1，不取负）
+    #   原实现 `-(t20 - 横截面中位)` 是「低于市场中位=好」的低换手代理，与因子名
+    #   「换手中位接近度」/ 本地实现 factors/ext_signal_fallback.f_turn_mid_prox
+    #   （1 - |turn - 自身60日中位| / (|中位|+eps)）/ 消费端 scan.py `turn_mid_prox_rank≥0.75`
+    #   三处口径不一致；现统一为「自身 60 日中位靠近度」，与因子池 manifest 的 +1 一致。
+    mid60 = turn.rolling(60, min_periods=30).median()
+    f["turn_mid_prox"] = (1.0 - (turn - mid60).abs() / (mid60.abs() + 1e-12)).iloc[-1]
 
     ranks = pd.DataFrame(index=close.columns)
     for ft in FIVE:
@@ -138,10 +150,20 @@ def run() -> dict:
                 if len(ixs) == 0:
                     continue
                 buy_i = int(ixs[0])
-                buy_px = float(g["open"].iloc[buy_i]) if "open" in g.columns else None
-                if buy_px is None:
-                    # 轻量加载未取 open → 用次日收盘近似？不，需 open。这里回退用 close 当日
-                    buy_px = float(g["close"].iloc[buy_i])
+                # ★T+1 纪律（backtest-acceptance 定稿口径）：t 日信号 → t+1 **开盘价**买入；
+                #   一字板（open≈high，开盘即封死）无法成交 → 剔除该样本。
+                buy_px = None
+                if "open" in g.columns:
+                    _o = g["open"].iloc[buy_i]
+                    _h = g["high"].iloc[buy_i] if "high" in g.columns else None
+                    try:
+                        buy_px = float(_o)
+                        if _h is not None and abs(float(_h) - buy_px) <= max(1e-6, abs(buy_px) * 1e-6):
+                            continue          # 一字板：开盘价=最高价 → 不可买入
+                    except (TypeError, ValueError):
+                        buy_px = None
+                if buy_px is None or buy_px <= 0:
+                    continue                      # 无开盘价不成交（不回退收盘，避免口径错配）
                 closes = g["close"].astype(float).reset_index(drop=True)
                 for h in (1, 3, 6):
                     r = _holding_stats_light(closes, buy_i, buy_px, gdates, h)
@@ -174,14 +196,20 @@ def run() -> dict:
         "date": datetime.now().strftime("%Y-%m-%d"),
         "meta": {
             "note": "pv_consensus 历史胜率回测（B-6）：五强量价因子（turn_mid_prox/sentiment/turnover/reversal20/lowvol）"
-                    "历史重算（与因子池 run_pool 同口径：direction<0 取负转正 + rank(pct=True)），hits≥4 触发，"
-                    "T+1 开盘买入，持有 1/3/6 月；PIT 严格",
+                    "历史重算（与因子池 run_pool 同口径：direction 取向后截面 rank(pct=True)），hits≥4 触发，"
+                    "T+1 开盘买入（一字板剔除），持有 1/3/6 月；PIT 严格",
             "mode_a": "rank ≤ 0.20 命中（scan.py 当前口径，待主程序确认方向）",
             "mode_b": "rank ≥ 0.80 命中（因子池'好=rank大'语义口径）",
             "period": f"{month_ends[0].date()} ~ {month_ends[-1].date()}",
             "n_months": len(month_ends),
             "caveat": "历史五强为 bars 重算近似（因子池 daily_scores 仅当日）；sentiment/turn_mid_prox 需 turn 列，"
                       "bars.db turn 口径可能与因子池 data_loader 有差异（见 data_loader）",
+            "caliber_2026_audit": [
+                "T+1 成交价 = t+1 开盘价（原实现因 SELECT 缺 open 而回退 T+1 收盘 → 与披露口径不符）",
+                "一字板（open≈high）剔除：开盘即封死不可成交（backtest-acceptance 定稿口径）",
+                "turn_mid_prox 语义统一为「自身 60 日中位靠近度，值大=好（direction=+1）」，"
+                "原为 -(换手−横截面中位) 的低换手代理",
+            ],
         },
         "results": result,
     }

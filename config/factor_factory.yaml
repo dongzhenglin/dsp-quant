@@ -1,0 +1,420 @@
+# 因子工厂配置（AlphaGPT 蒸馏版）—— 词表 / 搜索 / 硬门槛
+#
+# 本文件是**唯一词表开关**：新增/停用特征与算子 = 改本文件，不改代码。
+#   · 特征实现见 factors/factory/features.py（注册表 FEATURE_REGISTRY）
+#   · 算子实现见 factors/factory/ops.py（注册表 OP_REGISTRY）
+#   · 装配逻辑见 factors/factory/vocab.py
+#   · 本文件出现但代码未注册的名字 → 跳过并记录 warning（不崩）
+#
+# ★2026-10-05 新增 `extras`：**扩展数据域**（两融 / 龙虎榜 / 股东户数…），实现见
+#   factors/factory/extras.py（注册表 EXTRA_REGISTRY）。与 features/ops 的缺省语义**故意不同**：
+#   `extras.enabled` 缺失 = **不加载任何扩展域**（保证旧配置复跑结果一致，研究系统里可复现优先）；
+#   要用新赛道必须在此**显式启用**。字段的来源库表与单位在各 extra 的 note 里逐条声明。
+#
+# 生成引擎见 factors/factory/generator.py，主流程见 factors/factory/pipeline.py。
+version: 1
+
+# ---------------------------------------------------------------- 定域（P0）
+domain:
+  stocks: 300            # 池大小 N（含义随 pool_mode：circ_mv=市值 top N / lhb_event=揭视频率 top N）
+  # ★2026-10-06 新增**池模式**（换池实验；「会变的东西进配置」= AGENTS.md 铁律 2）。
+  #   ★默认值 `circ_mv` **必须等于改动前的历史口径**（`bt_runner._load_pool`：2020-12 流通市值
+  #     top N×3 再筛 K 线）⇒ 历史结论（含 R1/R2 主轮）**不受影响**，可逐位复跑。
+  #   · `circ_mv`   默认：大市值池（2020-12 流通市值）—— 与组合层回测同池
+  #   · `lhb_event` ★新：**龙虎榜揭视频率池**（事件密集池）—— 为事件型（席位/龙虎榜）信号提供
+  #                  截面宽度。实测动机：大市值池内揭视频率仅 **0.427%**、散户席位只落在
+  #                  **341/1,279=26.7%** 的评估交易日 ⇒ R2 六条席位候选全灭（ICIR ≤0.132、tie 退化）。
+  #   ★两种模式都**含事后信息**（选池用全窗口数据），这是主系统既有性质，报告必须带这条边界。
+  pool_mode: circ_mv
+  pool_modes:
+    # 各模式的参数（键名 = pool_mode；未列出的键走代码内置缺省）。换池只改这里，不改代码。
+    lhb_event:
+      source: lhb_dept_daily   # lhb_full.db 里的表：lhb_dept_daily（席位明细）| lhb_detail（股票级）
+      seat_filter: all         # all=全部席位 | retail=只看 extras.seat_rules.retail（东财·拉萨系）
+      metric: days             # days=面板区间内 DISTINCT(日期,code) 天数 | freq=天数/自身 qfq K 线数
+      min_bars: 1000           # 行情完备前提①：2020-06-01~2025-12-31 的 **qfq** K 线根数下限
+      #   ★必须按 adjust 过滤：不过滤会把 qfq/hfq/none 三种复权各算一行 ⇒ 门槛虚松
+      #     （实测反例：603350.SH 未过滤判"完备"，实际面板区间只有 547 根 qfq K 线）
+      min_panel_ratio: 0.94    # 前提②：面板区间 qfq K 线 / 面板交易日数 下限
+      #   ★为何取 0.94：旧池（circ_mv top300）最差一只是 1,449/1,539=0.9415 ⇒ 取 0.94 让两个池的
+      #     **行情完备度对齐**（换池只改"成分"，不同时改"数据完整度"），否则结论无法归因。
+  start: "2020-06-01"    # 面板起点（bt_runner 价格面板同口径，不早于 2020-06-01）
+  end: ""                # 空 = 数据末交易日
+  # ★2026-10-06 P1 新增：**词表准入的判定窗口**（规则名放 domain 而非 gates —— `vocab.py`
+  #   会把 gates 的值一律 float() 化，字符串键会在装配期被静默忽略）
+  #   · `all_null`（**默认**）  = 评估窗口内**非空 0 格**的叶子出词表。与 features.build_features
+  #     的整面板「全空」判据同式，只是把窗口换成评估窗口。★实测本数据上 **0 个叶子触发**
+  #     ⇒ 是**守门规则**（防未来新域），同种子抽样序列与历史**完全一致**。
+  #   · `below_min_coverage`   = 更强：窗口内**分年最低覆盖 < gates.min_coverage** 也出词表。
+  #     ★实测动机：`breadth_beta` 窗口分年覆盖 = 2021/2022/2023 **0.0**、2024 0.5331、2025/2026 1.0
+  #     （整窗**并非**全空 ⇒ all_null 抓不到它）；400 条采样里覆盖率未过门 31 条（7.75%），
+  #     其中含它的 13 条 **10 条被淘汰 / 3 条仍过门**（JUMP/GATE 能在部分格补值）
+  #     ⇒ 这规则更省预算但会连带砍掉被救助的合法式，**故不作默认**；启用后必须与历史轮分开报
+  #     （词表变了 ⇒ 同种子抽样序列也变）。证据 `_tmp/p0/p1w2_coverage_mechanism.py`。
+  window_admission: all_null
+  rebalance: 20          # 组合层调仓（交易日）
+  topn: 20               # 组合层 TopN
+  ic_horizon: 20         # 截面 IC 的前瞻天数（收盘→N 日后收盘）
+  holdout_year: "2026"   # 样本外年份
+
+# ---------------------------------------------------------------- 搜索（P2）
+search:
+  engine: evolution      # evolution（奖励驱动进化）| random（纯随机基线）| llm | mixed
+  population: 120        # 每代候选数
+  generations: 4         # 迭代代数（奖励反馈闭环轮数）
+  max_len: 11            # 公式 token 上限（防过拟合；AlphaGPT 原始 MAX_FORMULA_LEN=8~12）
+  elite_frac: 0.25       # 精英保留比例
+  crossover_rate: 0.30   # 交叉概率（其余走变异）
+  leaf_bias: 0.55        # 采样时选叶子的偏好（越大公式越短）
+  stage_a_topk: 8        # 进入组合层 T+1 的候选数（海选→精算两级，压成本）
+  novelty_penalty: 0.0   # 与已淘汰同构项的额外惩罚（0=关闭；>0 时按 op-token 相似度扣分）
+  seed: 20261005
+  # ★R709（2026-11-28）**多样性坍塌监控 + 正交注入**（借自 AlphaGPT `StableRankMonitor`/LoRD 的
+  #   「用有效秩度量退化、用度量驱动一个动作」机制；动作方向相反：本仓要搜索广度，不是低秩正则，
+  #   详见 factors/factory/diversity.py 模块头）。
+  #   · 度量什么：精英**公式种群**的 stable rank（列=候选、行=交易日×个股的截面 rank）、
+  #     两两逐日截面相关的均值、唯一 canonical 占比 —— 三者任一越界即判"坍塌"；
+  #   · 坍塌了做什么：采一批新个体，只留**与当前精英最大 |相关| < inject_ortho_max** 的注入子代
+  #     （不足 inject_n 条就返回实际条数，**不硬凑** —— 硬凑等于又注入同族，抵消目的）；
+  #   · 同时做**精英同族配额**（elite_dedup）：同 canonical_id 或 token Jaccard > elite_jaccard_max
+  #     的只在精英池留一条，避免 top-N 全是一族、交叉在族内空转。
+  #   ★默认开启：它**不改变采样分布**（同种子抽出的公式串不变），只改精英选择与注入；
+  #     关掉（`enabled: false` 或 `--diversity off`）= 回退旧的纯奖励精英选择。
+  #   ★默认值的选择依据（2026-11-28 两 seed 同预算 A/B，见 docs/借鉴_AlphaGPT_20261128.md）：
+  #     **监控默认开、干预默认关**。监控不改搜索轨迹（只多算一次体检 + 留痕）；
+  #     而"配额 + 注入"两件干预在 2 个 seed 上效果**不一致**（seed1：精英池 stable_rank +34%、
+  #     两两|相关| −15%、best reward +0.5%；seed7：stable_rank −23%、|相关| +34%、best reward −6%），
+  #     ⇒ 证据不足以让它成为默认行为。想试就显式打开 `inject_n` / `elite_dedup` 并**分轮报**。
+  diversity:
+    enabled: true             # ★监控（每代结构+信号体检，写进 history/归档）；不改变搜索轨迹
+    check_every: 1            # 每 N 代体检一次
+    top_k: 12                 # 参与诊断的精英条数（信号相关 O(k²)，别开太大）
+    signal_corr_max: 0.80     # 精英两两平均 |截面相关| 上限（超 ⇒ 判坍塌）
+    stable_rank_min: 3.0      # 精英信号矩阵有效秩下限（= 独立方向数；top_k=12 时≈25%）
+    unique_ratio_min: 0.60    # 唯一 canonical 占比下限
+    min_n: 3                  # 精英少于 3 条不判坍塌（防假警报）
+    inject_n: 0               # ★干预①正交注入：默认 **0=关**（实测效果与 seed 相关，见上）
+    inject_ortho_max: 0.30    # 注入个体与精英的最大 |相关| 上限（开启时生效）
+    nan_fill: 0.5             # 堆叠信号矩阵时缺失 rank 填中性值（仅影响 stable rank）
+    elite_dedup: false        # ★干预②精英同族配额：默认 **false=关**（同上，效果与 seed 相关）
+    elite_jaccard_max: 0.8    # 同族判据：token 集合 Jaccard > 该值视为同族（开启时生效）
+
+# ---------------------------------------------------------------- 硬门槛（P3-P8）
+# 与 validation/levistock_nine_step.py 同口径，便于两条链结论互相比较
+gates:
+  min_coverage: 0.60     # 分年截面覆盖率下限
+  icir_gate: 0.30        # |ICIR| 门槛（★旧口径：ICIR 未年化、n_ic 把重叠 20 日 IC 当独立）
+  # ★2026-10-06 P0-2 新增**可选** HAC/Newey-West 显著性门槛（**默认关闭 = null**）：
+  #   给数字 ⇒ 候选还须满足 `|t_hac| ≥ 该值`（t_hac 的公式见 factors/factory/reward.py 模块头；
+  #   lag = 下面的 hac_lag）才计入 `pass_icir_eff`。关闭时判定口径与历史轮**逐字一致**。
+  #   ★为什么需要：审计实测旧 `t=ICIR·√n_ic` 把 1,259 个重叠 20 日 IC 当独立（真实 n_eff≈63~99）
+  #   ⇒ t 高估 3.6~3.8×（`insti_cnt` −2.93→−0.78、`div_ttm` −4.27→−1.18、`halt_cnt20` 2.02→0.53）。
+  #   ★不论开不开：每条候选的日度 IC 序列都会入归档（`stage_a.passed_*/[].ic_series`），
+  #     可独立复算 N_eff/HAC；报告与归档 `significance`/`gate_set` 都标注用了哪个口径。
+  icir_gate_hac: null
+  hac_lag: 20            # HAC(Bartlett) 滞后阶；默认 = ic_horizon（重叠窗长度）
+  dedup_gate: 0.50       # 与锚点 |Spearman| 上限（> 淘汰；0.3~0.5 警示）
+  ortho_gate: 0.30       # 与 turn_low 正交门槛
+  excess_gate: 0.0030    # 组合层每期净超额（0.30pp）
+  excess_gate_pp: 0.30   # 同上，pp 单位（报告用）
+  keep_gate: 0.70        # holdout 保持率下限
+  worst_year_floor_pp: 0  # ★2026-10-06 P0-3：分年最差年的下限（pp）——**默认改为常量 0**
+  #   · 数值（**现默认 0**）= **常量下限**：候选最差年 ≥ 该值（不再与对照比较）。
+  #   · null = **锚定对照**（能力保留）：候选最差年不得比池内已知有效策略（turn_low）的最差年更差。
+  #   ★为什么从 null 改成 0：旧默认（锚定）实测太松 —— 对照 turn_low 的最差年是 **−10.28pp**
+  #     ⇒ 5/5 canonical ✅ 在 2025 亏 −0.21~−6.90pp 却**全部过关**（regime 整年失效被放过，
+  #     见 `_tmp/audit4/AUDIT4_过拟合专项自查.md` §④ / P9）。
+  #   ★两种语义**互斥**、由本键显式选择（刻意不做 min(常量, 对照)：否则常量 0 会被对照的
+  #     −10.28 吃掉，本次修复就失效）。改这个键会**淘汰一批历史 ✅** ⇒ 换值必须重跑并登记。
+
+# ---------------------------------------------------------------- ★R709（2026-11-28）：多目标（多期限）
+# 借自 AlphaGPT `model_core/alphagpt.py::MTPHead`（3 个任务头 + task_router）的**多目标结构**：
+#   把 Stage A 的单目标 `|ICIR|@20日` 扩成**多期限联合打分**，治一个旧口径看不见的漏洞 ——
+#   「只对 5 日有预测力、对 20 日反向」的公式，在单口径下与「两个期限都同向」得分几乎一样。
+#   ★路由器**不照搬**（学习路由器需要梯度/训练数据，本仓生成器是进化搜索）：改为固定权重
+#     「广度项（各期限 |ICIR| 均值）+ 一致性项（**带符号**的最差期限）」，权重在这里配。
+#   ★默认 `enabled: false`（与 `icir_gate_hac` 同一理由）：判定口径一变就不能与历史轮次混比。
+#     打开后 reward 与 `gate_set` 都会变 ⇒ 结论必须与历史轮分开报（归档 `multitask` 块留痕）。
+multitask:
+  enabled: false            # ★默认关闭 = 历史判定口径逐字不变
+  horizons: [5, 20, 60]     # 多目标期限（日）；每期前瞻收益 rank 只算一次、全体候选复用
+  weight: 0.5               # reward_mt 权重（加进 Stage A reward_a）
+  consistency_share: 0.5    # 0=只看各期限平均强度；1=只看最差期限（方向一致才给分）
+  icir_scale: 0.35          # tanh 尺度（与 reward.REWARD_W 的 icir 项同尺度）
+  min_horizon_icir_gate: null   # 非空 ⇒ 每个期限 |ICIR| 都须 ≥ 该值才算过 ICIR 门（可选、默认关）
+
+# ---------------------------------------------------------------- ★P2（2026-10-06）：零重叶 × 双序列算子
+
+# 背景（实测，`_tmp/p23/p23_01_repro.py`）：`CORR20/CORR60/REGBETA20` 在**窗口内一方无方差**时
+#   数学上无定义 ⇒ NaN（`factors/alpha191/ops.py::_zero_var_mask`）。事件型/0-1 型"零重叶"
+#   （**非空**格中零值占比 ≥ 阈值）当操作数时会**结构性坍塌**：
+#     · `CORR20(halt_cnt20, hl_range)` 分年最低覆盖 **0.0072**（而 `halt_cnt20` 单体覆盖 0.9967）、
+#       零方差窗口占 **98.74%**；同口径非零重叶的 `CORR20(hl_range, turn1)` 覆盖 1.0、零方差 **0%**。
+#   ⇒ 这些公式必然被 `low_coverage` 淘汰 = **白烧采样预算**（审计 P3 归因：245 条 bad 公式里
+#     CORR20 73 / CORR60 70 / REGBETA20 49 / DIV 32）。
+# ★判据 = **数据判定 + 本配置给阈值**，代码里**没有任何叶子名清单**（AGENTS.md 铁律 1）。
+# ★打开后**同种子抽样的公式串会变**（修复的正是抽样分布）⇒ `stage_a.evaluated` 与历史轮
+#   **不可逐条比**；实际生效规则写进归档 `vocabulary.dual_seq_admission`。
+dual_seq_admission:
+  enabled: true
+  # ---- 判据 ①（**主判据**，实测选定）----
+  # 窗口内**恒定**（滚动标准差 = 0）的格占比 ≥ 阈值 ⇒ 该叶子进 CORR*/REGBETA20 必然大面积 NaN。
+  # ★为什么不用"非空零值占比"当主判据：那是**结果的相关物不是原因** —— 实测（`_tmp/p23/p23_05_criterion.py`）
+  #   `div_ttm`（非空零值占比仅 **0.0933**）的 20 日窗口 **85.68%** 恒定（250 日派息和只在除权日变，
+  #   是**阶跃函数**）⇒ `CORR20(div_ttm, hl_range)` 分年最低覆盖 **0.1182**；`insti_cnt`（零值占比 0）
+  #   窗口恒定 **72.22%**（PIT-ffill 季频）⇒ 覆盖 **0.2677**。用零值占比抓不到这一类。
+  window_const_share_max: 0.40
+  #   ★阈值为什么是 0.40（有实测断层，不是拍的）：
+  #     ≥0.4448（insti_hold_chg）⇒ CORR20 分年最低覆盖 **0.5413 < 0.60**（塌）
+  #     ≤0.3310（top10_float_ratio）⇒ **0.6088 ≥ 0.60**（不塌）
+  windows: [20, 60]            # 与 CORR20/CORR60/REGBETA20 的窗口对齐（取各窗口的最大占比）
+  # ---- 判据 ②（**附加/兜底**，任务书口径）----
+  zero_share_nonnull_max: 0.95   # 非空格中零值占比 ≥ 该值 ⇒ 也判零重（本数据上是 ① 的子集）
+  #   ★敏感性：0.90 ⇒ 再纳入 lhb_cnt20 / lhb_net_to_amt20（0.9466）；0.95 ⇒ 4 个；
+  #     0.99 ⇒ 只剩 seat_retail_vs_inst / halt_cnt20 / risk_flag。
+  #   ★判据 ①∪② 在本数据上共 **12 个叶子**（见归档 `vocabulary.dual_seq_admission.leaves_detail`，
+  #     每个都带两个度量 + 自身 min 年覆盖），**代码里没有任何叶子名清单**（AGENTS.md 铁律 1）。
+  ops: [CORR20, CORR60, REGBETA20]   # 禁入范围（仅支持 arity=2 的双序列算子）
+  scope: operand_subtree      # 被禁叶子的**祖先链上**出现双序列算子即违规（保守）
+  action: repair              # repair=把违规叶子换成随机**允许**叶子（位置换位置，RPN 合法性不变，
+                              #   不浪费抽样预算，默认）| reject=整式作废重采（更保守但费预算）
+  #   ★实现见 `factors/factory/vm.py::{set_dual_seq_ban,banned_positions,repair_dual_seq}`，
+  #     由 `pipeline.run` 在生成前装载（`generator.py` 未改：开关在 vm，一处装载覆盖全部生成路径）。
+  #   ★为什么必须在**生成期**拦：`CORR20(零重叶, X)` 是**结构性坍塌**（实测 0.0072~0.5413），
+  #     而 Stage A 的覆盖率门只在**结果**上判 ⇒ 这些公式必然 `low_coverage` 淘汰 = 白烧采样预算。
+  #     归档里可用 `stage_a.reject_examples.low_coverage[].coverage_attribution` 复核
+  #     （它会区分"数据缺口"与"★算子坍塌"两条完全不同的修法）。
+
+# ---------------------------------------------------------------- ★P3（2026-10-06）：数据质量如实化
+# 目的：把"覆盖率/相关性"背后的**口径陷阱**变成归档里可查询的字段，而不是留在人脑或审计报告里。
+#   · `dead_column`     字段窗口内分年最低覆盖 < min_year_coverage（例 `seat_retail_to_amt`
+#                       评估窗口 1,279 日里**只有 3 日**有值 ⇒ 分年覆盖 0.0027~0.0059）
+#   · `zero_heavy`      非空格中零值占比 ≥ zero_share_nonnull（⇒ **覆盖率不可作质量信号**）
+#   · `event_zero_mask` 非空格中**非零**占比 ≤ event_zero_max_nonzero_share ⇒ 覆盖率的 1.0
+#                       是"事件零掩码"造出来的（上游 0.12%~0.49% 原生密度被放大到 1.0）；
+#                       同时打印**掩码区间** `[首个非空日, 末个非空日]` —— 事件零掩码右端 =
+#                       源表 MAX(date)+1 个交易日，**会削尾**（实测 `div_fenhong` 2026 覆盖 0.9724）
+#   · `near_duplicate`  两个字段逐日截面秩相关的**时间均值** |ρ| ≥ near_duplicate_abs_corr
+#                       ⇒ 同一通道的两把尺（实测 `lhb_on` ~ `lhb_amount` = **+1.0000**）
+#   · `n_change_events` 相邻交易日**取值变化**的格数（PIT-ffill 域的"每 54 格才更新 1 次"由此可查）
+data_quality:
+  enabled: true
+  min_year_coverage: 0.60          # 与 gates.min_coverage 同口径（窗口内分年最低）
+  zero_share_nonnull: 0.95
+  event_zero_max_nonzero_share: 0.05
+  near_duplicate_abs_corr: 0.999
+  pairwise_max_fields: 40          # 两两相关只对前 N 个字段算（24 个字段 = 276 对，实测 <2s）
+
+# ---------------------------------------------------------------- 锚点（去重/正交）
+# 可用锚点（内置实现，见 factors/factory/panel.py::build_anchors）
+anchors: [turn_low20, turn_low60, reversal20, lowvol20, amihud20, turn_std20]
+
+# ---------------------------------------------------------------- 扩展数据域（★2026-10-05）
+# 面板扩展字段（实现 = factors/factory/extras.py::EXTRA_REGISTRY；每个字段声明 source 库表 + unit）
+#   · PIT：日频披露类在装载层**保守右移 1 个交易日**；股东户数按 **ann_date** 对齐后 ffill
+#   · 事件型（lhb_*）：「当日未上榜 = 0」**仅在该日处于表覆盖区间内**成立（表外为 NaN，不编造）
+#   · 未启用/缺表/缺列 ⇒ 如实记进归档 `vocabulary.extras.failed`，不填 0、不崩
+extras:
+  # ★「只有报告期末、没有公告日」的域（insti_hold / free_holders）用**保守滞后**当可用日：
+  #   可用日 = 报告期末 + report_lag_days 天（45 是保守假设：季报 1 个月、半年报/年报 2 个月披露期限）
+  #   ⇒ 宁可晚看到，也不要早看到（防前视）。调这个数会影响这两族的结论，改动须重跑并登记。
+  report_lag_days: 45
+  # ★2026-10-06 第七批（R2）**龙虎榜席位级**关键词规则：`dept_name LIKE '%kw%'`（同类内 OR）。
+  #   为什么必须写配置：席位构成会随券商改名/合并变化（如"西藏东方财富"→"东方财富"），
+  #   把它写死在代码里 = 下次改名就得改代码（AGENTS.md「全部模块动态化」）。
+  #   取值的**数据依据**（`_tmp/_seat_recon.txt`，2026-10-06 实测，`lhb_full.db::lhb_dept_daily`
+  #   1,534,463 行 / 2018-01-02~2026-09-30 / dept_name 去重 19,675）：
+  #     · `机构专用` 171,767 行（11.19%）、`股通` 57,370 行（3.74%）—— 两类**互斥且与散户零交集**（实测交集 0 行）
+  #     · `东方财富` 197,324 行（12.86%，304 个席位）、`拉萨` 178,739 行（11.65%，43 个席位）
+  #     · 并集 197,588 行 = **12.88%**，是**最大的单一可识别非机构席位族**（> 机构专用 11.19%）
+  #       ⇒ 这就是"散户网上开户集中通道"（东财·拉萨系营业部）的量化代理
+  #     · 对拍：`拉萨` 里 178,475 行同时命中 `东方财富`（= 西藏东方财富曾用名），故两个词并用≈互补
+  seat_rules:
+    retail: ["东方财富", "拉萨"]        # 散户通道（东财·拉萨系营业部）
+    institution: ["机构专用"]           # 机构专用席位
+    northbound: ["股通"]                # 北向（深股通/沪股通专用）
+  enabled:
+    - mgn_rz_balance      # 融资余额（CNY）      ← rzrq_stock.db::margin_stock
+    - mgn_rz_buy          # 融资买入额（CNY）
+    - mgn_rz_net          # 融资净买入（CNY）
+    - mgn_slo_volume      # 融券余量（股）
+    - lhb_on              # 当日登榜 0/1         ← lhb_full.db::lhb_detail
+    - lhb_net_buy         # 龙虎榜净买额（CNY）
+    - lhb_amount          # 龙虎榜成交额（CNY）
+    - gdhs_chg_pct        # 股东户数环比（%）     ← gdhs_full.db::gdhs（按 ann_date PIT）
+    # ★2026-10-05 第三批（普查 reach ≥0.997 的致密日频域）：
+    - val_pe_ttm          # 市盈率TTM（倍数）      ← valuation.db::valuation_daily（7,415,701 行 / 池内 299/300）
+    - val_pb_mrq          # 市净率MRQ（倍数）
+    - val_ps_ttm          # 市销率TTM（倍数）
+    - mf_main_net         # 主力净流入（CNY）      ← moneyflow.db::moneyflow_daily（7,805,595 行 / 池内 300/300）
+    # ★2026-10-06 第四批（PIT 干净的域；`insti_hold`/`free_holders` 因**只有报告期末无公告日**本轮不进）：
+    - hn_insti_count      # 机构持有家数            ← finance_ext.db::holder_num（PIT=公告日 m_anntime/ann_date）
+    - hn_insti_holdings   # 机构合计持股（股）
+    - ts_is_trading       # 当日是否交易 0/1        ← trading_status.db::trading_status_daily（17,681,063 行）
+    - ts_risk_warning     # 风险警示 0/1
+    - div_fenhong         # 每 10 股派息（元/10股） ← stock_dividend.db::dividend（除权除息日，事前已知）
+    #   ★★P3 实测（2026-10-06）：本字段是**事件零掩码**型 —— 原生密度仅 0.0049（0.49% 的格真有行），
+    #     但在"表覆盖区间内当日未发生 = 0"的口径下窗口覆盖被放大到 1.0；**右端会削尾**：
+    #     源表 MAX(date)=2026-09-21 ⇒ 末个有值日 2026-09-22，其后 5 个交易日（09-23/24/28/29/30）
+    #     全 NaN ⇒ 2026 年覆盖 **0.9724**（叶子 `div_ttm` 因 250 日滚动仍在覆盖内）。
+    #   ★口径纪律：这一列覆盖率的 1.0 **不代表信息量**；引用时必须同行写"事件零掩码区间"
+    #     与"原生密度"（归档 `vocabulary.data_quality.fields[].mask_interval` / `n_change_events`）。
+    # ★2026-10-06 第五批（**只有报告期末**的域 —— 可用日 = 期末 + extras.report_lag_days 天，防前视）：
+    - ih_insti_ratio      # 机构合计持股占比（%）   ← insti_hold.db::insti_hold（按 org_type 求和）
+    - ih_insti_cnt        # 机构持有家数（汇总）     ← 同上（上游列名 hould_num 为拼写错误）
+    - fh_top10_ratio      # 十大流通股东合计占比（%）← holders.db::free_holders（按 (code,期末) 求和）
+    # ★2026-10-06 第六批（**窄窗口域**：市场级宽度，2024-06-03 起 ⇒ 必须配 --eval-start）：
+    - mb_rise_ratio       # 市场宽度·上涨占比     ← sentiment_ext.db::market_breadth_kph（每股同值，需与个股维度组合）
+    # ★2026-10-06 第七批（**R2·龙虎榜席位级**）← lhb_full.db::lhb_dept_daily（1,534,463 行 / 2018-01-02 起）
+    #   ★装载口径：按 (trade_date,code,dept_name,buy,sell,net) **去重**（同一笔在 side=buy/sell 下各存一份，
+    #     不去重会把 SUM(buy+sell) 抬高 1.4964 倍）；去重后与股票级 lhb_detail.net_buy 精确吻合 424/452=93.81%
+    #   ★实测揭视频率：池内（流通市值 top300）2020-06~2026-09 仅 **1,971 股票日 / 461,700 = 0.427%**
+    - seat_retail_net      # 散户席位净买额（CNY）← extras.seat_rules.retail（东财∪拉萨）
+    - seat_inst_net        # 机构专用席位净买额（CNY）← extras.seat_rules.institution
+    - seat_retail_to_amt   # 散户席位净买 / 榜单成交额（比值；分母 0/缺失 ⇒ NaN，不填 0）
+    #   ★★P3 实测（2026-10-06，评估窗口 2021-06-25~2026-09-30 / 1,279 日 × 300 只）：
+    #     本字段**实际上是死列** —— 全窗口非空 **1,373 格 / 742 天**，但**单日最大截面只有 8 只**
+    #     ⇒ 「当日非空 ≥20 只」的**有效交易日 = 0/1,279**（分年覆盖 0.0027~0.0059；L1 与 P1
+    #     都因"当日截面 <20 只"无法算 IC）。唯一消费它的叶子 `seat_retail_z20` 也因
+    #     「面板内无任何非空值」被 `build_features` 剔除 ⇒ **当前对因子空间零贡献、但每次装面板都要读它**。
+    #   ★为什么不直接删/停用：① 停用会让归档 `extras.loaded` 少一项 ⇒ 与历史轮的
+    #     `vocabulary.extras` **不可逐字比**（虽然对候选集合无影响）；② 它记录了"上游给了
+    #     这个字段、但 20 日窗口下恒 <15 个非空"这个**数据边界事实**，删了会丢证据。
+    #     ⇒ 本轮**只如实标注、不改值不删字段**（见归档 `vocabulary.data_quality.fields`）。
+    #     若要停用：从本 `enabled` 列表移除即可（`.example` 同步），影响 = 少读一列 +
+    #     `seat_retail_z20` 由"全空剔除"变成"缺字段剔除"（两路径都在 `failed_features` 里可见）。
+    #   ★同类风险字段：`lhb_on` 与 `lhb_amount` 逐日截面秩相关 **+1.0000**（同一通道的两把尺）
+    #     —— `lhb_on` 非空处 `lhb_amount` 必非空且同增，属**等价通道**，见 data_quality.near_duplicate。
+  # 已注册但**本轮未启用**（缺叶子/待评估覆盖率/与启用项高度重复）：
+  #   gdhs_holder_num（户数量纲大，未配叶子）
+  #   mf_xlarge_net（超大单净流入；与 mf_main_net 嵌套高度相关，避免重复候选占搜索预算）
+  disabled: []
+
+# ---------------------------------------------------------------- 特征叶子（词汇表）
+features:
+  enabled:
+    # 价格形态
+    - ret1
+    - ret5
+    - ret20
+    - ret60
+    - bias20
+    - near_high20
+    - near_high60
+    - near_high250
+    - price_pos20
+    - hl_range
+    - amp20
+    - body
+    - upper_shadow
+    - lower_shadow
+    - gap
+    - vwap_dev
+    - rsi14
+    # 量能
+    - vol_ratio20
+    - amt_ratio20
+    - up_vol_ratio20
+    # 换手
+    - turn1
+    - turn_ma5
+    - turn_ma20
+    - turn_std20
+    - turn_cv20
+    - turn_accel
+    - turn_z20
+    # 流动性
+    - illiq20
+    - amt_log
+    # 风险
+    - lowvol20
+    - lowvol60
+    - skew20
+    - max_ret20
+    - beta60
+    # 市值
+    - ln_float_mv
+    # 扩展数据域（★2026-10-05；需同时在下方 extras.enabled 里启用对应面板字段，否则会报「缺面板字段」被跳过）
+    - mgn_rz_chg5         # 融资余额5日变化
+    - mgn_rz_z20          # 融资余额20日时序z
+    - mgn_buy_to_amt      # 融资买入额/成交额
+    - mgn_net_to_amt      # 融资净买入/成交额
+    - mgn_slo_z20         # 融券余量20日时序z
+    - lhb_cnt20           # 近20日登榜次数（分年覆盖 ≥0.897）
+    - lhb_net_to_amt20    # 龙虎榜净买额/成交额20（分母恒有定义 ⇒ 致密）
+    # - lhb_net_ratio20   # ★默认停用：分母=榜上成交额，未上榜时 0/0 ⇒ 实测分年覆盖仅 0.039~0.107
+    #                     #   （本库禁止 fillna(0)，所以不能像 factors/alt_data_factors.py 那样补 0）
+    - gdhs_chg            # 股东户数环比(PIT)
+    # 第三批（★2026-10-05：估值 + 资金流；对应 extras 里的 val_*/mf_main_net）
+    - val_ep              # 盈利收益率 EP=1/PE（负 PE ⇒ 排序末端，语义自洽）
+    - val_bp              # 账面市值比 BP=1/PB（Fama-French HML 形式）
+    - val_sp              # 销售市值比 SP=1/PS（亏损成长股比 EP 稳）
+    - mf_main_to_amt      # 主力净流入/成交额（当日）
+    - mf_main_to_amt20    # 主力净流入/成交额（20 日累计）
+    # 第四批（★2026-10-06：机构 / 交易状态 / 分红）
+    - insti_cnt           # 机构持有家数（PIT）
+    - insti_hold_chg      # 机构持股 60 交易日变化（近似 1 期，口径已披露）
+    - risk_flag           # 风险警示 0/1
+    - halt_cnt20          # 近20日停牌天数
+    - div_ttm             # 近250日每10股派息（股息率分子）
+    # 第五批（★2026-10-06：报告期末型，装载层已加保守滞后）
+    - insti_ratio         # 机构合计持股占比（%）
+    - insti_cnt_all       # 机构持有家数（汇总）
+    - top10_float_ratio   # 十大流通股东合计占比（%）
+    # 第六批（★2026-10-06：窄窗口域 —— 只在 `--eval-start 2024-06-25` 这类后移窗口下有覆盖）
+    - breadth_beta        # 宽度动量×β（市场级信号的条件暴露）
+    # 第七批（★2026-10-06 R2：龙虎榜**席位级**；依赖上面 extras 的 seat_* 三个字段）
+    - seat_retail_z20     # 散户席位净买占榜单成交额比 的 20 日时序 z
+    #   ★实测：池内揭视频率 0.427% ⇒ 该比值的 20 日窗口几乎恒 <15 个非空 ⇒ 叶子**全空不可用**
+    #     （`build_features` 判「全空」跳过；候选引用它会因词表收缩被剔除，见 _tmp/_r2_cards.txt）
+    - seat_retail_vs_inst # 散户席位净买 − 机构专用净买（LOG(ABS(x)+1)*SIGN(x) 稳定化）
+    - seat_retail_net20   # 散户席位净买 20 日累计（稳定化）★规格外补充：当日水平形态实测被判「常量」
+    #   （散户事件只落在 26.7% 的交易日 ⇒ 73% 的行截面 std=0）；候选 ③④⑥ 需要它当 token
+  disabled: []
+
+# ---------------------------------------------------------------- 算子（内部节点）
+operators:
+  enabled:
+    # 四则 / 逐元素
+    - ADD
+    - SUB
+    - MUL
+    - DIV
+    - NEG
+    - ABS
+    - SIGN
+    - LOG
+    - TANH
+    # 截面
+    - RANK
+    - ZSCORE
+    # 时序：滞后 / 差分
+    - DELAY1
+    - DELAY5
+    - DELTA5
+    - DELTA20
+    # 时序：均值 / 波动
+    - MA5
+    - MA20
+    - MA60
+    - STD20
+    - STD60
+    # 时序：分位 / 极值 / 结构
+    - TSRANK20
+    - TSRANK60
+    - DECAY
+    - MAX3
+    - MIN3
+    - JUMP
+    #   ★★P3（2026-10-06）：`JUMP` 的**覆盖率不可作为其质量信号** —— 实现是
+    #     `a.where(zz > 3.0, 0.0)`（不满足条件写 **0**、不写 NaN）⇒ 非空覆盖率**不掉**。
+    #     实测 `JUMP(turn1)` 非空覆盖 **1.0000**、零值占非空 **98.1%** ⇒ 60% 覆盖率门**拦不住它**；
+    #     真正拦住稀疏 JUMP 式的是 `vm.execute` 的常量判据与候选级 `tie_ratio>3`。
+    #     归档 `vocabulary.operator_caveats` 会逐算子打印这条（唯一事实源 = `ops.py::op_jump` 注释）。
+    # 双序列时序
+    - CORR20
+    - CORR60
+    - REGBETA20
+    # 门控
+    - GATE
+  disabled: []

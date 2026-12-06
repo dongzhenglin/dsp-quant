@@ -37,8 +37,12 @@
       nav.innerHTML = html;
     });
     // 数据截至（bars 最新交易日）——/api/live/opp 的 date（全系统已统一为 bars 最近交易日口径）
+    // ·★2026-10-07 R6：这里**只要一个 date**，却一直拉全量机会池（实测 **1,409,871 B / 973 条**）。
+    //   本文件是**全站页头**都加载的 ⇒ 每开一个页面都要下 1.4 MB。
+    //   改走专为此设计的轻量口 `/api/live/opportunities_brief?limit=1`（同一 `_latest_pool_path()`，
+    //   同文件同序），实测 **535 B** ⇒ 体积降到 **1/2635**，且 `date` 口径完全相同。
     try {
-      fetch('/api/live/opp').then(function (r) { return r.json(); }).then(function (d) {
+      fetch('/api/live/opportunities_brief?limit=1').then(function (r) { return r.json(); }).then(function (d) {
         if (d && d.date) {
           var el = document.querySelector('.lw-date b');
           if (el) el.textContent = d.date;
@@ -58,21 +62,4 @@
 (function () {
   function animOld() {
     try {
-      var gs = document.querySelectorAll('.cards, .grid, .wrap');
-      gs.forEach(function (g, gi) {
-        g.style.setProperty('--stagger-delay', (60 + gi * 40) + 'ms');
-        var cards = g.querySelectorAll('.card, .kpi, .pos');
-        cards.forEach(function (c, j) {
-          c.style.setProperty('--stagger-index', j);
-          c.classList.add('anim-stagger');
-          c.classList.add('anim-hover-lift');
-        });
-      });
-    } catch (e) {}
-  }
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', animOld);
-  } else {
-    animOld();
-  }
-})();
+      var gs = document.querySelectorAll('.cards, .grid, .wrap');

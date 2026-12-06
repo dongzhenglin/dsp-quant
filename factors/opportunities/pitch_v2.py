@@ -36,13 +36,16 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+# ★2026 审计修复（BRIEF2 §4）：数据路径锚定，避免依赖 CWD
+from data.cache import CACHE_DIR as _CACHE_DIR
 
 import numpy as np
 import pandas as pd
 
 from factors.opportunities.backtest_winrate import _add_months, _holding_stats
 
-BARS_DB = r"data\cache\bars.db"
+BARS_DB = str(_CACHE_DIR / "bars.db")
 LOGS = BASE / "logs"
 OUT_FILE = LOGS / f"pitch_v2_{datetime.now().strftime('%Y%m%d_%H%M%S')}.json"   # ★动态时间戳文件名（安全层同名二次写被锁，2026-08-09 改）；读取方用 glob 取最新
 
@@ -118,7 +121,7 @@ def load_bench() -> pd.Series:
     """沪深300 收盘（SH.000300 none 复权）→ Series(date->close)，模块级缓存"""
     global _bench_cache
     if _bench_cache is None:
-        con = sqlite3.connect(BARS_DB)
+        con = connect_ro(BARS_DB)
         rows = con.execute(
             "SELECT date, close FROM daily_bar WHERE code='SH.000300' AND adjust='none' ORDER BY date").fetchall()
         con.close()
@@ -308,7 +311,8 @@ def build(pool_path: Path = None) -> tuple:
     _badge_map = {}
     try:
         import glob as _gl, os as _os
-        _bc = sorted(_gl.glob(r"data/factorpool/output/pitch_priority_badges_*.json"),
+        _bc = sorted(_gl.glob(str(BASE / "data" / "factorpool" / "output"
+                               / "pitch_priority_badges_*.json")),
                      key=_os.path.getmtime)
         if _bc:
             _bd = json.loads(open(_bc[-1], encoding="utf-8").read())

@@ -1,11 +1,15 @@
 # -*- coding: utf-8 -*-
 """load_panel 批量读取基准测试（总指导 2026-08-10）"""
 import sys, time
-sys.path.insert(0, '.')
-from data.cache import DailyCache
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent   # 项目根（不再依赖 CWD，BRIEF2 §4）
+sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
+from data.cache import DailyCache, CACHE_DIR
 import sqlite3
 
-con = sqlite3.connect(r'data/cache\stock_basic.db')
+con = connect_ro(CACHE_DIR / 'stock_basic.db')
 codes = [r[0] for r in con.execute('SELECT code FROM stock_basic LIMIT 1500').fetchall()]
 con.close()
 

@@ -19,9 +19,10 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
 from data.fetcher_baostock import ensure_daily
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
+from data.ro_connect import connect_ro as _connect_ro   # noqa: E402  ★R31：只读连接统一入口（WAL 安全）
 
-BASIC_DB = r"data\cache\stock_basic.db"
+BASIC_DB = (CACHE_DIR / "stock_basic.db").as_posix()
 
 
 def load_codes():
@@ -29,7 +30,7 @@ def load_codes():
     ★2026-08-09 修复：此前转成 sh.600519 传入 → put_daily 大写为 SH.600519 与主库
     600519.SH 不一致 → 双格式重复。ensure_daily 内部会 to_bs_code 转换，直接传标准格式即可。
     """
-    con = sqlite3.connect(BASIC_DB)
+    con = _connect_ro(BASIC_DB)
     codes = [r[0] for r in con.execute("SELECT code FROM stock_basic").fetchall()]
     con.close()
     return codes

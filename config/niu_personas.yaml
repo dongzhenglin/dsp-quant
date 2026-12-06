@@ -1,0 +1,42 @@
+# 牛散 persona 注册表（唯一真源）— 控制页「牛散」与牛散决策入池共用
+#
+# 用途（谁读它）：
+#   · factors/opportunities/pitch_track.py::PERSONA_NAMES
+#       = 牛散决策入远期池（pool_type=niu_select）的 **persona 白名单** + 决策者分组显示名 + 池内 persona_name
+#   · deck/deck_server.py::POST /api/niu/record
+#       = 表外 persona ⇒ **400 且不写盘**（原实现无校验，任意字符串都会写进池、污染按决策者分组的远期统计）
+#
+# ★边界（写清楚，避免下一个人踩）：
+#   1. 「能不能对话」不由本表决定，而由 HARNESS 侧桥决定（harness/ 归宿主，本仓不改）：
+#      harness/home/profiles/web/plugins/dsq-quant-bridge.js 的 `PERSONAS`（对话 404 判据）+ `buildPersona()`
+#      （人格系统提示词，含 `{"niu_decisions":[...]}` 决策契约）。
+#   2. 因此本表必须 **⊆ 桥的 PERSONAS**：本表多一项 ⇒ 该 persona 能入池却发不出对话（/quant/niu/chat 404）；
+#      少一项 ⇒ 桥里那人对话正常但决策入池被 400 拒。
+#      现状（2026-10-06 实测）：本表 7 项 与 桥 PERSONAS 7 键 **集合相等**。
+#   3. 人格提示词/风格（style）**不在这里**——它在 HARNESS 桥的 buildPersona()（属 harness，本仓不碰）；
+#      本表只登记"有哪几位决策者"。
+#
+# 缺省行为：本文件缺失 ⇒ 自动回退同目录 `niu_personas.yaml.example` ⇒ 仍无 ⇒ 代码内置兜底（7 位，不崩溃）。
+version: 1
+personas:
+  - id: linyuan
+    name: 林园
+    tag: 价值·集中
+  - id: fengliu
+    name: 冯柳
+    tag: 逆向·弱者体系
+  - id: chaoguyangjia
+    name: 炒股养家
+    tag: 情绪周期·龙头
+  - id: chenxiaoqun
+    name: 陈小群
+    tag: 题材接力·排雷
+  - id: zhangmengzhu
+    name: 章盟主
+    tag: 大资金·龙头
+  - id: zhaolaoge
+    name: 赵老哥
+    tag: 打板·情绪参考
+  - id: methodology
+    name: 方法论·牛散蒸馏
+    tag: 防造神质检

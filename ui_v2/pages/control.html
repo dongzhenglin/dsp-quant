@@ -63,7 +63,15 @@
     font-size:13px; padding:8px 12px; outline:none; }
   .hz-input-row input:focus { border-color:var(--navy2); }
   .hz-session-bar { display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-top:8px; font-size:12px; color:var(--muted); }
-  .hz-session-bar select { background:#131316; color:#d4d4d8; border:1px solid #2a2a30; border-radius:6px; padding:3px 8px; font-size:12px; }
+  /* ★2026-10-06 F-15③：删除死样式 `.hz-session-bar select` —— 本页 0 个 <select>（12 button / 2 input / 0 select），
+     该规则永远不会命中（`.hz-session-bar` 本身仍在用，是底部状态条）。 */
+  /* ★2026-10-06 F-6：本回合正在等回复的会话（回合绑定「发送瞬间」的快照，与当前选中项解耦） */
+  .hz-sess-item.waiting { background:rgba(242,201,76,.10); border-color:rgba(242,201,76,.38); }
+  .hz-sess-item .wait { font-size:10px; color:#f2c94c; margin-left:6px; }
+  /* ★2026-10-06 F-11：命中配置排除名单的会话仍**可见**，就地标注原因（不再静默消失） */
+  .hz-sess-item.muted .t { color:#8a8a93; }
+  .hz-sess-item .mute { display:inline-block; font-size:10px; color:#f2c94c; background:rgba(242,201,76,.10);
+    border:1px solid rgba(242,201,76,.35); border-radius:4px; padding:0 5px; margin-left:6px; vertical-align:1px; font-weight:500; }
   /* ★2026-08-16 会话筛选 + 导入按钮 + 导入弹层 */
   .hz-import-btn { width:32px; height:32px; border-radius:50%; border:1px solid rgba(255,255,255,.22);
     background:linear-gradient(135deg,#5e6ad2,#8b5cf6); color:#fff; font-size:19px; font-weight:700; line-height:1;
@@ -88,6 +96,33 @@
   .hz-lock { margin-left:4px; color:#52525b; font-size:10px; }
   .hz-lock.unlockable { cursor:pointer; color:#71717a; }
   .hz-lock.unlockable:hover { color:#f2c94c; }
+  .hz-lock.unlocked { cursor:default; color:#3f9c5a; opacity:.85; }
+  .hz-act { border-top:1px solid #2a2a30; background:#0f0f12; max-height:200px; display:flex; flex-direction:column; }
+  /* ★2026-11-18 R361：后台任务运行条（每一步执行情况）—— 放在「运行过程」上方，
+     隐藏类巡检任务不再弹窗后，业主在这里看它们跑到第几步（数据 /api/live/task_console）。 */
+  .hz-taskrun { border-top:1px solid #2a2a30; background:#0f0f12; max-height:150px;
+                display:none; flex-direction:column; }
+  .hz-taskrun .hz-act-head { padding:6px 12px; font-size:12px; color:#a1a1aa;
+                border-bottom:1px solid #232329; display:flex; gap:8px; align-items:center; }
+  .hz-taskrun .hz-act-body { overflow-y:auto; padding:6px 12px; font-size:12px; line-height:1.55; }
+  .hz-tr-task { padding:3px 0; border-bottom:1px dashed #1f1f24; }
+  .hz-tr-task .nm { color:#d4d4d8; }
+  .hz-tr-task .ln { color:#8ab4ff; }
+  .hz-tr-task .st { color:#71717a; font-size:11px; }
+  .hz-act-head { padding:6px 12px; font-size:12px; color:#a1a1aa; border-bottom:1px solid #232329; display:flex; gap:8px; align-items:center; }
+  .hz-act-head .pill { background:#1d4ed8; color:#fff; border-radius:10px; padding:1px 8px; font-size:11px; }
+  .hz-act-head .pill.done { background:#166534; }
+  .hz-act-body { overflow-y:auto; padding:6px 12px; font-size:12px; line-height:1.55; }
+  .hz-act-item { display:flex; gap:8px; padding:2px 0; border-bottom:1px dashed #1f1f24; }
+  .hz-act-item .k { flex:0 0 76px; color:#71717a; }
+  .hz-act-item.k-tool_call .k { color:#f59e0b; }
+  .hz-act-item.k-tool_result .k { color:#22c55e; }
+  .hz-act-item.k-reasoning .k { color:#a78bfa; }
+  .hz-act-item.k-assistant .k { color:#60a5fa; }
+  .hz-act-item .v { flex:1; white-space:pre-wrap; word-break:break-word; color:#d4d4d8; }
+  .hz-input-row.busy input { opacity:.6; }
+  .hz-input-row.busy button { background:#52525b; cursor:not-allowed; }
+
   .hz-lock.core { cursor:not-allowed; }
   .hz-modal-mask { position:fixed; inset:0; background:rgba(5,6,10,.62); z-index:999; display:none;
     align-items:center; justify-content:center; }
@@ -111,6 +146,15 @@
   .hz-import-item.done { opacity:.55; }
   .hz-import-item.done .go { color:#4ade80; border-color:rgba(74,222,128,.4); pointer-events:none; }
   .hz-import-note { font-size:11px; color:#52525b; padding:4px 2px 8px; line-height:1.7; }
+  .hz-import-note code { color:#a1a1aa; font-size:10.5px; }
+  /* ★2026-09-14 导入弹层：安装态由 /api/assets/list 实测下发（重连/刷新不再要“再导一次”） */
+  .hz-import-bar { display:flex; align-items:center; gap:8px; padding:8px 14px 0; font-size:11px; color:var(--muted); }
+  .hz-import-bar button { flex:0 0 auto; padding:4px 10px; }
+  .hz-import-item .st { font-size:10.5px; padding:2px 7px; border-radius:999px; border:1px solid #3a3a44; color:#71717a; white-space:nowrap; }
+  .hz-import-item .st.installed { color:#4ade80; border-color:rgba(74,222,128,.4); background:rgba(74,222,128,.08); }
+  .hz-import-item .st.outdated { color:#f2c94c; border-color:rgba(242,201,76,.45); background:rgba(242,201,76,.08); }
+  .hz-import-item .st.missing { color:#a1a1aa; }
+  .hz-import-item .go.warn { color:#f2c94c; border-color:rgba(242,201,76,.45); }
   /* ★2026-08-16 显眼的「打开完整 GUI」按钮 + 连接状态徽章 */
   .hz-open-gui { display:inline-flex; align-items:center; gap:6px; padding:7px 16px; border-radius:8px; font-size:13px; font-weight:700;
     color:#fff; background:linear-gradient(120deg,#5e6ad2,#8b5cf6); border:1px solid rgba(255,255,255,.18); text-decoration:none;
@@ -122,6 +166,15 @@
   .hz-conn-badge.ok .st-dot { background:#4ade80; box-shadow:0 0 6px rgba(74,222,128,.7); }
   .hz-conn-badge.retry .st-dot { background:#f2c94c; box-shadow:0 0 6px rgba(242,201,76,.7); animation:pulse-dot 1.2s infinite; }
   .hz-conn-badge.down .st-dot { background:#ef4444; box-shadow:0 0 6px rgba(239,68,68,.7); }
+  /* ★2026-10-06 P-F-19 窄屏：对话区标题行（h2 + 连接徽章 + 导入 + 打开完整GUI）原为单行 flex 且
+     按钮 nowrap，最小宽度 416px → 390/360 手机上把整页撑宽后整页缩放。窄屏改为两行：h2 独占首行。 */
+  @media (max-width:900px) {
+    .hz-hd { flex-wrap:wrap; }
+    .hz-hd > h2 { flex:1 1 100% !important; }
+    .hz-open-gui { padding:6px 12px; font-size:12px; }
+    /* #hz-goal 里会注入 'Background subagent a2768c…' 这类长英文 token，无断点词把 320 宽撑到 352 */
+    #hz-goal { overflow-wrap:anywhere; }
+  }
 </style>
 </head>
 <body style="background:var(--bg);margin:0">
@@ -132,11 +185,12 @@
 
   <!-- ★2026-08-16 对话区：自绘聊天（健壮连接：超时 + 指数退避重试 + 自动重连） -->
   <div class="v2-card anim-fade-in-up" style="margin-top:12px;padding:14px 16px">
-    <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+    <div class="hz-hd" style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
       <h2 style="margin:0;flex:1"> DeepSeek HARNESS · 对话 <span class="tag">原生直连 · 发「1」触发自主推进</span></h2>
       <span class="hz-conn-badge" id="hz-conn-badge"><span class="st-dot"></span><span id="hz-conn-txt">连接中…</span></span>
       <button id="hz-import-btn" class="hz-import-btn" title="导入 Skill / Agent 预设">+</button>
-      <a class="hz-open-gui" href="http://127.0.0.1:3080" target="_blank" rel="noopener">打开完整 GUI ↗</a>
+      <a class="hz-open-gui" href="/api/harness/gui" target="_blank" rel="noopener"
+         title="302 跳到当前有效 token 的 :3080（裸地址无 token 时是 401 + 空 body = 空白页）">打开完整 GUI ↗</a>
     </div>
     <div class="hz-chat-native">
       <div class="hz-sess-panel">
@@ -152,6 +206,17 @@
       </div>
       <div class="hz-chat-col">
         <div class="hz-msgs" id="hz-msgs"><div class="hz-msg sys">连接 HARNESS 中…</div></div>
+        <!-- ★2026-11-18 R361：后台任务运行条 —— 隐藏类巡检/秒级任务不再弹窗口，
+             每一步执行情况在这里逐行显示（只读 /api/live/task_console，5s 刷新）。 -->
+        <div class="hz-taskrun" id="hz-taskrun">
+          <div class="hz-act-head"><span>任务运行（后台）</span>
+            <button class="v2-btn" data-tdx-open="1" style="margin-left:6px;padding:4px 10px;font-size:12px"
+                    title="打开通达信终端后一键更新 880003 / gbbq / 涨跌停池等（与数据页同一入口）">通达信更新</button>
+            <span class="pill" id="hz-taskrun-pill">运行中</span>
+            <span class="mini" id="hz-taskrun-txt" style="margin-left:auto;opacity:.7"></span></div>
+          <div class="hz-act-body" id="hz-taskrun-body"></div>
+        </div>
+        <div class="hz-act" id="hz-act" style="display:none"><div class="hz-act-head"><span>运行过程</span><span class="pill" id="hz-act-pill">运行中</span><span class="mini" id="hz-act-txt" style="margin-left:auto;opacity:.7"></span></div><div class="hz-act-body" id="hz-act-body"></div></div>
         <div class="hz-input-row">
           <input id="hz-input" placeholder="发消息给所选会话的 agent（如「1」触发自主推进）…" autocomplete="off">
           <button id="hz-send" class="v2-btn">发送</button>
@@ -164,7 +229,7 @@
       <span id="hz-snap" class="hz-snap">Pitch 快照: 未加载</span>
       <span style="flex:1"></span>
       <button id="hz-snap-btn" class="v2-btn" style="padding:3px 10px;font-size:12px">同步 Pitch</button>
-      <a class="mini" href="http://127.0.0.1:3080" target="_blank" rel="noopener" style="color:var(--navy2)">完整 GUI 另开 ↗</a>
+      <a class="mini" href="/api/harness/gui" target="_blank" rel="noopener" style="color:var(--navy2)">完整 GUI 另开 ↗</a>
     </div>
   </div>
 
@@ -190,7 +255,8 @@
   <div class="v2-card anim-fade-in-up d1" style="margin-top:14px">
     <h2> 快速操作与架构</h2>
     <div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:8px">
-      <a class="hz-open-gui" href="http://127.0.0.1:3080" target="_blank" rel="noopener">打开完整 GUI ↗</a>
+      <a class="hz-open-gui" href="/api/harness/gui" target="_blank" rel="noopener"
+         title="302 跳到当前有效 token 的 :3080">打开完整 GUI ↗</a>
       <a class="v2-btn" href="/" style="text-decoration:none">返回量化门户</a>
       <button id="hz-refresh" class="v2-btn">刷新状态</button>
     </div>
@@ -209,7 +275,9 @@
   </div>
 </div>
 
-<!-- ★2026-08-16 导入 Skill / Agent 预设弹层（assets 打包 → 运行库） -->
+<!-- ★2026-08-16 导入 Skill / Agent 预设弹层（assets 打包 → 运行库）
+     ★2026-09-14 安装态改为服务端实测（/api/assets/list 下发 installed/outdated/missing），
+     重连或刷新页面后仍显示真实安装态，不再要求「再导入一次」 -->
 <div class="hz-modal-mask" id="hz-modal-mask">
   <div class="hz-modal">
     <div class="hz-modal-head"><span>导入 Skill / Agent 预设</span><span class="hz-modal-close" id="hz-modal-close">✕</span></div>
@@ -217,13 +285,20 @@
       <div class="hz-modal-tab on" data-tab="skill" id="hz-tab-skill">Skills（技能）</div>
       <div class="hz-modal-tab" data-tab="preset" id="hz-tab-preset">Agent 预设</div>
     </div>
+    <div class="hz-import-bar">
+      <span id="hz-asset-stat">检测安装态…</span>
+      <span style="flex:1"></span>
+      <button id="hz-asset-recheck" class="hz-bulk-btn" title="重新检测（直读磁盘，不依赖页面状态）">重新检测</button>
+      <button id="hz-asset-sync" class="hz-bulk-btn" title="把缺失/过期的资产一次性同步进运行库">一键补齐</button>
+    </div>
     <div class="hz-modal-body" id="hz-modal-body"><div class="hz-msg sys">加载资产清单…</div></div>
-    <div class="hz-import-note" style="padding:8px 16px 12px">来源：DSHQuant/assets/ 打包资产 → 一键安装到运行库（Skill → 工作区 .dsh/skills；预设 → .dsh/.agent-presets），新会话生效。</div>
+    <div class="hz-import-note" id="hz-import-note" style="padding:8px 16px 12px">来源：DSHQuant/assets/ 打包资产 → 运行库（Skill → skills/；预设 → .agent-presets/），新会话生效。</div>
   </div>
 </div>
 
 <script src="/v2/core/api.js"></script>
 <script src="/v2/core/render.js"></script>
+<script src="/v2/components/tdx_update.js"></script>
 <script src="/v2/components/icons.js"></script>
 <script src="/v2/components/search.js"></script>
 <script src="/v2/components/sidebar.js"></script>
@@ -244,22 +319,55 @@
   var connState = 'ok';          // ok | retry | down
   var retryDelay = 1000;         // 重连退避基数
   var lastConnFail = 0;
+  /* ★2026-10-06 修①（原「down 是死状态」，注释声明 ok|retry|down 却无任何路径进入它）：
+     down 的进入条件 = **健康轮询**（loadSessions 的两个请求）连续 >= CONN_DOWN_STREAK 轮聚合失败，
+     且距首次失败 >= CONN_DOWN_MS —— 两条都满足才敢说「已断开」。
+     计数**只在健康轮询的聚合失败里 +1**（单请求失败不计，见 loadSessions/sessFail），
+     任何一次成功（setConn('ok',…)）都清零 ⇒ 正常轮询、偶发单次失败都不会显示「已断开」（无假断开）。 */
+  var CONN_DOWN_STREAK = 3;      // 连续失败轮数阈值
+  var CONN_DOWN_MS = 8000;       // 且失败需持续 >= 8s（防「秒级连挂三次」被误判为断开）
+  var connFailStreak = 0;        // 当前连续失败的「健康轮询」轮数
+  var connFailSince = 0;         // 本轮连续失败的起始时间戳（0 = 当前无失败）
 
   function setConn(state, txt) {
-    connState = state;
     var badge = document.getElementById('hz-conn-badge');
     var tx = document.getElementById('hz-conn-txt');
+    /* ★2026-10-06 修①：down 是**粘性**状态 —— 只有 ok（真有请求成功）能离开它。
+       否则「已断开」会被随后任何一条并发请求的失败降级回「重连中…」（文案倒退 + 抖动）。 */
+    if (connState === 'down' && state === 'retry') return;
+    if (state === 'ok') { connFailStreak = 0; connFailSince = 0; }   /* 恢复 ⇒ 失败计数清零 */
+    /* ★2026-10-06 修 §10.4 配套：成功路径现在**每次**请求都声明「已连接」，
+       所以这里对「状态与文案都没变」的情况直接返回，避免每次轮询都写一遍 DOM。 */
+    if (connState === state && tx && tx.textContent === txt) return;
+    connState = state;
     if (!badge || !tx) return;
     badge.className = 'hz-conn-badge ' + state;
     tx.textContent = txt;
   }
-  function hzGet(path, timeoutMs) {
+  /* ★2026-10-06 修②：连接状态的**聚合**判定 —— 一轮健康轮询的两个请求都回来后只调用一次。
+     原实现让「一个成功」的回调各自 setConn('ok')：另一个失败时 ⇒ ok→retry→ok→retry 抖动。 */
+  function noteConnRound(err) {
+    if (!err) { setConn('ok', '已连接'); return; }        /* 都成功 ⇒ 唯一一次声明「已连接」 */
+    connFailStreak++;
+    if (!connFailSince) connFailSince = Date.now();
+    if (connFailStreak >= CONN_DOWN_STREAK && (Date.now() - connFailSince) >= CONN_DOWN_MS) {
+      setConn('down', '连接已断开');                       /* 持续失败 ⇒ 升级文案（CSS 红点 .hz-conn-badge.down） */
+    } else {
+      setConn('retry', '重连中…');                         /* 首轮/未达阈值 ⇒ 只说重连中，不喊断开 */
+    }
+  }
+  /* quiet=true：该请求**不代表整体连接状态**（整体只由 loadSessions 的聚合结果代表）⇒ 不写徽章。
+     否则「一个成功 + 一个失败」会在同一轮里先写 ok 再写 retry（正是本轮修的竞态）。 */
+  function hzGet(path, timeoutMs, quiet) {
     return hzFetch(path, timeoutMs || 8000).then(function (d) {
-      if (connState !== 'ok') setConn('ok', '已连接');
+      /* ★2026-10-06 修 §10.4：原实现在这里加了「仅当状态不是 ok 才写徽章」的前置条件，
+         而 connState 初值就是 'ok' ⇒ **首次成功也永远不写**，徽章恒停在 HTML 初值「连接中…」。
+         现在无条件声明成功（重复写同值由 setConn 自己幂等，不额外触发 DOM 写入）。 */
+      if (!quiet) setConn('ok', '已连接');
       retryDelay = 1000;
       return d;
     }).catch(function (e) {
-      if (Date.now() - lastConnFail > 5000) {
+      if (!quiet && Date.now() - lastConnFail > 5000) {
         setConn('retry', '重连中…');
         lastConnFail = Date.now();
       }
@@ -288,7 +396,13 @@
       signal: ctrl.signal,
     }).then(function (r) {
       clearTimeout(tm);
-      return r.json().catch(function () { return { ok: false, error: 'bad response' }; });
+      /* ★F-16：把 HTTP 码带回给调用方 —— 409（该会话已有命令在跑）虽然正常带 busy:true，
+         但若上游/代理回的是**非 JSON 体**，前端就只剩「发送失败」，认不出这是 409 门闩场景。 */
+      return r.json().catch(function () { return { ok: false, error: 'bad response' }; })
+        .then(function (d) {
+          if (d && typeof d === 'object' && !r.ok) d.__httpStatus = r.status;
+          return d;
+        });
     }).catch(function (e) {
       clearTimeout(tm);
       throw e;
@@ -297,59 +411,217 @@
 
   /* ---------- 自绘聊天 ---------- */
   var curTarget = null;       // { kind:'root', id, title } | { kind:'niu', persona, name }
+  var curTargetAuto = false;  // ★F-11：当前目标是「自动挑的」还是用户点的（配置到手后只改自动挑的）
   var busy = false;
-  var lastCount = 0;
   var rootsCache = [];
   var niuCache = [];
-  var snapshotCache = '';
+  /* ★F-13（性能）：快照拆成「轻量段」+「机会池段」——后者来自 /api/pool（实测 1,338,620 B），
+     只用于拼 LLM 文本、页面**不渲染**它 ⇒ 懒拉取（牛散发言前 / 手动同步），不再每次 buildSnapshot 都拉。 */
+  var snapshotBase = '';
+  var poolLines = [];
+  var poolFetchedAt = 0;
+  var POOL_MARK = '@@机会池段（按需加载）@@';
+  var POOL_TTL_MS = 10 * 60 * 1000;
   var snapshotDate = '';
+  /* ★F-6：发送瞬间的回合快照 —— POST / 3s 轮询判定 / 牛散入池**全程**用它。
+     原实现只用快照发 POST，轮询与 /api/niu/record 读实时 curTarget ⇒ 点一下别的会话就串会话、串 persona。 */
+  var pendingTurn = null;     // { target, text, isNiu, seenMine, stableIdle, waited }
+  /* ★F-11：配置下发的排除名单（config/panel_investors.yaml::page.control_sessions） */
+  var mutedCfg = { titles: [], note: '' };
+  var lastMsgTargetKey = '';   // ★F-15①：上一次渲染的消息面属于哪个会话（用于「切换会话强制贴底」）
 
+  function targetKey(t) { return t ? (t.kind === 'niu' ? 'niu:' + t.persona : 'root:' + t.id) : ''; }
+  function sameTarget(a, b) { return !!a && !!b && targetKey(a) === targetKey(b); }
+  function labelOf(t) {
+    if (!t) return '—';
+    if (t.kind === 'niu') return '牛散 · ' + (t.name || t.persona);
+    return t.title || ('会话 ' + String(t.id).slice(0, 18) + '…');
+  }
+  function turnActive(t) { return !!(pendingTurn && sameTarget(pendingTurn.target, t)); }
+  function isMuted(s) { return mutedCfg.titles.indexOf(String((s || {}).title)) >= 0; }
+  /* ★F-15①：仅在用户本就在底部附近（≤48px）时才自动滚到底 —— 否则 20s 会话轮询 / 3s 回合轮询
+     会把正在上翻阅读的视口拽回底部。★必须在改写 innerHTML **之前**测量（innerHTML 赋值把 scrollTop 归零）。 */
+  function nearBottom(box, tol) {
+    if (!box) return true;
+    return (box.scrollHeight - box.scrollTop - box.clientHeight) <= (tol || 48);
+  }
+
+  /* 2026-09-15：运行过程流（推理 / 工具调用 / 工具结果 / 助手输出） */
+  function renderActivity(d) {
+    var wrap = document.getElementById('hz-act');
+    var body = document.getElementById('hz-act-body');
+    var pill = document.getElementById('hz-act-pill');
+    var txt = document.getElementById('hz-act-txt');
+    if (!wrap || !body) return;
+    var stick = nearBottom(body);        /* ★F-15①：改 innerHTML 前先测（用户上翻时不抢滚动） */
+    var items = (d && d.items) || [];
+    if (!items.length && !(d && d.busy)) { wrap.style.display = 'none'; return; }
+    wrap.style.display = 'flex';
+    if (d && d.busy) {
+      pill.className = 'pill'; pill.textContent = '运行中';
+      var st = d.status || {};
+      var sec = st.startedAt ? Math.round((Date.now() - st.startedAt) / 1000) : '';
+      txt.textContent = (sec ? sec + 's  ' : '') + (st.text ? '命令：' + st.text.slice(0, 40) : '');
+    } else {
+      pill.className = 'pill done'; pill.textContent = '已结束'; txt.textContent = '';
+    }
+    var label = { user: '我', assistant: '助手', reasoning: '推理', tool_call: '调用工具', tool_result: '工具结果' };
+    body.innerHTML = items.slice(-40).map(function (it) {
+      var k = it.kind || 'assistant';
+      var head = label[k] || k;
+      if (it.tool) head += '  ' + it.tool;
+      return '<div class="hz-act-item k-' + esc(k) + '"><span class="k">' + esc(head) + '</span>' +
+        '<span class="v">' + esc(String(it.text || '')) + '</span></div>';
+    }).join('');
+    if (stick) body.scrollTop = body.scrollHeight;      /* ★F-15① */
+  }
+  function loadActivity(t) {                   /* ★F-6：显式传目标；回合内传快照，不读实时 curTarget */
+    t = t || curTarget;
+    if (!t) return Promise.resolve(null);
+    if (t.kind === 'niu') return Promise.resolve(null);   /* 牛散为直连 LLM，无工具过程 */
+    return hzGet('/api/proxy/quant/activity?sessionId=' + encodeURIComponent(t.id) + '&limit=40', 8000)
+      .then(function (d) {
+        /* 回合轮询可能在用户已切走后才回包：只对「当前正在看的会话」渲染运行过程 */
+        if (sameTarget(t, curTarget)) renderActivity(d);
+        return d;
+      })
+      .catch(function () { return null; });
+  }
+  function setBusyUI(on, note) {
+    busy = !!on;
+    var row = document.getElementById('hz-input');
+    var btn = document.getElementById('hz-send');
+    if (row && row.parentNode) row.parentNode.classList.toggle('busy', !!on);
+    if (btn) btn.textContent = on ? '运行中' : '发送';
+    if (row) row.disabled = false;   /* 允许预输入下一条，但 busy 时拒发 */
+    if (note) document.getElementById('hz-chat-status').textContent = note;
+  }
   function renderMsgs(messages, thinking) {
     var box = document.getElementById('hz-msgs');
+    /* ★F-15①：改 innerHTML 前先测是否贴底（20s 轮询不抢滚动）；
+       但**切换会话**时强制贴底（否则会继承上一会话的上翻位置，看不到最新消息）。 */
+    var key = targetKey(curTarget);
+    var stick = (key !== lastMsgTargetKey) ? true : nearBottom(box);
+    lastMsgTargetKey = key;
     var visible = (messages || []).filter(function (m) {
       return String(m.text || '').indexOf('【任务】你是「') !== 0;
     });
     if (!visible.length) {
       box.innerHTML = '<div class="hz-msg sys">会话为空 —— 发送消息开始对话（发「1」触发自主推进；牛散分类 = 基于量化全量数据的主观选股）</div>';
+      if (stick) box.scrollTop = box.scrollHeight;
       return;
     }
+    /* ★F-6：「哪个会话在等回复」的措辞由**回合快照**决定，不随当前选中项漂移 */
+    var waitLbl = (pendingTurn && pendingTurn.target && pendingTurn.target.kind === 'niu')
+      ? '牛散思考中…' : 'agent 处理中…';
     box.innerHTML = visible.map(function (m) {
       var cls = m.role === 'user' ? 'user' : 'agent';
       return '<div class="hz-msg ' + cls + '">' + esc(m.text) + '</div>';
-    }).join('') + ((busy || thinking) ? '<div class="hz-msg sys">⏳ ' + (curTarget && curTarget.kind === 'niu' ? '牛散思考中…' : 'agent 处理中…') + '</div>' : '');
-    box.scrollTop = box.scrollHeight;
+    }).join('') + (thinking ? '<div class="hz-msg sys">⏳ ' + waitLbl + '</div>' : '');
+    if (stick) box.scrollTop = box.scrollHeight;
   }
-  function curLabel() {
-    if (!curTarget) return '—';
-    if (curTarget.kind === 'niu') return '牛散 · ' + curTarget.name;
-    return curTarget.title || ('会话 ' + String(curTarget.id).slice(0, 18) + '…');
-  }
-  function targetQuery() {
-    if (!curTarget) return null;
-    return curTarget.kind === 'niu'
-      ? '/api/proxy/niuapi/recent?persona=' + encodeURIComponent(curTarget.persona) + '&limit=30'
-      : '/api/proxy/quantapi/recent?sessionId=' + encodeURIComponent(curTarget.id) + '&limit=30';
+  function curLabel() { return labelOf(curTarget); }
+  function targetQuery(t) {
+    t = t || curTarget;
+    if (!t) return null;
+    return t.kind === 'niu'
+      ? '/api/proxy/quant/niu/recent?persona=' + encodeURIComponent(t.persona) + '&limit=30'
+      : '/api/proxy/quant/recent?sessionId=' + encodeURIComponent(t.id) + '&limit=30';
   }
   function loadRecent() {
     var q = targetQuery();
     if (!q) return Promise.resolve();
     return hzGet(q, curTarget && curTarget.kind === 'niu' ? 30000 : 8000).then(function (d) {
-      lastCount = (d.messages || []).length;
-      renderMsgs(d.messages || [], d.busy);
+      /* ★F-14 容错：/api/proxy/quant/niu/recent 上游响应缺 busy 键（会话接口 /quant/recent 有）
+         ⇒ 键缺失/非布尔时按本地轮询变量 busy 的状态处理，牛散首屏也能正确显示「思考中…」。 */
+      var srvBusy = (d && typeof d.busy === 'boolean') ? d.busy : busy;
+      renderMsgs(d.messages || [], srvBusy || turnActive(curTarget));
     }).catch(function (e) {
       document.getElementById('hz-msgs').innerHTML =
         '<div class="hz-msg sys">🔌 HARNESS 暂不可达（' + esc((e && e.message) || e) + '）—— 自动重连中…（完整 GUI：' +
-        '<a href="http://127.0.0.1:3080" target="_blank" style="color:var(--navy2)">打开 ↗</a>）</div>';
+        '<a href="/api/harness/gui" target="_blank" style="color:var(--navy2)">打开 ↗</a>）</div>';
     });
   }
+  /* ★F-16（2026-10-06）：409「该会话已有命令在跑」之后的**只读**跟进轮询。
+     为什么必须单独一条：409 支线里 pendingTurn 被置空 ⇒ 原 3s 回合轮询根本不会建立，
+     而 20s 会话轮询又被永久为 true 的 busy 门闩挡住 ⇒ 状态条停在「请等它结束」再也不动（用户观感=卡死）。
+     本函数只做只读探测（/activity + /recent），判定「服务端 busy 连续 2 次为 false」= 那条外部命令已结束，
+     然后更新状态条并刷新会话列表；**不占用**本地发送门闩（门闩在 409 时已复位），
+     所以期间用户随时可以再试发 —— 若还在跑会再次 409，依旧不会出现两条并发命令。 */
+  var foreignWatch = null;     // { target, timer, waited, stableIdle }
+  function stopForeignWatch() {
+    if (foreignWatch && foreignWatch.timer) clearInterval(foreignWatch.timer);
+    foreignWatch = null;
+  }
+  function watchForeignTurn(tgt) {
+    stopForeignWatch();          /* 同一时刻只保留一条跟进轮询 */
+    var w = { target: tgt, timer: 0, waited: 0, stableIdle: 0 };
+    foreignWatch = w;
+    function probe() {
+      w.waited += 3000;
+      /* 过程流有 busy 键（会话接口语义）；牛散接口不一定有 ⇒ 用一条消息流兜底取 busy */
+      var actP = tgt.kind === 'niu' ? Promise.resolve(null)
+        : hzGet('/api/proxy/quant/activity?sessionId=' + encodeURIComponent(tgt.id) + '&limit=1', 8000)
+            .catch(function () { return null; });
+      var q = targetQuery(tgt);
+      var recP = q ? hzGet(q, tgt.kind === 'niu' ? 30000 : 8000).catch(function () { return null; })
+                   : Promise.resolve(null);
+      Promise.all([actP, recP]).then(function (arr) {
+        var act = arr[0], d = arr[1] || {};
+        var srvBusy = (act && typeof act.busy === 'boolean') ? act.busy
+                    : ((typeof d.busy === 'boolean') ? d.busy : null);
+        if (srvBusy === false) w.stableIdle++; else w.stableIdle = 0;
+        var done = (w.stableIdle >= 2) || (w.waited >= 600000);   /* 空闲确认 2 次 或 10 分钟上限 */
+        if (!done) {
+          if (sameTarget(tgt, curTarget)) {
+            document.getElementById('hz-chat-status').textContent = '【' + labelOf(tgt) +
+              '】该会话已有命令在执行（已等 ' + Math.round(w.waited / 1000) +
+              's，门闩已复位：可切换会话，或稍后重发）';
+          }
+          return;
+        }
+        if (w.timer) clearInterval(w.timer);
+        w.timer = 0;
+        if (foreignWatch === w) foreignWatch = null;
+        if (sameTarget(tgt, curTarget)) {
+          document.getElementById('hz-chat-status').textContent = (w.stableIdle >= 2)
+            ? '【' + labelOf(tgt) + '】该会话已空闲，可以发送了（门闩已复位）'
+            : '【' + labelOf(tgt) + '】（等待超时，仍未空闲 —— 请看运行过程或完整 GUI）';
+        }
+        loadActivity(tgt);
+        loadSessions();
+      }).catch(function () { /* 单次探测失败不结束跟进，下一轮继续 */ });
+    }
+    w.timer = setInterval(probe, 3000);
+    probe();     /* 立刻探一次（不等 3s），确认服务端确实还在跑 */
+  }
   /* 会话分类菜单：主系统（根会话）+ 主观·牛散 */
-  var KEEP_EXCLUDE_TITLES = ['如何实现笔记本关屏不关机', '基本面研究员 (1)'];
+  /* ★F-11：删除写死在页面 JS 里的「排除标题」常量（原先两个会话标题硬编码 + 命中即静默隐藏）。
+     排除名单改从**配置**读取：config/panel_investors.yaml::page.control_sessions，
+     经**已有**只读接口 /api/panel/investors 的 `page` 字段透出
+     （deck_server.py `return {..., "page": page, ...}` 原样回传嵌套配置）。
+     为什么不走 /api/ui/menu：该接口对菜单行做白名单，只透出 id/label/icon/url/order
+     （deck_server.py::_ui_menu().clean()），自定义配置键到不了前端，而「改后端」不在本次改动范围。
+     语义：命中标题的会话**仍然可见**，只就地标注原因 + 不作自动选中项（不再静默消失）。 */
+  function loadMutedCfg() {
+    return LW.api.get('/api/panel/investors').then(function (d) {
+      var cs = (((d || {}).page) || {}).control_sessions || {};
+      var t = cs.muted_titles;
+      mutedCfg = {
+        titles: Array.isArray(t) ? t.map(function (x) { return String(x); }) : [],
+        note: String(cs.muted_note || '已按配置排除（config/panel_investors.yaml::page.control_sessions）'),
+      };
+    }).catch(function () {
+      mutedCfg = { titles: [], note: '' };   /* 配置取不到 → fail-open：不隐藏、不标注任何会话 */
+    });
+  }
   var sessKw = '';
   var selectedSess = {};   // ★2026-08-16 批量删除选中集合 {sid: true}
   function relatedRoots() {
     return rootsCache.filter(function (s) {
-      if (KEEP_EXCLUDE_TITLES.indexOf(s.title) >= 0) return false;
-      if (!s.preview && !s.role) return false;
+      /* ★F-5：删掉原先「预览与 role 皆空就 return false」的第四个过滤条件 ——
+         那是与隐藏名单无关的过滤，把「新建未发言」的会话永久滤掉（点「恢复」也找不回，与提示矛盾）。
+         空会话照常可见可选（预览位写「（空会话 · 未发言…）」）。 */
       if (sessKw) {
         var hay = ((s.title || '') + ' ' + (s.preview || '')).toLowerCase();
         if (hay.indexOf(sessKw.toLowerCase()) < 0) return false;
@@ -357,24 +629,43 @@
       return true;
     });
   }
+  /* ★F-11：自动选中的默认会话跳过「配置标注」的会话（用户仍可手动点选它们） */
+  function pickDefaultTarget(rel) {
+    var ok = (rel || []).filter(function (s) { return !isMuted(s); });
+    return ok.filter(function (s) { return (s.title || '').indexOf('主系统') >= 0; })[0] || ok[0] || (rel || [])[0] || null;
+  }
   function renderSessList() {
     var list = document.getElementById('hz-sess-list');
     var html = '';
     html += '<div class="hz-sess-cat">主系统</div>';
     var rel = relatedRoots();
-    if (!rel.length) html += '<div class="hz-msg sys" style="padding:4px 8px">' + (sessKw ? '无匹配' : '暂无') + '</div>';
+    if (!rel.length) {
+      /* ★F-5：原提示写「若被隐藏，点上方『恢复』找回」—— 但空会话/无会话根本不是被隐藏的，
+         点「恢复」永远找不回（误导）。改为把两种**真实**原因与各自可执行动作都讲清。 */
+      html += '<div class="hz-msg sys" style="padding:4px 8px">' + (sessKw
+        ? '无匹配'
+        : '暂无可用会话。两种原因：① 本面板隐藏名单把会话全隐藏了 → 点上方「恢复」找回'
+          + '（仅本面板，完整 GUI 与聊天历史不受影响）；'
+          + '② HARNESS 里确实还没有会话 → 到「打开完整 GUI ↗」(:3080) 新建一个会话。') + '</div>';
+    }
     html += rel.map(function (s) {
       var locked = s.locked === true;
       var active = curTarget && curTarget.kind === 'root' && curTarget.id === s.id ? ' active' : '';
+      var waiting = turnActive({ kind: 'root', id: s.id });      /* ★F-6：本回合的目标会话 */
+      var mute = isMuted(s);                                     /* ★F-11：配置标注（可见，不隐藏） */
       var ck = locked ? '' : '<input type="checkbox" class="hz-sess-ck" data-ck="' + esc(s.id) + '"' + (selectedSess[s.id] ? ' checked' : '') + '>';
-      return '<div class="hz-sess-item' + active + '" data-kind="root" data-sid="' + esc(s.id) + '">' +
+      return '<div class="hz-sess-item' + active + (s.busy ? ' busy' : '') + (waiting ? ' waiting' : '') + (mute ? ' muted' : '') + '" data-kind="root" data-sid="' + esc(s.id) + '">' +
         '<div class="trow">' + ck + '<span class="tt">' + esc(s.title) +
         (s.current ? ' <span class="cur">●当前</span>' : '') +
-        (locked ? (s.coreLocked
-          ? ' <span class="hz-lock core" title="核心会话（主系统）永久锁死">🔒</span>'
-          : ' <span class="hz-lock unlockable" data-unlock="' + esc(s.id) + '" title="点击解锁后可删除">🔒</span>') : '') +
+        (waiting ? ' <span class="wait" title="本回合绑定的目标会话（发送瞬间的快照）">⏳等待回复</span>' : '') +
+        (mute ? ' <span class="mute" title="' + esc(mutedCfg.note) + '">配置排除</span>' : '') +
+        (locked
+          ? ' <span class="hz-lock unlockable" data-unlock="' + esc(s.id) + '" title="点此解锁（解锁后即可勾选/删除；仅本面板生效）"></span>'
+          : ' <span class="hz-lock unlocked" title="已解锁"></span>') +
         '</span></div>' +
-        (s.preview ? '<div class="p">' + esc(s.preview) + '</div>' : '<div class="p">空会话</div>') +
+        (s.preview ? '<div class="p">' + esc(s.preview) + '</div>'
+                   : '<div class="p">（空会话 · 未发言，可点选后直接发消息）</div>') +   /* ★F-5 */
+        (mute ? '<div class="p" style="color:#f2c94c">' + esc(mutedCfg.note) + '（本面板仅标注，不隐藏）</div>' : '') +
         (locked ? '' : '<button class="hz-sess-del" data-del="' + esc(s.id) + '" title="删除对话">×</button>') +
         '</div>';
     }).join('');
@@ -388,26 +679,36 @@
       }
       niuShown++;
       var active = curTarget && curTarget.kind === 'niu' && curTarget.persona === n.id ? ' active' : '';
-      return '<div class="hz-sess-item niu' + active + '" data-kind="niu" data-sid="' + esc(n.id) + '">' +
-        '<div class="t">' + esc(n.name) + '<span class="tag">' + esc(n.tag) + '</span></div>' +
+      var waiting = turnActive({ kind: 'niu', persona: n.id });   /* ★F-6 */
+      return '<div class="hz-sess-item niu' + active + (waiting ? ' waiting' : '') + '" data-kind="niu" data-sid="' + esc(n.id) + '">' +
+        '<div class="t">' + esc(n.name) + '<span class="tag">' + esc(n.tag) + '</span>' +
+        (waiting ? '<span class="wait" title="本回合绑定的目标会话（发送瞬间的快照）">⏳等待回复</span>' : '') + '</div>' +
         (n.preview ? '<div class="p">' + esc(n.preview) + '</div>' : '<div class="p">未开聊 —— 首次发言自动建档</div>') +
         '</div>';
     }).join('');
     if (sessKw && !niuShown) html += '<div class="hz-msg sys" style="padding:4px 8px">无匹配</div>';
     list.innerHTML = html;
     /* ★2026-08-16 解锁：点击 🔒（可解锁锁）→ 确认 → unlock → 刷新后变可删 */
+    list.querySelectorAll('.hz-lock.unlocked').forEach(function (lk) {
+      lk.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var sid = lk.closest('.hz-sess-item').getAttribute('data-sid');
+        if (!confirm('重新加锁该会话？（加锁后本面板不可勾选/删除）')) return;
+        hzPost('/api/proxy/quant/lock', { sessionId: sid }).then(function () { loadSessions(); });
+      });
+    });
     list.querySelectorAll('.hz-lock.unlockable').forEach(function (lk) {
       lk.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var sid = lk.getAttribute('data-unlock');
         if (!confirm('解锁该会话？解锁后可从列表删除（若为运行中会话，删除前请确认不再使用）')) return;
-        hzPost('/api/proxy/quantapi/unlock', { sessionId: sid }).then(function (res) {
+        hzPost('/api/proxy/quant/unlock', { sessionId: sid }).then(function (res) {
           if (res && res.ok) {
             loadSessions();
           } else {
-            alert('解锁失败：' + esc((res && res.error) || '未知'));
+            alert('解锁失败：' + ((res && res.error) || '未知'));   /* ★F-15④ alert 里不再二次转义 */
           }
-        }).catch(function (e) { alert('解锁失败：' + esc(e.message)); });
+        }).catch(function (e) { alert('解锁失败：' + ((e && e.message) || e)); });
       });
     });
     /* ★2026-08-16 批量选择：复选框变更更新选中集合 */
@@ -425,16 +726,16 @@
       btn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var sid = btn.getAttribute('data-del');
-        if (!confirm('确认删除该对话？（从工作区归档，不可撤销）')) return;
-        hzPost('/api/proxy/quantapi/delete', { sessionId: sid }).then(function (res) {
+        if (!confirm('确认从本面板删除该对话？（仅本面板隐藏，可点上方「恢复」找回；完整 GUI 与聊天历史不受影响）')) return;
+        hzPost('/api/proxy/quant/delete', { sessionId: sid }).then(function (res) {
           if (res && res.ok) {
             if (curTarget && curTarget.kind === 'root' && curTarget.id === sid) curTarget = null;
             loadSessions();
           } else {
-            alert('删除失败：' + esc((res && res.error) || '未知'));
+            alert('删除失败：' + ((res && res.error) || '未知'));   /* ★F-15④：alert 不做 HTML 转义 */
           }
         }).catch(function (e) {
-          alert('删除失败：' + esc(e.message));
+          alert('删除失败：' + ((e && e.message) || e));
         });
       });
     });
@@ -454,39 +755,43 @@
     delSelBtn.onclick = function () {
       var ids = Object.keys(selectedSess);
       if (!ids.length) { alert('未勾选任何会话（锁死会话不可选）'); return; }
-      if (!confirm('确认删除选中的 ' + ids.length + ' 个对话？（从工作区归档，不可撤销）')) return;
-      hzPost('/api/proxy/quantapi/delete-batch', { sessionIds: ids }).then(function (res) {
+      if (!confirm('确认从本面板删除选中的 ' + ids.length + ' 个对话？（仅本面板隐藏，可点「恢复」找回）')) return;
+      hzPost('/api/proxy/quant/delete-batch', { sessionIds: ids }).then(function (res) {
         if (res && res.ok) {
           selectedSess = {};
           alert('已删除 ' + res.deleted + ' 个对话' + (res.skipped && res.skipped.length ? '，跳过锁死 ' + res.skipped.length + ' 个' : ''));
           loadSessions();
         } else {
-          alert('批量删除失败：' + esc((res && res.error) || '未知'));
+          alert('批量删除失败：' + ((res && res.error) || '未知'));   /* ★F-15④ */
         }
-      }).catch(function (e) { alert('批量删除失败：' + esc(e.message)); });
+      }).catch(function (e) { alert('批量删除失败：' + ((e && e.message) || e)); });
     };
     document.getElementById('hz-clear-all').onclick = function () {
       if (!confirm('⚠️ 一键清空：隐藏本面板所有未锁定的对话！\n仅本面板生效——GUI 面板与聊天历史完全不受影响（可随时点「恢复」找回）。\n\n确认继续？')) return;
-      hzPost('/api/proxy/quantapi/clear-all', {}).then(function (res) {
+      hzPost('/api/proxy/quant/clear-all', {}).then(function (res) {
         if (res && res.ok) {
           selectedSess = {};
           alert('已隐藏 ' + res.deleted + ' 个对话（仅本面板），锁死保留 ' + res.locked + ' 个');
           loadSessions();
         } else {
-          alert('清空失败：' + esc((res && res.error) || '未知'));
+          alert('清空失败：' + ((res && res.error) || '未知'));   /* ★F-15④ */
         }
-      }).catch(function (e) { alert('清空失败：' + esc(e.message)); });
+      }).catch(function (e) { alert('清空失败：' + ((e && e.message) || e)); });
     };
-    /* ★2026-08-16 恢复：清空本面板隐藏名单，全部会话重现（GUI 不受影响） */
+    /* ★2026-08-16 恢复：清空本面板隐藏名单，全部会话重现（GUI 不受影响）
+       ★2026-10-06 F-9①：写操作补确认 —— 原实现点一下就直接 POST /quant/restore-all（无 confirm），
+       与 clear-all / delete 的确认机制不一致。 */
     document.getElementById('hz-restore').onclick = function () {
-      hzPost('/api/proxy/quantapi/restore-all', {}).then(function (res) {
+      if (!confirm('恢复本面板隐藏的全部对话？\n\n将清空本面板的隐藏名单（仅本面板生效 —— 完整 GUI 与聊天历史不受影响）。')) return;
+      hzPost('/api/proxy/quant/restore-all', {}).then(function (res) {
         if (res && res.ok) {
           selectedSess = {};
           loadSessions();
+          alert('已恢复：本面板隐藏名单已清空，全部对话重新可见');
         } else {
-          alert('恢复失败：' + esc((res && res.error) || '未知'));
+          alert('恢复失败：' + ((res && res.error) || '未知'));   /* ★F-15④ */
         }
-      }).catch(function (e) { alert('恢复失败：' + esc(e.message)); });
+      }).catch(function (e) { alert('恢复失败：' + ((e && e.message) || e)); });
     };
     list.querySelectorAll('.hz-sess-item').forEach(function (el) {
       el.addEventListener('click', function () {
@@ -499,25 +804,34 @@
           var s = rootsCache.filter(function (x) { return x.id === sid; })[0];
           curTarget = { kind: 'root', id: sid, title: s ? s.title : null };
         }
+        curTargetAuto = false;      /* ★F-11：用户手选，配置到手后不再自动改选 */
+        /* ★F-6：切换会话不影响进行中的回合 —— 该回合绑定的是发送瞬间的快照 pendingTurn.target，
+           这里只换「正在看谁」，并在列表/状态条上保留「哪个会话在等回复」的标记。 */
         renderSessList();
         document.getElementById('hz-chat-session').textContent = curLabel();
         loadRecent();
       });
     });
   }
-  /* ★2026-08-16 量化全量快照：聚合择时/持仓/机会池/因子强共识/turn_low/Pitch——牛散能看到所有量化数据 */
+  /* ★2026-08-16 量化全量快照：聚合择时/持仓/因子强共识/turn_low/Pitch +（按需）机会池——牛散能看到所有量化数据
+     ★2026-10-06 F-13（性能）：/api/pool 实测 **1,338,620 B**（占整次快照 1.49 MB 的 90%），
+     而页面**从不渲染**它 —— 只用于拼给 LLM 的文本 ⇒ 从「每次 buildSnapshot 都拉」改为
+     **按需懒拉取**（ensurePool()：牛散发言前 / 手动「同步 Pitch」，且 10 分钟内复用）。
+     ★2026-10-06 F-17（性能）：机会池取数端点已换档 —— 轻量端点优先、逐档回退（见 ensurePool 注释块），原
+       「请求后端加轻量口」的备注保留如下（本轮已在前端接入，后端上线即生效）：
+       `GET /api/live/opportunities_brief?limit=20`（首选）或 `GET /api/pool?lite=1&limit=20`（次选），
+       两档都不可用时回退 `GET /api/pool` 全量。 */
   function buildSnapshot() {
     var snap = document.getElementById('hz-snap');
     snap.innerHTML = '量化快照: <b style="color:#a78bfa">聚合中…</b>';
     return Promise.all([
       fetch('/api/pitch_v2', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
       fetch('/api/live/holdings', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-      fetch('/api/regime', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
-      fetch('/api/pool', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
+      fetch('/api/live/timing_dash', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
       fetch('/api/live/strong_hits', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; }),
       fetch('/api/live/turnlow_top', { cache: 'no-store' }).then(function (r) { return r.ok ? r.json() : null; }).catch(function () { return null; })
     ]).then(function (res) {
-      var p = res[0], h = res[1], rg = res[2], pool = res[3], hits = res[4], tl = res[5];
+      var p = res[0], h = res[1], rg = res[2], hits = res[3], tl = res[4];
       var lines = [];
       lines.push('【量化全量数据快照】');
       lines.push('日期: ' + ((p && p.date) || '—'));
@@ -525,25 +839,29 @@
         var rgt = rg.timing || rg;
         lines.push('【择时】' + (rgt.level || rg.level || '—') + (rgt.score != null ? ' ' + rgt.score + ' 分' : ''));
       }
+      /* ★F-8 持仓补名：/api/live/holdings 的 position_risk.per_stock[] **没有 name**（只有风控字段），
+         而**同一响应**的 portfolio.positions[].name 有 ⇒ 按 code 建映射补名；
+         两边都没有名字时只输出代码，不再留下 "600276.SH , " 这种悬空逗号/空格。 */
       var ph = (h && h.position_risk) || {};
       var holds = ph.per_stock || [];
-      lines.push('【当前持仓 ' + ((ph.n_holdings != null) ? ph.n_holdings : holds.length) + ' 只】' +
-        holds.map(function (x) { return x.code + ' ' + (x.name || ''); }).join(', '));
-      var poolList = (pool && (pool.opportunities || pool.items || pool.pool)) || [];
-      if (Array.isArray(poolList) && poolList.length) {
-        lines.push('【机会池 ' + poolList.length + ' 条】');
-        poolList.slice(0, 15).forEach(function (o) {
-          lines.push('- ' + (o.code || '') + ' ' + (o.name || '') + ' | ' + (o.otype_name || o.otype || '') + ' | 分 ' + (o.score != null ? Math.round(o.score) : '—'));
-        });
-      }
-      var hitList = (hits && (hits.hits || hits.strong_hits)) || [];
+      var nameByCode = {};
+      (((h || {}).portfolio || {}).positions || []).forEach(function (x) {
+        if (x && x.code) nameByCode[String(x.code)] = x.name || '';
+      });
+      var holdTxt = holds.map(function (x) {
+        var nm = x.name || nameByCode[String(x.code)] || '';
+        return String(x.code || '') + (nm ? ' ' + nm : '');
+      }).filter(function (t) { return t.trim() !== ''; }).join(', ');
+      lines.push('【当前持仓 ' + ((ph.n_holdings != null) ? ph.n_holdings : holds.length) + ' 只】' + holdTxt);
+      lines.push(POOL_MARK);        /* ★F-13 机会池段占位（懒拉取命中时替换；未加载则整行消失） */
+      var hitList = (hits && (hits.top || hits.all)) || [];
       if (Array.isArray(hitList) && hitList.length) {
         lines.push('【因子强共识 ' + hitList.length + ' 只】');
         hitList.slice(0, 10).forEach(function (x) {
           lines.push('- ' + (x.code || '') + ' ' + (x.name || '') + (x.hits != null ? ' ×' + x.hits + '因子' : ''));
         });
       }
-      var tlList = (tl && (tl.top || tl.entries || tl.list)) || [];
+      var tlList = (tl && (tl.items || tl.top)) || [];
       if (Array.isArray(tlList) && tlList.length) {
         lines.push('【turn_low 防守 top' + Math.min(10, tlList.length) + '】');
         tlList.slice(0, 10).forEach(function (x) {
@@ -563,124 +881,368 @@
           (c.tier ? ' | ' + c.tier : '') +
           (stopTxt ? ' | ' + stopTxt : ''));
       });
-      snapshotCache = lines.join('\n');
+      snapshotBase = lines.join('\n');
       snapshotDate = (p && p.date) || '';
-      snap.innerHTML = '量化快照: <b>' + esc(snapshotDate || '已聚合') + '</b> · 择时/持仓/机会池/强共识/turn_low/Pitch';
-      return snapshotCache;
+      refreshSnapLabel();
+      return snapshotText(false);
     }).catch(function () {
       snap.innerHTML = '量化快照: <b style="color:var(--red)">聚合失败</b>';
       return '';
     });
   }
-  /* ★2026-08-16 健壮轮询：失败自动重试（指数退避），恢复后刷新会话 */
+  /* ★2026-10-06 F-17：机会池取数 —— 轻量端点优先 + **逐档自动回退**（原实现无条件拉全量 /api/pool）。
+     端点优先级（谁活着用谁；**实际命中的那一档**写进 `poolEndpoint`，并显示在底部快照状态条上）：
+       ① GET /api/live/opportunities_brief?limit=20  ← 首选（最小）。实测 :8787 = **200 / 3,537 B**（当前命中这档）
+       ② GET /api/pool?lite=1&limit=20               ← 次选。实测 :8787 = **200 / 3,537 B**（与①同源同口径）
+       ③ GET /api/pool                               ← 全量回退。实测 :8787 = **200 / 1,338,620 B**（① ② 404/500/超时才走到）
+     体积口径（2026-10-06 10:13 实测，:8787 直连，`Invoke-WebRequest` 的 RawContentLength）：
+       /api/live/opportunities_brief?limit=20 = 3,537 B ｜ /api/pool?lite=1&limit=20 = 3,537 B
+       ｜ /api/pool = 1,338,620 B（轻量口 −99.74%）｜ brief?limit=9999 = 32,908 B（后端把 limit 夹紧到 200）
+     轻量口字段（后端保证与全量同名同值）：code/name/otype/otype_name/score/rank_global/rank_in_type
+       （+ rank=数组下标、n_total）；承载数组的键 = `items` —— 本函数同时认 opportunities/items/pool 三种口径。
+     ★体积兜底：轻量口若因后端回退/未实现而返回**全量**（> POOL_LITE_MAX_BYTES）⇒ 判定"轻量未生效"，
+       就地本地截断到 limit 条复用，**不再重复下载第二遍**全量（与档③同源同内容时省一次 1.34 MB）。
+     回退纪律：**任何一档失败都不让快照缺段** —— 逐档降级，最差退到档③，与改动前的取数完全等价；
+       三档全失败时保留上一次的 poolLines（仅少一段文本，绝不阻断发言）。 */
+  var POOL_LIMIT = 20;
+  var POOL_LITE_MAX_BYTES = 262144;   /* 256 KB：轻量口响应超过它 = 轻量未生效（形状退回全量）。实测全量 1,338,620 B / 轻量 3,537 B */
+  var POOL_URLS = [
+    '/api/live/opportunities_brief?limit=' + 20,
+    '/api/pool?lite=1&limit=' + 20,
+    '/api/pool'
+  ];
+  var poolEndpoint = '';   /* 实际取到数据的那一档（+ 轻量/回退说明）——证据留痕，状态条可见 */
+  var poolBytes = 0;       /* 该档响应实测字节数 */
+  /* UTF-8 字节数：优先 TextEncoder（浏览器原生），退化到手算（DOM 桩/老环境可用） */
+  function byteLen(s) {
+    s = String(s == null ? '' : s);
+    if (typeof TextEncoder !== 'undefined') {
+      try { return new TextEncoder().encode(s).length; } catch (e) { /* 落到手算 */ }
+    }
+    var n = 0;
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charCodeAt(i);
+      n += c < 0x80 ? 1 : (c < 0x800 ? 2 : 3);
+    }
+    return n;
+  }
+  /* 取一档机会池端点：2xx + JSON 可解析 ⇒ resolve {list,url,bytes,lite,fallback}；否则 reject（交给下一档） */
+  function poolFrom(url, isFullFallback) {
+    return fetch(url, { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.text();
+    }).then(function (txt) {
+      var bytes = byteLen(txt);
+      var pool = JSON.parse(txt);                       /* 坏 JSON ⇒ reject ⇒ 降级 */
+      var list = (pool && (pool.opportunities || pool.items || pool.pool)) || [];
+      if (!Array.isArray(list)) list = [];
+      return {
+        list: list.slice(0, POOL_LIMIT), url: url, bytes: bytes,
+        lite: bytes <= POOL_LITE_MAX_BYTES, fallback: !!isFullFallback, n_all: list.length
+      };
+    });
+  }
+  function poolLinesFrom(got) {
+    poolLines = [];
+    if (got && got.list && got.list.length) {
+      poolLines.push('【机会池 ' + got.list.length + ' 条】');
+      got.list.forEach(function (o) {
+        poolLines.push('- ' + (o.code || '') + ' ' + (o.name || '') + ' | ' +
+          (o.otype_name || o.otype || '') + ' | 分 ' + (o.score != null ? Math.round(o.score) : '—'));
+      });
+    }
+    return poolLines;
+  }
+  function ensurePool(force) {
+    if (!force && poolLines.length && (Date.now() - poolFetchedAt) < POOL_TTL_MS) return Promise.resolve(poolLines);
+    function tryTier(i) {
+      return poolFrom(POOL_URLS[i], i === POOL_URLS.length - 1).catch(function (e) {
+        if (i + 1 < POOL_URLS.length) return tryTier(i + 1);   /* 404/500/超时/坏 JSON ⇒ 下一档 */
+        throw e;
+      });
+    }
+    return tryTier(0).then(function (got) {
+      poolEndpoint = got.url + (got.fallback
+        ? '（回退·全量）'
+        : (got.lite ? '（轻量）' : '（后端未实现 lite，返回全量 → 本地截断 ' + POOL_LIMIT + ' 条）'));
+      poolBytes = got.bytes;
+      poolLinesFrom(got);
+      poolFetchedAt = Date.now();
+      refreshSnapLabel();
+      return poolLines;
+    }).catch(function () { return poolLines; });   /* 三档全失败：保留旧 poolLines，不阻断发言 */
+  }
+  function snapshotText(withPool) {
+    return String(snapshotBase || '').replace(POOL_MARK, function () {
+      return (withPool && poolLines.length) ? poolLines.join('\n') : '';
+    }).replace(/\n{3,}/g, '\n\n');
+  }
+  function refreshSnapLabel() {
+    var snap = document.getElementById('hz-snap');
+    if (!snap) return;
+    /* ★F-17：机会池段把「实际用的端点 + 实测体积」写进状态条（可复算证据，不依赖 console） */
+    var poolTxt = poolLines.length
+      ? '<b>机会池已含</b>（' + esc(poolEndpoint || '/api/pool') + ' · ' +
+        (poolBytes ? (Math.round(poolBytes / 102.4) / 10) + ' KB' : '体积未知') + '）'
+      : '机会池按需加载（牛散发言前）';
+    snap.innerHTML = '量化快照: <b>' + esc(snapshotDate || '未加载') + '</b> · 择时/持仓/强共识/turn_low/Pitch · ' + poolTxt;
+  }
+  /* ★2026-08-16 健壮轮询：失败自动重试（指数退避），恢复后刷新会话
+     ★2026-10-06 修②（并发竞态）：两个请求**分别**取得结果时不再各自写徽章（quiet=true），
+       等两者都回来后在**同一处**做聚合判定 —— 都成功 ⇒ ok；任一失败 ⇒ retry（持续失败 ⇒ down）。
+       原实现：/quant/sessions 失败、并发的 /niu/sessions 成功 ⇒ 成功回调仍 setConn('ok','已连接')
+       ⇒ 失败阶段徽章 ok→retry→ok→retry 抖动（DOM 桩 J10c 曾如实记录该竞态，现已修复）。 */
   function loadSessions() {
+    var failed = null;                     /* 本轮首个失败原因（null = 两个都没失败） */
+    function req(path, ms, apply) {
+      return hzGet(path, ms, true).then(function (d) { apply(d); },
+                                       function (e) { if (!failed) failed = e; });
+    }
     return Promise.all([
-      hzGet('/api/proxy/quantapi/sessions', 20000).then(function (d) { rootsCache = d.sessions || []; }),
-      hzGet('/api/proxy/niuapi/sessions', 15000).then(function (d) { niuCache = d.personas || []; })
+      req('/api/proxy/quant/sessions', 20000, function (d) { rootsCache = d.sessions || []; }),
+      req('/api/proxy/quant/niu/sessions', 15000, function (d) { niuCache = d.personas || []; })
     ]).then(function () {
+      if (failed) return sessFail(failed, true);   /* 任一失败 ⇒ 聚合为 retry（达阈值 ⇒ down） */
+      noteConnRound(null);                         /* 两个都成功 ⇒ 徽章的唯一写入点 */
       if (!curTarget) {
         var rel = relatedRoots();
         // ★2026-08-16 默认选中「主系统」会话（其他都不是默认）
-        var main = rel.filter(function (s) { return (s.title || '').indexOf('主系统') >= 0; })[0] || rel[0];
+        // ★F-11：配置标注为「排除」的会话不作自动选中项（仍可手动点选）
+        var main = pickDefaultTarget(rel);
         if (main) {
           curTarget = { kind: 'root', id: main.id, title: main.title };
+          curTargetAuto = true;
         }
       }
       renderSessList();
       document.getElementById('hz-chat-session').textContent = curLabel();
       return loadRecent();
     }).catch(function (e) {
-      setConn('retry', '重连中…');
-      document.getElementById('hz-sess-list').innerHTML =
-        '<div class="hz-msg sys" style="padding:8px">🔌 HARNESS 暂不可达（' + esc((e && e.message) || e) + '）—— 自动重连中…</div>';
-      if (!busy) {
-        // ★2026-08-16 快速重连：固定 2s 快速试探（不再指数退避拖慢恢复）
-        retryDelay = Math.min(retryDelay * 2, 5000);
-        setTimeout(function () {
-          if (connState === 'retry') loadSessions();
-        }, 2000);
-      }
+      /* 后置步骤（loadRecent 等）异常：照旧提示重连，但**不计入** down 计数 —— down 的语义
+         严格限定为「健康轮询本身失败」，不许被别的请求的偶发失败带进假断开。 */
+      return sessFail(e, false);
     });
+  }
+  /* 健康轮询失败：① 徽章（聚合判定 / down 阈值）② 列表提示 ③ 2s 快速重连链
+     countAsFail=true 仅由「两个请求里至少一个真失败」的聚合分支传入。 */
+  function sessFail(e, countAsFail) {
+    if (countAsFail) noteConnRound(e || new Error('unreachable'));
+    else setConn('retry', '重连中…');
+    document.getElementById('hz-sess-list').innerHTML =
+      '<div class="hz-msg sys" style="padding:8px">🔌 HARNESS 暂不可达（' + esc((e && e.message) || e) + '）—— 自动重连中…</div>';
+    if (!busy) {
+      // ★2026-08-16 快速重连：固定 2s 快速试探（不再指数退避拖慢恢复）
+      retryDelay = Math.min(retryDelay * 2, 5000);
+      setTimeout(function () {
+        /* ★2026-10-06 修①：down 也要继续快速重连 —— 原先只判 retry，一旦进入 down
+           这条 2s 快重连链就断了（只剩 20s 轮询 + 5s 探测）。 */
+        if (connState === 'retry' || connState === 'down') loadSessions();
+      }, 2000);
+    }
   }
   function sendMsg() {
     var input = document.getElementById('hz-input');
     var text = (input.value || '').trim();
-    if (!text || busy) return;
-    if (!curTarget) { alert('会话未就绪'); return; }
-    busy = true;
+    /* 2026-09-15：忙门闩上一回合未结束时不发新命令（原实现会静默排队  命令错位） */
+    if (!text) return;
+    if (busy) {
+      document.getElementById('hz-chat-status').textContent =
+        '上一条仍在执行中，请等它结束再发（避免命令排队错位）';
+      return;
+    }
+    if (!curTarget) {
+      /* ★2026-10-06 F-9②：原实现在这里**静默 POST /api/proxy/quant/restore-all** ——
+         用户没点任何按钮，面板隐藏名单就被改了（未告知的写操作）。现在改为**显式提示**：
+         不发任何写请求，恢复交给用户点「恢复」按钮（该按钮已加 confirm）。 */
+      document.getElementById('hz-chat-status').textContent = '未就绪：面板无可用会话（消息未发送，未做任何写操作）';
+      alert('控制面板当前没有可用会话，消息**未发送**（不会自动改动隐藏名单）。\n\n'
+        + ' 若刚点过「删除所选 / 一键清空」，点会话列表上方的「恢复」即可找回（会二次确认；'
+        + '仅影响本面板，完整 GUI 与聊天历史不受影响）；\n'
+        + ' 若 HARNESS 里确实还没有会话，请先在「打开完整 GUI ↗」(:3080) 中新建一个会话。');
+      return;
+    }
+    /* ★2026-10-06 F-6：整回合绑定**发送瞬间**的快照 tgt —— POST / 3s 轮询判定 / 活动流确认 /
+       牛散入池（/api/niu/record）**全部**读 tgt，不再读实时 curTarget。
+       原实现只用快照发 POST，其余读 curTarget ⇒ 发送后点一下别的会话，
+       完成判定看错会话、牛散决策可能记到错误 persona（污染按 persona 的远期验证）。 */
+    var tgt = (curTarget.kind === 'niu')
+      ? { kind: 'niu', persona: curTarget.persona, name: curTarget.name }
+      : { kind: 'root', id: curTarget.id, title: curTarget.title };
+    var isNiu = tgt.kind === 'niu';
+    var turn = { target: tgt, text: text, isNiu: isNiu, seenMine: false, stableIdle: 0, waited: 0 };
+    pendingTurn = turn;
     input.value = '';
-    renderMsgs([]);
-    document.getElementById('hz-chat-status').textContent = '发送中…';
-    var p = curTarget.kind === 'niu'
-      ? hzPost('/api/proxy/niuapi/chat', { persona: curTarget.persona, text: text, snapshot: snapshotCache })
-      : hzPost('/api/proxy/quantapi/chat2', { text: text, sessionId: curTarget.id });
+    setBusyUI(true, '发送中 · ' + labelOf(tgt));
+    loadActivity(tgt);
+    renderSessList();          /* 立刻标出「哪个会话在等回复」 */
+    var p = isNiu
+      /* ★F-13：牛散才需要机会池段（懒拉取；失败也不阻断发言） */
+      ? ensurePool(false).then(function () {
+          return hzPost('/api/proxy/quant/niu/chat',
+            { persona: tgt.persona, text: text, snapshot: snapshotText(true) });
+        })
+      : hzPost('/api/proxy/quant/chat2', { text: text, sessionId: tgt.id });
     p.then(function (res) {
-      if (res.ok && res.accepted) {
-        document.getElementById('hz-chat-status').textContent = '已送达 · 等回复…';
-        var waited = 0;
-        var timer = setInterval(function () {
-          waited += 3000;
-          hzGet(targetQuery(), curTarget.kind === 'niu' ? 30000 : 8000).then(function (d) {
+      if (!res || !res.ok || !res.accepted) {
+        /* ★F-16（2026-10-06）后端 409 = 该会话已有命令在跑。
+           上游（harness/home/profiles/web/plugins/dsq-quant-bridge.js）：`json(res, 409,
+           { ok:false, busy:true, sessionId, error:'该会话已有命令在运行中，请等待完成', status })`。
+           ★原缺陷（真卡死）：这一支走 setBusyUI(**true**, …) 之后**没有任何路径把它置回 false** ——
+             20s 会话轮询 `if (busy) return`、3s 回合轮询又只在 accepted 之后才建立
+             ⇒ 本地门闩永久锁死，用户不刷新页面就再也发不出消息。
+           ★现在：① 门闩**复位**（与服务端 busy 语义一致：复位 ≠ 允许并发，该会话后端仍会 409 挡住第二条）；
+                  ② 明确提示 + 说明本条未发出 + 把命令还给输入框；
+                  ③ 起一条**只读** 3s 跟进轮询，判定那条「别人的」命令何时结束（不再永久停在"等待"）。 */
+        if (res && (res.busy === true || res.__httpStatus === 409)) {
+          pendingTurn = null;                       /* 本回合不存在（命令没发出去），别留 ⏳等待回复 */
+          setBusyUI(false, '【' + labelOf(tgt) +
+            '】该会话已有命令在执行，请等它结束或切换会话（本条未发出，发送门闩已复位）');
+          if (input && !input.value) input.value = text;    /* 把未发出去的命令还给用户 */
+          renderSessList();
+          loadActivity(tgt);
+          watchForeignTurn(tgt);                    /* ★F-16：3s 只读跟进，结束即更新状态条 */
+          return;
+        }
+        pendingTurn = null;
+        setBusyUI(false, '发送失败：' + ((res && res.error) || '未知'));
+        if (input && !input.value) input.value = text;
+        renderSessList();
+        return;
+      }
+      /* ★F-16：本条已发出 ⇒ 之前那条「409 跟进」作废（否则两条 3s 轮询会抢着写同一状态条） */
+      stopForeignWatch();
+      var timer = setInterval(function () {
+        turn.waited += 3000;
+        /*  活动流：确认命令 + 展示过程（用快照 tgt，不随用户切会话漂移） */
+        var actP = isNiu ? Promise.resolve(null) : loadActivity(tgt);
+        /*  消息流（★F-6：用快照 tgt 取数，不是 targetQuery() 的实时 curTarget） */
+        Promise.all([actP, hzGet(targetQuery(tgt), isNiu ? 30000 : 8000)])
+          .then(function (arr) {
+            var d = arr[1] || {};
             var ms = d.messages || [];
-            renderMsgs(ms);
+            /* ★F-14 容错：上游 busy 缺键时，按本回合的轮询状态处理 */
+            var srvBusy = (typeof d.busy === 'boolean') ? d.busy : true;
+            /* ★F-6：用户若已切到别的会话，就**不要**把本回合会话的消息刷回来
+               （「哪个会话在等回复」由状态条 【会话名】+ 列表 ⏳等待回复 标记表达）。 */
+            if (sameTarget(tgt, curTarget)) renderMsgs(ms, turnActive(tgt) || srvBusy);
+            if (arr[0] && arr[0].items) {
+              for (var k = arr[0].items.length - 1; k >= 0; k--) {
+                var it = arr[0].items[k];
+                if (it.kind === 'user' && String(it.text || '').indexOf(text.slice(0, 40)) === 0) { turn.seenMine = true; break; }
+              }
+              if (!arr[0].busy) turn.stableIdle++; else turn.stableIdle = 0;
+            }
             var lastUser = null;
             for (var i = ms.length - 1; i >= 0; i--) { if (ms[i].role === 'user') { lastUser = ms[i]; break; } }
-            var hasNewAgent = lastUser && ms[ms.length - 1].role === 'assistant' && ms[ms.length - 1] !== lastUser;
-            if (hasNewAgent || waited >= 90000) {
+            var hasNewAgent = !!(lastUser && ms[ms.length - 1] && ms[ms.length - 1].role === 'assistant'
+                                 && ms[ms.length - 1] !== lastUser);
+            /* ★D（2026-10-06）入池必须取**回答用户文本**的那条回复：
+               新建 persona 时桥先用 boot 任务建子代理（首条消息含快照 + "先就位再给第一轮意见"），
+               随后才送用户文本 ⇒ 会话是 [user(boot), assistant#0(boot 回复), user(本轮文本), assistant#2]。
+               原判据"最后一条是 assistant 即完成" ⇒ 入池的是 **boot 回复**（实测 6/6 位都这样），
+               而 #2 永远不入池。桥现在在 /niu/recent 下发可复算判据：
+                 · replyIndex = **最后一条 user 之后**第一条 assistant 的下标（= 回答本轮文本的那条；无则 null）
+                 · messages[i].afterLastUser = 该 assistant 是否在最后一条 user 之后
+               旧桥无这两个字段时（replyIdx<0）保持原行为，不改变任何既有判定。 */
+            var replyIdx = (typeof d.replyIndex === 'number') ? d.replyIndex : -1;
+            var answerReady = !!(replyIdx >= 0 && ms[replyIdx] && ms[replyIdx].role === 'assistant');
+            var status = ['【' + labelOf(tgt) + '】'];      /* ★F-6：状态条写明是**哪个会话**在等 */
+            status.push(turn.seenMine ? '本条命令已进入会话' : '等待本条命令进入会话');
+            if (!arr[0] || typeof arr[0].busy === 'undefined') status.push('（过程流不可用）');
+            else status.push(arr[0].busy ? 'agent 运行中' : 'agent 空闲');
+            document.getElementById('hz-chat-status').textContent = status.join('  ');
+            /* 结束条件：★D——牛散且桥给了 replyIndex ⇒ 只认"回答本轮文本的那条"；
+               否则回退旧判据（出现新助手回复 / 非牛散的空闲确认 2 次） */
+            var done = (isNiu && replyIdx >= 0)
+              ? answerReady
+              : (hasNewAgent || (!isNiu && turn.stableIdle >= 2 && (turn.seenMine || turn.waited >= 9000)));
+            if (done || turn.waited >= 120000) {
               clearInterval(timer);
-              busy = false;
-              document.getElementById('hz-chat-status').textContent = hasNewAgent ? '✓ 已回复' : '（回复超时，见完整 GUI）';
-              if (hasNewAgent && curTarget && curTarget.kind === 'niu') {
-                var niuMsg = ms[ms.length - 1];
+              pendingTurn = null;                     /* 回合结束：解除等待标记 */
+              setBusyUI(false, '【' + labelOf(tgt) + '】' + (done ? '已完成' : '（超时，请看运行过程或完整 GUI）'));
+              renderSessList();
+              loadActivity(curTarget);
+              loadSessions();
+              if (done && isNiu && (answerReady || hasNewAgent)) {
+                /* ★D：优先取 replyIndex 指向的那条（回答本轮文本）；旧桥无该字段时退回最后一条 */
+                var niuMsg = answerReady ? ms[replyIdx] : ms[ms.length - 1];
                 fetch('/api/niu/record', {
                   method: 'POST',
                   headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({ persona: curTarget.persona, text: niuMsg.text, snapshot_date: snapshotDate })
+                  /* ★F-6：persona 用发送瞬间的快照（原读实时 curTarget ⇒ 会记到别的牛散名下） */
+                  body: JSON.stringify({ persona: tgt.persona, text: niuMsg.text, snapshot_date: snapshotDate })
                 }).then(function (r) { return r.json().catch(function () { return {}; }); }).then(function (rec) {
                   if (rec && rec.ok) {
                     document.getElementById('hz-chat-status').textContent =
-                      '✓ 已回复 · 决策入远期池 ' + (rec.recorded || 0) + ' 条（' + (rec.date || '') + '）';
+                      '【' + labelOf(tgt) + '】 已回复  决策入远期池 ' + (rec.recorded || 0) + ' 条（' + (rec.date || '') + '）';
                   }
                 }).catch(function () {});
               }
             }
-          }).catch(function () { busy = false; clearInterval(timer); });
-        }, 3000);
-      } else {
-        busy = false;
-        document.getElementById('hz-chat-status').textContent = '发送失败：' + esc((res && res.error) || '未知');
-      }
-    }).catch(function () {
-      busy = false;
-      setConn('retry', '重连中…');
-      document.getElementById('hz-chat-status').textContent = '未送达（HARNESS 暂不可达，自动重连中）';
+          })
+          .catch(function () { /* 单次轮询失败不结束回合，继续等 */ });
+      }, 3000);
+    }).catch(function (e) {
+      pendingTurn = null;
+      setBusyUI(false, '未送达（HARNESS 暂不可达，自动重连中）');
+      renderSessList();
+      if (input && !input.value) input.value = text;
     });
   }
+
   document.getElementById('hz-send').onclick = sendMsg;
   document.getElementById('hz-input').addEventListener('keydown', function (ev) {
     if (ev.key === 'Enter') sendMsg();
   });
-  document.getElementById('hz-snap-btn').onclick = function () { buildSnapshot(); };
+  document.getElementById('hz-snap-btn').onclick = function () {
+    /* ★F-13：手动同步只重建轻量段；机会池段按 10min TTL 复用（不再每次点击都拉 1.34 MB） */
+    buildSnapshot().then(function () { return ensurePool(false); });
+  };
   var filterInput = document.getElementById('hz-sess-filter');
   filterInput.addEventListener('input', function () {
     sessKw = filterInput.value.trim();
     renderSessList();
   });
+  /* ★F-11：先把配置（排除名单）取回来，再让「自动选中」避开被标注的会话；
+     配置到手前照常渲染（fail-open：取不到就不标注、不隐藏任何会话）。 */
+  function applyMutedCfg() {
+    renderSessList();
+    if (!curTargetAuto || !curTarget || curTarget.kind !== 'root') return;
+    var cur = rootsCache.filter(function (x) { return x.id === curTarget.id; })[0];
+    if (!cur || !isMuted(cur)) return;
+    var main = pickDefaultTarget(relatedRoots());
+    if (!main || main.id === curTarget.id) return;
+    curTarget = { kind: 'root', id: main.id, title: main.title };
+    curTargetAuto = true;
+    renderSessList();
+    document.getElementById('hz-chat-session').textContent = curLabel();
+    loadRecent();
+  }
+  loadMutedCfg().then(applyMutedCfg);
   loadSessions();
   buildSnapshot();
-  /* ★2026-08-16 健壮轮询：20s 会话刷新 + 10s 健康探测（掉线即自动重连） */
+  /* ★2026-08-16 健壮轮询：20s 会话刷新 + 5s 健康探测（掉线即自动重连）
+     ★2026-10-06 修①：这里原来套了一层 `connState === 'down' || connState === 'retry'` 判断，
+     但**两个分支都调 loadSessions()** ⇒ 判断本身无意义（当时 down 还是死状态，永不成立）；
+     现在无条件刷新（状态判定已收敛到 loadSessions 的聚合结果 noteConnRound）。 */
   setInterval(function () {
     if (busy) return;
-    if (connState === 'down' || connState === 'retry') {
-      loadSessions();
-    } else {
-      loadSessions();
-    }
+    loadSessions();
   }, 20000);
+  /* 2026-09-15：运行过程轮询busy 或过程流仍有活动时每 5s 刷新（只读，不干扰回合） */
+  setInterval(function () {
+    if (!curTarget || curTarget.kind === 'niu') return;
+    var wrap = document.getElementById('hz-act');
+    if (!busy && (!wrap || wrap.style.display === 'none')) return;
+    loadActivity();
+  }, 5000);
+  /* ★2026-10-06 修①：掉线快速探测 —— down（已断开）与 retry（重连中）都要探，两者都是**真状态**了。
+     探测本身 quiet：单端点的一次成功不足以宣布「整条链路已连接」（且/@niu 可能仍坏），
+     徽章交给紧随其后的 loadSessions() 用**两个请求的聚合结果**判定；否则 5s 探测与聚合判定会打架
+     （探到 ok → 聚合判 retry → 每 5s 抖一次）。 */
   setInterval(function () {
     if (connState === 'down' || connState === 'retry') {
-      hzGet('/api/proxy/quantapi/sessions', 15000).then(function () {
-        setConn('ok', '已连接');
+      hzGet('/api/proxy/quant/sessions', 15000, true).then(function () {
         loadSessions();
       }).catch(function () {});
     }
@@ -690,36 +1252,48 @@
   function loadHarness() {
     LW.api.get('/api/harness', { bypass: true }).then(function (d) {
       if (d.error) {
-        document.getElementById('hz-conn').innerHTML = '<span style="color:var(--red)">快照未就绪：' + R._f(d.error) + '</span>';
+        document.getElementById('hz-conn').innerHTML = '<span style="color:var(--red)">快照未就绪：' + R.esc(R._f(d.error)) + '</span>';
         return;
       }
       var h = d.harness || {};
       var a = d.agent || {};
       var g = d.goal || {};
+      var km = h.kernel_mode === 'desktop' ? '桌面共享' : (h.kernel_mode === 'bundled' ? '随包回退' : '未知');
+      var ktxt = km + ' · DSH ' + R._f(h.rev) + (h.kernel_compat === 'untested' ? '（未验证）' : '');
+      var kpending = h.restart_pending
+        ? '<div class="mini" style="color:var(--red);margin:2px 0 6px">内核待同步（磁盘 ' + R.esc(R._f(h.kernel_mode)) +
+          ' / 进程 ' + R.esc(R._f(h.running_mode)) + '）：守护会自动重启，重启后即用最新桌面内核。</div>'
+        : '';
       var t = document.getElementById('hz-tag');
       if (t) t.textContent = (h.online ? '🟢 在线' : '🔴 离线') + ' · 30s 刷新';
-      document.getElementById('hz-conn').innerHTML =
-        '<div class="hz-kv"><span><span class="dot-live"></span> HARNESS</span><b>' + R._f(h.name) + ' · rev ' + R._f(h.rev) + '</b></div>' +
-        '<div class="hz-kv"><span>模型 / 角色</span><b>' + R._f(a.model) + ' · ' + R._f(a.role) + '</b></div>' +
-        '<div class="hz-kv"><span>会话 ID</span><b style="font-family:monospace">' + R._f(a.session_id) + '</b></div>' +
-        '<div class="hz-kv"><span>框架</span><b>' + R._f(a.framework) + '</b></div>' +
-        '<div class="hz-kv" style="border-bottom:none"><span>快照更新</span><b>' + R._f(a.updated_at || h.updated_at) + '</b></div>';
-      document.getElementById('hz-goal').innerHTML =
-        '<b style="color:var(--navy)">' + R._f(g.active_task || g.objective_ctx) + '</b>' +
-        '<div style="margin-top:4px;color:var(--muted)">' + R._f(g.objective_ctx) + '</div>' +
-        '<div style="margin-top:4px">累计自主推进轮次 <b style="color:#5e6ad2">' + R._f(g.rounds_total) + '</b> · 阶段 ' + R._f(g.phase) + '</div>';
+      // ★2026-09-14：快照未生成时后端回退实时探测，附带 note 说明数据来源
+      var noteHtml = d.note
+        ? '<div class="mini" style="margin:2px 0 6px;color:var(--muted)">' + R.esc(R._f(d.note)) + '</div>'
+        : '';
+      document.getElementById('hz-conn').innerHTML = noteHtml + kpending +
+        '<div class="hz-kv"><span><span class="dot-live"></span> HARNESS</span><b>' + R.esc(R._f(h.name)) + ' · rev ' + R.esc(R._f(h.rev)) + '</b></div>' +
+        '<div class="hz-kv"><span>内核</span><b>' + R.esc(ktxt) + '</b></div>' +
+        '<div class="hz-kv"><span>模型 / 角色</span><b>' + R.esc(R._f(a.model)) + ' · ' + R.esc(R._f(a.role)) + '</b></div>' +
+        '<div class="hz-kv"><span>会话 ID</span><b style="font-family:monospace">' + R.esc(R._f(a.session_id)) + '</b></div>' +
+        '<div class="hz-kv"><span>框架</span><b>' + R.esc(R._f(a.framework)) + '</b></div>' +
+        '<div class="hz-kv" style="border-bottom:none"><span>快照更新</span><b>' + R.esc(R._f(a.updated_at || h.updated_at)) + '</b></div>';
+      document.getElementById('hz-goal').innerHTML = (g.active_task || g.objective_ctx)
+        ? '<b style="color:var(--navy)">' + R.esc(R._f(g.active_task || g.objective_ctx)) + '</b>' +
+          '<div style="margin-top:4px;color:var(--muted)">' + R.esc(R._f(g.objective_ctx)) + '</div>' +
+          '<div style="margin-top:4px">累计自主推进轮次 <b style="color:#5e6ad2">' + R.esc(R._f(g.rounds_total)) + '</b> · 阶段 ' + R.esc(R._f(g.phase)) + '</div>'
+        : '<div class="mini" style="opacity:.6">暂无目标快照（由 HARNESS 智能体写入 output/harness_state.json 后自动显示）</div>';
       var rounds = d.rounds || [];
       var rt = document.getElementById('hz-rounds-tag');
       if (rt) rt.textContent = '最近 ' + rounds.length + ' 轮';
       document.getElementById('hz-rounds').innerHTML = rounds.length
         ? rounds.map(function (r) {
-            return '<div class="hz-row"><span class="rn">#' + r.n + '</span><span class="rt">' + R._f(r.title) + '</span>' +
-              '<span class="rd">' + R._f(r.detail) + '</span></div>';
+            return '<div class="hz-row"><span class="rn">#' + r.n + '</span><span class="rt">' + R.esc(R._f(r.title)) + '</span>' +
+              '<span class="rd">' + R.esc(R._f(r.detail)) + '</span></div>';
           }).join('')
         : '<div class="mini" style="opacity:.6">暂无轮次记录</div>';
       var docs = (d.links && d.links.docs) || [];
       document.getElementById('hz-docs').innerHTML = docs.length
-        ? docs.map(function (x) { return '<div>· <b style="color:var(--navy)">' + R._f(x.name) + '</b> <span style="color:var(--muted)">' + R._f(x.path) + '</span></div>'; }).join('')
+        ? docs.map(function (x) { return '<div>· <b style="color:var(--navy)">' + R.esc(R._f(x.name)) + '</b> <span style="color:var(--muted)">' + R.esc(R._f(x.path)) + '</span></div>'; }).join('')
         : '<div class="mini" style="opacity:.6">无</div>';
     }).catch(function (e) {
       document.getElementById('hz-conn').innerHTML = '<span style="color:var(--red)">读取失败：' + e + '</span>';
@@ -729,10 +1303,11 @@
   document.getElementById('hz-refresh').onclick = loadHarness;
   setInterval(loadHarness, 30000);
 
-  /* ---------- 导入 Skill / Agent 预设 ---------- */
+  /* ---------- 导入 Skill / Agent 预设（★2026-09-14 安装态服务端实测） ---------- */
   var assetTab = 'skill';
   var assetCache = { skills: [], presets: [] };
-  var installedMap = {};
+  var assetMeta = null;                 // /api/assets/list 全文（stats / roots）
+  var STATE_TXT = { installed: '已安装', outdated: '需更新', missing: '未安装' };
   function openImportModal() {
     document.getElementById('hz-modal-mask').style.display = 'flex';
     loadAssets();
@@ -742,14 +1317,40 @@
   }
   function loadAssets() {
     var body = document.getElementById('hz-modal-body');
-    body.innerHTML = '<div class="hz-msg sys">加载资产清单…</div>';
+    var stat = document.getElementById('hz-asset-stat');
+    body.innerHTML = '<div class="hz-msg sys">检测安装态（直读运行库磁盘）…</div>';
+    stat.textContent = '检测中…';
     LW.api.get('/api/assets/list', { bypass: true }).then(function (d) {
       if (!d || !d.ok) throw new Error((d && d.error) || '接口异常');
       assetCache = { skills: d.skills || [], presets: d.presets || [] };
+      assetMeta = d;
+      renderAssetStat();
       renderAssetList();
     }).catch(function (e) {
+      stat.textContent = '检测失败';
       body.innerHTML = '<div class="hz-msg sys" style="color:var(--red)">加载失败：' + esc(e.message) + '</div>';
     });
+  }
+  function renderAssetStat() {
+    var s = (assetMeta && assetMeta.stats) || {};
+    var g = function (o, k) { return (o && o[k]) || 0; };
+    var tot = function (o) { return g(o, 'installed') + g(o, 'outdated') + g(o, 'missing'); };
+    var sk = s.skill, pr = s.preset;
+    document.getElementById('hz-asset-stat').textContent =
+      '运行库实测 · Skill ' + g(sk, 'installed') + '/' + tot(sk) +
+      ' 已安装 · 预设 ' + g(pr, 'installed') + '/' + tot(pr) +
+      ' 已安装 · 待补齐 ' + g(s, 'pending');
+    var btn = document.getElementById('hz-asset-sync');
+    var pend = g(s, 'pending');
+    btn.textContent = pend ? ('一键补齐 ' + pend) : '全部已安装';
+    btn.disabled = !pend;
+    btn.style.opacity = pend ? '1' : '.45';
+    btn.style.cursor = pend ? 'pointer' : 'default';
+    var roots = (assetMeta && assetMeta.roots) || {};
+    document.getElementById('hz-import-note').innerHTML =
+      '来源：<code>DSHQuant/assets/</code> → 运行库 <code>' + esc(roots.home || '—') + '</code>' +
+      '（Skill → <code>skills/</code>；预设 → <code>.agent-presets/</code>；' +
+      (roots.home_source === 'DSH_HOME' ? 'DSH_HOME 指定' : '随包 harness/home') + '）· 新会话生效。';
   }
   function renderAssetList() {
     var body = document.getElementById('hz-modal-body');
@@ -760,12 +1361,15 @@
       return;
     }
     body.innerHTML = list.map(function (it) {
+      var st = it.state || (it.installed ? 'installed' : 'missing');
       var key = assetTab + ':' + it.name;
-      var done = installedMap[key];
-      return '<div class="hz-import-item' + (done ? ' done' : '') + '">' +
+      var btnTxt = st === 'installed' ? '✓ 已安装' : (st === 'outdated' ? '更新' : '导入');
+      return '<div class="hz-import-item' + (st === 'installed' ? ' done' : '') + '">' +
         '<span class="nm">' + esc(it.name) + '</span>' +
+        '<span class="st ' + st + '">' + (STATE_TXT[st] || st) + '</span>' +
         '<span class="ds">' + esc(it.desc || '') + '</span>' +
-        '<button class="go" data-key="' + key + '">' + (done ? '已安装' : '导入') + '</button>' +
+        '<button class="go' + (st === 'outdated' ? ' warn' : '') + '" data-key="' + key + '"' +
+        (st === 'installed' ? ' disabled' : '') + '>' + btnTxt + '</button>' +
         '</div>';
     }).join('');
     body.querySelectorAll('.hz-import-item .go').forEach(function (btn) {
@@ -778,30 +1382,51 @@
   }
   function installAsset(typ, name, btn) {
     var old = btn.textContent;
+    btn.disabled = true;
     btn.textContent = '导入中…';
-    fetch('/api/import/install', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: typ, name: name })
-    }).then(function (r) { return r.json(); }).then(function (res) {
+    LW.api.post('/api/import/install', { type: typ, name: name }).then(function (res) {
       if (res && res.ok) {
-        installedMap[typ + ':' + name] = true;
-        var item = btn.closest('.hz-import-item');
-        if (item) item.classList.add('done');
         btn.textContent = '✓ 已安装';
+        var item = btn.closest('.hz-import-item');
+        if (item) {
+          item.classList.add('done');
+          var st = item.querySelector('.st');
+          if (st) { st.className = 'st installed'; st.textContent = STATE_TXT.installed; }
+        }
+        loadAssets();                      // 安装态回归服务端实测（计数/待补齐同步刷新）
       } else {
-        btn.textContent = '失败';
-        alert('导入失败：' + esc((res && res.error) || '未知'));
-        setTimeout(function () { btn.textContent = old; }, 1600);
+        throw new Error((res && res.error) || '未知');
       }
     }).catch(function (e) {
+      btn.disabled = false;
       btn.textContent = '失败';
-      alert('导入失败：' + esc(e.message));
+      alert('导入失败：' + ((e && e.message) || e));
       setTimeout(function () { btn.textContent = old; }, 1600);
+    });
+  }
+  function syncAssets() {
+    var btn = document.getElementById('hz-asset-sync');
+    var stat = document.getElementById('hz-asset-stat');
+    btn.disabled = true;
+    btn.textContent = '补齐中…';
+    stat.textContent = '正在把缺失/过期资产同步进运行库…';
+    LW.api.post('/api/import/sync', {}).then(function (res) {
+      if (res && res.ok) {
+        stat.textContent = '补齐完成：新增/更新 ' + (res.installed || 0) + ' 项，已安装跳过 ' +
+          (res.skipped || 0) + ' 项（新会话生效）';
+      } else {
+        stat.textContent = '补齐失败：' + ((res && res.error) || '未知');
+      }
+      return loadAssets();
+    }).catch(function (e) {
+      stat.textContent = '补齐失败：' + ((e && e.message) || e);
+      btn.disabled = false;
     });
   }
   document.getElementById('hz-import-btn').onclick = openImportModal;
   document.getElementById('hz-modal-close').onclick = closeImportModal;
+  document.getElementById('hz-asset-recheck').onclick = loadAssets;
+  document.getElementById('hz-asset-sync').onclick = syncAssets;
   document.getElementById('hz-modal-mask').addEventListener('click', function (ev) {
     if (ev.target === this) closeImportModal();
   });
@@ -813,6 +1438,43 @@
       renderAssetList();
     });
   });
+  /* ★2026-11-18 R361：后台任务运行条 —— 隐藏类/秒级任务不再弹窗，
+     每一步执行情况在这里逐行显示（只读 /api/live/task_console，5s 刷新）。
+     为什么放在「运行过程」上方：业主看 HARNESS 自主推进时，同一屏就能看到
+     "后台哪个任务跑到第几步"，不必再去「数据 → 任务」页翻。 */
+  (function () {
+    var box = document.getElementById('hz-taskrun');
+    if (!box) return;
+    var body = document.getElementById('hz-taskrun-body');
+    var pill = document.getElementById('hz-taskrun-pill');
+    var txt = document.getElementById('hz-taskrun-txt');
+    function stepLine(st) {
+      var mark = (st && st.state === 'ok') ? '✓' : ((st && st.state === 'fail') ? '✗' : '▶');
+      return mark + ' 第' + ((st && st.n) || '?') + ' 步 ' + esc((st && st.name) || '') +
+        (st && st.t ? ' <span class="st">' + esc(st.t) + '</span>' : '');
+    }
+    function tick() {
+      if (document.hidden) return;
+      fetch('/api/live/task_console', { cache: 'no-store' }).then(function (r) { return r.json(); })
+        .then(function (d) {
+          var rows = ((d && d.rows) || []).filter(function (r) { return r.running; });
+          if (!rows.length) { box.style.display = 'none'; return; }
+          box.style.display = 'flex';
+          pill.textContent = rows.length + ' 个运行中';
+          txt.textContent = '每 5s 刷新';
+          body.innerHTML = rows.slice(0, 3).map(function (r) {
+            var live = r.live || {};
+            var steps = (live.steps || []).slice(-4);
+            return '<div class="hz-tr-task"><span class="nm">' + esc(r.name) + '</span> ' +
+              '<span class="ln">' + esc(live.text || r.live_text || '运行中') + '</span>' +
+              (steps.length ? '<div>' + steps.map(stepLine).join('<br>') + '</div>' : '') +
+              '</div>';
+          }).join('');
+        }).catch(function () { /* 只读面板：失败静默，绝不打扰对话 */ });
+    }
+    setInterval(tick, 5000);
+    tick();
+  })();
 })();
 </script>
 

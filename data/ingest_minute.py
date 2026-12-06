@@ -26,8 +26,9 @@ sys.path.insert(0, str(BASE))
 import pandas as pd
 
 # 用户把数据下载的数据放到这里（文件夹内可嵌套，脚本递归扫描）
-DOWNLOAD_DIR = Path(r"data/minute/download")
-MINUTE_DB = r"data\cache\minute.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+DOWNLOAD_DIR = BASE / "data" / "minute" / "download"
+MINUTE_DB = (CACHE_DIR / "minute.db").as_posix()
 
 # 支持的扩展名
 EXTS = {".csv", ".txt", ".csv.gz", ".txt.gz", ".gz"}
@@ -165,6 +166,9 @@ def scan(limit: int = None):
         files = files[:limit]
     if not files:
         print(f"下载目录无数据文件: {DOWNLOAD_DIR}（请把数据下载的数据放到这里）")
+        # ★2026-10-05：机器可读收尾标记。runner 的 `_NO_WORK_SIGNAL` 已收「下载目录无数据文件」，
+        #   这里再补一行结构化结果，避免将来措辞改动被判成"可疑 no-op"（→ 整域白跑备用源 + 记 degraded）。
+        print("[结果] rows=0 reason=下载目录无数据文件")
         return
     print(f"发现 {len(files)} 个数据文件，开始入库...")
     ok = 0

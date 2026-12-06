@@ -13,6 +13,7 @@
 
 用法：
   python validation/auction_backtest.py --start 2019-01 --end 2019-01 [--min-strength 6] [--max-days 30]
+    （--max-days 0（默认）= 不限；>0 = 只处理前 N 个信号日的抽样口径）
 输出：logs/auction_backtest_result.json + 控制台摘要
 """
 import argparse
@@ -30,8 +31,10 @@ sys.path.insert(0, str(BASE))
 import numpy as np
 import pandas as pd
 
-MINUTE_DIR = Path(r"data/minute/download/1m_price_zip")
-BARS_DB = r"data/cache\bars.db"
+from data.cache import CACHE_DIR
+
+MINUTE_DIR = BASE / "data" / "minute" / "download" / "1m_price_zip"   # 相对仓库根锚定（不依赖 CWD）
+BARS_DB = str(CACHE_DIR / "bars.db")   # 走规范解析器（env LWQUANT_CACHE_DIR > params.yaml > <repo>/data/cache）
 SIGNAL_JSON = BASE / "logs" / "auction_signal.json"
 OUT_JSON = BASE / "logs" / "auction_backtest_result.json"
 HORIZONS = [1, 5, 20]
@@ -68,20 +71,23 @@ def _load_trading_days() -> pd.DatetimeIndex:
     return days
 
 
-def run(start: str, end: str, min_strength: float = 6.0, max_days: int = 60, signal_path: Path = None,
+def run(start: str, end: str, min_strength: float = 6.0, max_days: int = 0, signal_path: Path = None,
         out_path: Path = None) -> dict:
+    """★R13 修复：
+    - `max_days` 原为**死参数**（唯一使用处是一段 `for d in days_all: ... pass` 空转循环 + 一个没用的
+      连接），且 `main()` 从未注册/传递 `--max-days`，按 docstring 调用会被 argparse 拒绝。
+      现语义定为「限定处理的信号日数上限（0 = 不限，仅供冒烟测试/快速抽样）」，
+      默认 0 以**不改变**既有全量口径；`--max-days N` 已注册并透传。
+    - 空转循环（含无用的 sqlite 连接）已删除。
+    """
     sp = signal_path or SIGNAL_JSON
     sig = json.loads(sp.read_text(encoding="utf-8"))
     days_all = _load_trading_days()
-    con = sqlite3.connect(BARS_DB)
-    # bars 索引：date -> rows（code, open, close）
-    bars = {}
-    for d in days_all:
-        if start[:4] <= str(d.date()) <= str(d.date() + pd.Timedelta(days=max_days * 2)):
-            pass
-    con.close()
     # 信号日过滤
     sig_days = sorted(d for d in sig if start <= d[:4] + "-" + d[4:6] <= end)
+    if max_days and max_days > 0:
+        sig_days = sig_days[:max_days]
+        print(f"!! --max-days={max_days} 生效：仅处理前 {len(sig_days)} 个信号日（抽样口径，非全量）")
     print(f"信号日 {len(sig_days)} 天（{start} ~ {end}），strength≥{min_strength} 高组对比")
     # 预加载 bars（入场/卖出用）
     con = sqlite3.connect(BARS_DB)
@@ -181,10 +187,12 @@ def main():
     ap.add_argument("--start", default="2019-01")
     ap.add_argument("--end", default="2019-01")
     ap.add_argument("--min-strength", type=float, default=6.0)
+    ap.add_argument("--max-days", type=int, default=0,
+                    help="限定处理的信号日数上限（0=不限；冒烟测试/快速抽样用）")
     ap.add_argument("--signal", default=None, help="信号文件（默认 logs/auction_signal.json）")
     ap.add_argument("--out", default=None, help="输出文件（默认 logs/auction_backtest_result.json，防覆盖可指定）")
     args = ap.parse_args()
-    r = run(args.start, args.end, args.min_strength,
+    r = run(args.start, args.end, args.min_strength, max_days=args.max_days,
             signal_path=Path(args.signal) if args.signal else None,
             out_path=Path(args.out) if args.out else None)
     if "error" in r:

@@ -1,0 +1,19 @@
+# risk/negative_list.yaml — 「热度点名」负面清单配置 ★2026-10-04 第十二批
+#
+# 与同目录 `negative_list.yaml.example` 同构（开源包给模板、生产用本文件）。
+# 证据与边界见模板与 `docs/负面清单_热度点名_20261004.md`。
+#
+# ★当前**保持关闭**：实测该效应在低换手防守组合上增量≈0（+0.000~+0.035pp/期），
+#   主要价值在追热点/动量型选股；未在对应策略上复算前不默认改分。
+#   复核命令：python -X utf8 validation\hot_flag_effect.py
+
+enable: false
+level: WARN
+lookback_days: 5
+min_hits: 1
+derate_weight: 0.5
+block_on_hits: 4
+
+sources:
+  wind: true
+  events: true

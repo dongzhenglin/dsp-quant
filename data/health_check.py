@@ -15,7 +15,6 @@ import glob
 import json
 import os
 import socket
-import sqlite3
 import subprocess
 import sys
 import time
@@ -24,7 +23,9 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
-BARS_DB = r"data\cache\bars.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+from data.ro_connect import connect_ro  # noqa: E402  ★D1：只读连接统一走守卫过的入口
+BARS_DB = (CACHE_DIR / "bars.db").as_posix()
 
 # (名称, glob 模式, 目录, 期望最大时效(小时), 说明)
 CHAINS = [
@@ -71,15 +72,61 @@ def check_chains() -> list:
     return rows
 
 
+def _load_task_names() -> list:
+    try:
+        from data.sched_tasks import task_names as _tn
+        return _tn()
+    except Exception:
+        return ["LWQuant-DevDriver", "LWQuant-DailyPipeline", "LWQuant-FactorDaily",
+                "LWQuant-FactorArchive", "LWQuant-DeckGuard", "LWQuant-BreakoutMon"]
+
+
 def check_tasks() -> list:
-    names = ["DSHQuant-DevDriver", "DSHQuant-DailyPipeline", "DSHQuant-FactorDaily",
-             "DSHQuant-FactorArchive", "DSHQuant-DeckGuard", "DSHQuant-BreakoutMon"]
+    # ★2026-09-13：原硬编码 DSHQuant-* 前缀，与实际注册的 LWQuant-* 不一致
+    #   → 永远报“计划任务缺失”。改读 data/sched_tasks.py 唯一真源。
+    #
+    # ·★2026-10-07 R5 修复（本文件的**第四份** schtasks 判据，R4 确证）：
+    #   修前实现 = `subprocess.run(["schtasks","/query","/tn",n])` 然后 **只看 `r.returncode == 0`**，
+    #   于是有两个方向的错（实测坐实）：
+    #     ① **假绿**：`Disabled` 任务 rc 同样是 0 ⇒ 判 `ok=True`。实测 `LWQuant-DevDriver`
+    #        （熔断后未复位、状态实为 Disabled）在这里被报成「就绪」，输出 `计划任务: 28/29 就绪`
+    #        —— 与 R1 立的「禁用 ≠ 健康」**正好相反**，而本文件是 dev_auto 每 4h 巡检的落档来源。
+    #     ② **归因错**：非 0 时一律写「计划任务缺失」⇒ 与「已禁用」混为一谈（连一个 `--json` 的
+    #        落档产物都无法区分该装任务还是该启用任务）。
+    #   改法 = 消费 R3 收敛出的**唯一真源** `data.sched_tasks.probe_state()`：
+    #     一次 `schtasks /query /fo LIST /v`（不再每个任务起一次子进程）→ 三态 ready/disabled/missing。
+    #   ★状态语义（与门户/health_scan 对齐）：`ok` 只表示「**会跑**」；
+    #     `disabled` 判自己的 `lag=True`（不进 ❌ 列、由调用方单独披露），`missing` 判 ❌。
+    _unavail = ""
+    try:
+        from deck.system_live import _sched_probe
+        _unavail = _sched_probe()
+    except Exception:
+        _unavail = ""
+    names = _load_task_names()
+    if _unavail:
+        return [{"name": n, "ok": True, "issue": _unavail, "unavailable": True,
+                 "state": "unavailable"} for n in names]
+    try:
+        from data.sched_tasks import probe_state as _probe_state
+        ps = _probe_state()
+    except Exception as e:
+        return [{"name": n, "ok": True,
+                 "issue": "计划任务状态未知（探测失败：%s）" % type(e).__name__,
+                 "lag": True, "state": "unknown"} for n in names]
+    if not ps.get("available"):
+        why = ps.get("reason") or "调度器不可用"
+        return [{"name": n, "ok": True, "issue": why, "unavailable": True,
+                 "state": "unavailable"} for n in names]
     rows = []
-    for n in names:
-        r = subprocess.run(["schtasks", "/query", "/tn", n], capture_output=True,
-                           text=True, errors="replace")
-        rows.append({"name": n, "ok": r.returncode == 0,
-                     "issue": "" if r.returncode == 0 else "计划任务缺失"})
+    for d in ps.get("detail") or []:
+        st = d.get("state")
+        rows.append({"name": d["name"], "state": st,
+                     "ok": st == "ready",          # ← 只有「会跑」才算 ok
+                     "lag": st == "disabled",      # ← 本文件自己的统计用它区分「不跑但已注册」
+                     "issue": "" if st == "ready" else
+                              ("已禁用（已注册、可恢复；恢复需管理员权限）" if st == "disabled"
+                               else "未注册（跑 scripts/install_tasks.py --install）")})
     return rows
 
 
@@ -98,16 +145,42 @@ def check_deck() -> dict:
     return {"ok": port and http, "port": port, "http": http}
 
 
+def count_inc_dbs(cache_dir=None) -> dict:
+    """增量库清单/计数（★D4/H7：规范名 `bars_incr.db` 必须算进来）。
+
+    原实现 `glob('bars_incr_*.db')` 要求下划线，而规范文件名是 **`bars_incr.db`**（无下划线）
+    ⇒ 永不匹配、体检恒报「增量库 0 个」= **假绿灯**（实测 glob→[] 而该库确实存在）。
+    这里把规范名与时间戳库都纳入，按 realpath 去重，并返回**文件名清单**
+    —— 让"0 个"这种结论自带可核对证据。抽成函数是为了可测（临时目录即可回归）。
+    """
+    d = Path(cache_dir) if cache_dir else CACHE_DIR
+    cand = [d / "bars_incr.db"] + [Path(f) for f in glob.glob(str(d / "bars_incr_*.db"))]
+    try:
+        inc = sorted({p.resolve() for p in cand if p.exists()})
+    except OSError:
+        inc = [p for p in cand if p.exists()]
+    return {"n_inc_db": len(inc), "inc_dbs": [p.name for p in inc]}
+
+
 def check_db() -> dict:
     out = {}
     try:
-        con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
-        out["bars_latest"] = con.execute(
-            "SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
-        out["n_inc_db"] = len(glob.glob(r"data\cache\bars_incr_*.db"))
-        con.close()
+        # ★2026-10-04 D1/B1：原为 `?mode=ro&immutable=1` 硬写。immutable 会跳过加锁与变更检测、
+        #   **完全不看 -wal** ⇒ 写入方持有未 checkpoint 的 WAL 时静默漏读已提交行
+        #   （受控实验：-wal 32,992 B / 已提交 1500 行 → immutable 读 0 行且不报错）。
+        #   改走 connect_ro()（唯一判据来源：mode=ro 优先，immutable 须过 ro_connect 守卫）。
+        con = connect_ro(BARS_DB, timeout=10)
+        try:
+            out["bars_latest"] = con.execute(
+                "SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
+            # ★另一个同源陷阱：immutable 连接读 PRAGMA journal_mode 对 WAL 库会**误报 'delete'**。
+            #   现在连的是 mode=ro，这里的值可信；一并输出，让"WAL 库正在被写入"看得见。
+            out["journal_mode"] = con.execute("PRAGMA journal_mode").fetchone()[0]
+        finally:
+            con.close()
     except Exception as e:
-        out["error"] = str(e)[:80]
+        out["error"] = str(e)[:200]
+    out.update(count_inc_dbs())
     return out
 
 
@@ -122,16 +195,28 @@ def main():
     db = check_db()
     n_ok = sum(1 for c in chains if c["ok"])
     n_task = sum(1 for t in tasks if t["ok"])
+    # ·★2026-10-07 R5：`ok` 现在**只表示「会跑」**（修前把 Disabled 也算 ok ⇒ 假绿）。
+    #   已注册但被禁用的单列 `n_lag_task`（不进 ❌），未注册/未知单独计数。
+    n_lag_task = sum(1 for t in tasks if t.get("lag"))
+    n_miss_task = sum(1 for t in tasks if t.get("state") == "missing")
     lines = [f"===== 系统一键巡检 {now:%Y-%m-%d %H:%M} =====",
              f"数据链: {n_ok}/{len(chains)} 时效正常"]
     for c in chains:
         flag = "✅" if c["ok"] else "❌"
         lines.append(f"  {flag} {c['name']}: {c.get('mtime') or '—'} {c.get('issue') or ''}")
-    lines.append(f"计划任务: {n_task}/{len(tasks)} 就绪")
+    _task_sum = f"计划任务: {n_task}/{len(tasks)} 就绪"
+    if n_lag_task:
+        _task_sum += f" · {n_lag_task} 已禁用"
+    if n_miss_task:
+        _task_sum += f" · {n_miss_task} 未注册"
+    lines.append(_task_sum)
     for t in tasks:
-        lines.append(f"  {'✅' if t['ok'] else '❌'} {t['name']} {t.get('issue')}")
+        _flag = "✅" if t["ok"] else ("⏳" if t.get("lag") else "❌")
+        lines.append(f"  {_flag} {t['name']} {t.get('issue')}")
     lines.append(f"Deck(8787): {'✅' if deck['ok'] else '❌'} 端口={deck['port']} HTTP={deck['http']}")
-    lines.append(f"数据库: bars 最新 {db.get('bars_latest')} | 增量库 {db.get('n_inc_db')} 个")
+    lines.append(f"数据库: bars 最新 {db.get('bars_latest')} | journal_mode={db.get('journal_mode')}"
+                 f" | 增量库 {db.get('n_inc_db')} 个 {db.get('inc_dbs') or ''}"
+                 + (f" | 错误: {db.get('error')}" if db.get("error") else ""))
     text = "\n".join(lines)
     print(text)
     if args.json:

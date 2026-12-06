@@ -1,0 +1,620 @@
+# lake 因子注册表（★2026-09-17 生成，请勿手改数值字段）
+#
+# 用途：factors/ext_lake_factors.py 读取本文件，把 data/lake/ 的因子接入因子引擎。
+#   · 新增/下线因子 = 改本文件（不改代码）
+#   · direction 由 data/migration/p16_direction.py **实测** 得出：
+#     月末横截面 RankIC vs 未来 20 交易日收益，取符号；basis 记录了 IC/t/月数证据。
+#   · 方向不是先验拍定 —— 若与实盘表现矛盾，由因子池「反向漂移」机制预警。
+#   · dataset/column 指向 data/lake/ 下的 Parquet 数据集与列名。
+#
+# 本文件由 data/migration/p17_gen_config.py 生成；共 74 条。
+version: 1
+factors:
+
+  # ── 估值 ──
+  fun_bp:
+    cn: "账面市值比"
+    def: "净资产 ÷ 总市值（B/P，价值因子）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_bp"
+    direction: 1
+    basis: "本机实测（2026-09-17，124 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0626, t=+4.07 → 方向按实测符号取 +1"
+  fun_ep:
+    cn: "盈利收益率"
+    def: "净利润TTM ÷ 总市值（E/P）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_ep"
+    direction: 1
+    basis: "本机实测（2026-09-17，118 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0324, t=+2.55 → 方向按实测符号取 +1"
+  fun_float_mv:
+    cn: "流通市值"
+    def: "流通市值（规模因子）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_float_mv"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0307, t=-1.96 → 方向按实测符号取 -1"
+  fun_mv_rank:
+    cn: "市值排名"
+    def: "全市场市值排名（规模因子）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_mv_rank"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0307, t=-1.96 → 方向按实测符号取 -1"
+  fun_np_growth:
+    cn: "净利增速"
+    def: "净利润同比增长率"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_np_growth"
+    direction: 1
+    basis: "本机实测（2026-09-17，112 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0051, t=+0.83 → 方向按实测符号取 +1"
+  fun_pb:
+    cn: "市净率"
+    def: "总市值 ÷ 净资产（P/B）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_pb"
+    direction: -1
+    basis: "本机实测（2026-09-17，124 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0641, t=-4.09 → 方向按实测符号取 -1"
+  fun_pe:
+    cn: "市盈率"
+    def: "总市值 ÷ 净利润TTM（P/E）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_pe"
+    direction: -1
+    basis: "本机实测（2026-09-17，118 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0305, t=-3.15 → 方向按实测符号取 -1"
+  fun_peg:
+    cn: "PEG"
+    def: "市盈率 ÷ 净利增速"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_peg"
+    direction: 1
+    basis: "本机实测（2026-09-17，112 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0004, t=+0.13 → 方向按实测符号取 +1"
+  fun_roe:
+    cn: "净资产收益率"
+    def: "净利润 ÷ 净资产（ROE）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_roe"
+    direction: 1
+    basis: "本机实测（2026-09-17，118 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0022, t=+0.19 → 方向按实测符号取 +1"
+  fun_total_mv:
+    cn: "总市值"
+    def: "总市值（规模因子）"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_total_mv"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0532, t=-3.38 → 方向按实测符号取 -1"
+  fun_value_zscore:
+    cn: "价值综合评分"
+    def: "多估值指标合成的价值 z-score"
+    dim: "估值"
+    dataset: "factors/l1"
+    column: "fun_value_zscore"
+    direction: 1
+    basis: "本机实测（2026-09-17，124 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0568, t=+3.81 → 方向按实测符号取 +1"
+
+  # ── 微观 ──
+  micro_depth_ratio_5:
+    cn: "五档深度比"
+    def: "第 5 档与第 1 档盘口深度之比"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_depth_ratio_5"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0503, t=-2.92 → 方向按实测符号取 -1"
+  micro_jump_count_1pct:
+    cn: "跳跃次数(>1%)"
+    def: "日内涨幅超 1% 的跳跃次数"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_jump_count_1pct"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0441, t=-3.38 → 方向按实测符号取 -1"
+  micro_kyle_lambda:
+    cn: "Kyle Lambda"
+    def: "价格冲击系数（流动性的 Kyle λ）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_kyle_lambda"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0676, t=-3.28 → 方向按实测符号取 -1"
+  micro_liquidity_amihud_20:
+    cn: "Amihud非流动性20日"
+    def: "|收益| ÷ 成交额（Amihud 非流动性，越高越不流动）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_liquidity_amihud_20"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.1038, t=+4.36 → 方向按实测符号取 +1"
+  micro_liquidity_relative_spread:
+    cn: "相对买卖价差"
+    def: "买卖价差 ÷ 中间价（相对价差）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_liquidity_relative_spread"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0664, t=+2.64 → 方向按实测符号取 +1"
+  micro_liquidity_turnover_decay:
+    cn: "换手衰减"
+    def: "换手率随时间衰减的速度"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_liquidity_turnover_decay"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0262, t=-1.88 → 方向按实测符号取 -1"
+  micro_liquidity_volume_depth_ratio:
+    cn: "量深比"
+    def: "成交量与盘口深度的比值"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_liquidity_volume_depth_ratio"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0932, t=-2.85 → 方向按实测符号取 -1"
+  micro_pin:
+    cn: "PIN"
+    def: "知情交易概率（PIN 模型估计）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_pin"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0186, t=+1.62 → 方向按实测符号取 +1"
+  micro_realized_spread:
+    cn: "实现价差"
+    def: "由成交价推断的实现买卖价差"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_realized_spread"
+    direction: 1
+    basis: "本机实测（2026-09-17，25 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0202, t=+1.51 → 方向按实测符号取 +1"
+  micro_spread_slope_1_5:
+    cn: "价差斜率1-5"
+    def: "买卖价差在 1~5 档的斜率"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_spread_slope_1_5"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0112, t=-1.79 → 方向按实测符号取 -1"
+  micro_trade_buy_pressure:
+    cn: "成交买压"
+    def: "主动买盘相对卖盘的压力"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_trade_buy_pressure"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.1155, t=-3.37 → 方向按实测符号取 -1"
+  micro_trade_seq_entropy:
+    cn: "成交序列熵"
+    def: "成交方向序列的熵（随机性）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_trade_seq_entropy"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0764, t=-3.70 → 方向按实测符号取 -1"
+  micro_vpin_20:
+    cn: "VPIN20"
+    def: "20 桶成交量同步的知情交易概率（毒性）"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_vpin_20"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0718, t=+3.51 → 方向按实测符号取 +1"
+  micro_vpin_ma_20:
+    cn: "VPIN20均线"
+    def: "VPIN 的 20 日移动平均"
+    dim: "微观"
+    dataset: "factors/l2"
+    column: "micro_vpin_ma_20"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0740, t=+3.72 → 方向按实测符号取 +1"
+
+  # ── 概念 ──
+  concept_crowding_max:
+    cn: "概念最大拥挤度"
+    def: "所属概念中最拥挤者对应的拥挤度"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_crowding_max"
+    direction: 1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0107, t=+0.93 → 方向按实测符号取 +1"
+  concept_diversity:
+    cn: "概念分散度"
+    def: "个股所属概念的分散程度（越多概念越分散）"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_diversity"
+    direction: 1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0036, t=+0.36 → 方向按实测符号取 +1"
+  concept_exposure_top1:
+    cn: "概念首位暴露"
+    def: "个股对最强概念（Top1）的暴露度"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_exposure_top1"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.1195, t=-11.11 → 方向按实测符号取 -1"
+  concept_hot_score:
+    cn: "概念热度"
+    def: "所属概念的综合热度评分"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_hot_score"
+    direction: -1
+    basis: "本机实测（2026-09-17，124 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0112, t=-0.96 → 方向按实测符号取 -1"
+  concept_leader_score:
+    cn: "概念龙头评分"
+    def: "个股在其概念中的龙头地位评分"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_leader_score"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.1257, t=-10.61 → 方向按实测符号取 -1"
+  concept_momentum_top3:
+    cn: "概念前3动量"
+    def: "所属概念中前3强的动量"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_momentum_top3"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0081, t=-0.60 → 方向按实测符号取 -1"
+  concept_rotation_score:
+    cn: "概念轮动评分"
+    def: "所属概念的轮动强弱评分"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_rotation_score"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0121, t=-1.47 → 方向按实测符号取 -1"
+  concept_volume_ratio:
+    cn: "概念量比"
+    def: "所属概念成交量相对基期的比值"
+    dim: "概念"
+    dataset: "factors/l1"
+    column: "concept_volume_ratio"
+    direction: 1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0092, t=+0.76 → 方向按实测符号取 +1"
+
+  # ── 筹码 ──
+  chip_concentration_20:
+    cn: "筹码集中度20日"
+    def: "近20日筹码成本分布的集中程度（越集中越易单边）"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_concentration_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0580, t=-3.65 → 方向按实测符号取 -1"
+  chip_cost_90_width:
+    cn: "筹码90%成本区间宽度"
+    def: "90%筹码成本区间宽度 ÷ 均价（筹码分散度）"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_cost_90_width"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0631, t=-3.47 → 方向按实测符号取 -1"
+  chip_floating_ratio:
+    cn: "浮筹比例"
+    def: "浮动筹码占流通盘比例（不稳定持仓的占比）"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_floating_ratio"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0255, t=-3.56 → 方向按实测符号取 -1"
+  chip_profit_delta_5:
+    cn: "获利盘5日变化"
+    def: "获利盘比例 5 日变化（筹码由亏转盈的速度）"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_profit_delta_5"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0073, t=-0.82 → 方向按实测符号取 -1"
+  chip_profit_ratio_20:
+    cn: "筹码获利盘20日"
+    def: "近20日筹码分布中处于盈利状态的筹码占比"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_profit_ratio_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0323, t=-2.74 → 方向按实测符号取 -1"
+  chip_profit_ratio_60:
+    cn: "筹码获利盘60日"
+    def: "近60日筹码分布中处于盈利状态的筹码占比"
+    dim: "筹码"
+    dataset: "factors/l1"
+    column: "chip_profit_ratio_60"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0413, t=-3.08 → 方向按实测符号取 -1"
+
+  # ── 行业 ──
+  ind_breadth_up_20:
+    cn: "行业上涨家数占比"
+    def: "行业内近20日上涨个股占比（广度）"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_breadth_up_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0128, t=-1.19 → 方向按实测符号取 -1"
+  ind_concentration:
+    cn: "行业集中度"
+    def: "所属行业的成交额集中度"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_concentration"
+    direction: 1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0022, t=+0.27 → 方向按实测符号取 +1"
+  ind_crowding_20:
+    cn: "行业拥挤度20日"
+    def: "所属行业成交/波动拥挤程度（越高越拥挤）"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_crowding_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0214, t=-1.82 → 方向按实测符号取 -1"
+  ind_dispersion_20:
+    cn: "行业离散度20日"
+    def: "行业内个股收益的离散程度"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_dispersion_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0275, t=-2.48 → 方向按实测符号取 -1"
+  ind_momentum_decay:
+    cn: "行业动量衰减"
+    def: "行业动量的衰减速率（动量是否在消退）"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_momentum_decay"
+    direction: 1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0183, t=+1.51 → 方向按实测符号取 +1"
+  ind_relative_momentum_20:
+    cn: "行业相对动量20日"
+    def: "行业20日动量相对全市场的超额"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_relative_momentum_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0201, t=-1.75 → 方向按实测符号取 -1"
+  ind_relative_pe:
+    cn: "行业相对PE"
+    def: "所属行业 PE 相对全市场 PE 的比值"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_relative_pe"
+    direction: -1
+    basis: "本机实测（2026-09-17，120 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0049, t=-0.30 → 方向按实测符号取 -1"
+  ind_ret_10:
+    cn: "行业10日收益"
+    def: "所属申万行业近10个交易日收益"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_ret_10"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0158, t=-1.39 → 方向按实测符号取 -1"
+  ind_ret_20:
+    cn: "行业20日收益"
+    def: "所属申万行业近20个交易日收益"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_ret_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0201, t=-1.75 → 方向按实测符号取 -1"
+  ind_ret_5:
+    cn: "行业5日收益"
+    def: "所属申万行业近5个交易日收益"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_ret_5"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0088, t=-0.84 → 方向按实测符号取 -1"
+  ind_rotation_speed_20:
+    cn: "行业轮动速度"
+    def: "近20日行业排名的变动速度（轮动越快越难持续）"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_rotation_speed_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0094, t=-1.51 → 方向按实测符号取 -1"
+  ind_strength_20:
+    cn: "行业强度20日"
+    def: "所属行业近20日相对全市场的强度"
+    dim: "行业"
+    dataset: "factors/l1"
+    column: "ind_strength_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0583, t=-5.79 → 方向按实测符号取 -1"
+
+  # ── 订单流 ──
+  flow_big_trade_ratio:
+    cn: "大单成交比"
+    def: "大单成交额 ÷ 总成交额"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_big_trade_ratio"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0885, t=-3.64 → 方向按实测符号取 -1"
+  flow_consistency:
+    cn: "资金流一致性"
+    def: "资金流入方向的持续性"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_consistency"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0761, t=+3.74 → 方向按实测符号取 +1"
+  flow_imbalance_volume:
+    cn: "委托量失衡"
+    def: "买卖委托量的失衡程度"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_imbalance_volume"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0171, t=+0.92 → 方向按实测符号取 +1"
+  flow_large_ratio:
+    cn: "大单占比"
+    def: "大单成交额占比"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_large_ratio"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0161, t=+1.92 → 方向按实测符号取 +1"
+  flow_money_flow_index:
+    cn: "资金流指标MFI"
+    def: "资金流强弱指标（类似 MFI）"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_money_flow_index"
+    direction: -1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0173, t=-1.50 → 方向按实测符号取 -1"
+  flow_net_ratio:
+    cn: "资金净流入率"
+    def: "资金净流入额 ÷ 成交额"
+    dim: "订单流"
+    dataset: "factors/l2"
+    column: "flow_net_ratio"
+    direction: 1
+    basis: "本机实测（2026-09-17，43 个月末截面 RankIC vs 未来20交易日收益）: IC=+0.0170, t=+0.92 → 方向按实测符号取 +1"
+
+  # ── 量价 ──
+  amt_net_flow_20:
+    cn: "成交额净流20"
+    def: "近20日成交额与价格方向合成的净流"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "amt_net_flow_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0441, t=-4.28 → 方向按实测符号取 -1"
+  amt_up_ratio_20:
+    cn: "上涨日成交占比20"
+    def: "近20日上涨日成交额占比"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "amt_up_ratio_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0464, t=-4.76 → 方向按实测符号取 -1"
+  amt_z_20:
+    cn: "成交额z-score20"
+    def: "成交额相对近20日的标准化偏离"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "amt_z_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0359, t=-4.52 → 方向按实测符号取 -1"
+  mfi_14:
+    cn: "MFI14"
+    def: "资金流量指标 MFI(14)"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "mfi_14"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0432, t=-4.18 → 方向按实测符号取 -1"
+  tech_adx_14:
+    cn: "ADX14"
+    def: "趋势强度指标 ADX(14)"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "tech_adx_14"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0100, t=-1.18 → 方向按实测符号取 -1"
+  tech_bb_width:
+    cn: "布林带宽度"
+    def: "布林带宽度 ÷ 中轨（波动带宽度）"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "tech_bb_width"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0590, t=-3.77 → 方向按实测符号取 -1"
+  tech_cci_20:
+    cn: "CCI20"
+    def: "顺势指标 CCI(20)"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "tech_cci_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0386, t=-3.34 → 方向按实测符号取 -1"
+  turn_breakout_20:
+    cn: "换手突破20"
+    def: "换手率突破近20日上界的程度"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "turn_breakout_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0146, t=-2.15 → 方向按实测符号取 -1"
+  turn_ratio_1_20:
+    cn: "换手比1/20"
+    def: "当日换手 ÷ 20日平均换手"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "turn_ratio_1_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0253, t=-3.50 → 方向按实测符号取 -1"
+  turn_z_20:
+    cn: "换手率z-score20"
+    def: "换手率相对近20日的标准化偏离"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "turn_z_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0286, t=-4.05 → 方向按实测符号取 -1"
+  vol_gk_20:
+    cn: "GarmanKlass波动20"
+    def: "Garman-Klass 波动率估计（20日）"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "vol_gk_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0922, t=-5.48 → 方向按实测符号取 -1"
+  vol_parkinson_20:
+    cn: "Parkinson波动20"
+    def: "Parkinson 高低价波动率估计（20日）"
+    dim: "量价"
+    dataset: "factors/l1"
+    column: "vol_parkinson_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0918, t=-5.38 → 方向按实测符号取 -1"
+
+  # ── 风格 ──
+  style_beta_20:
+    cn: "风格Beta20日"
+    def: "个股相对市场的20日 Beta"
+    dim: "风格"
+    dataset: "factors/l1"
+    column: "style_beta_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0142, t=-0.88 → 方向按实测符号取 -1"
+  style_beta_60:
+    cn: "风格Beta60日"
+    def: "个股相对市场的60日 Beta"
+    dim: "风格"
+    dataset: "factors/l1"
+    column: "style_beta_60"
+    direction: -1
+    basis: "本机实测（2026-09-17，126 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0202, t=-1.10 → 方向按实测符号取 -1"
+  style_idio_vol_20:
+    cn: "特质波动20日"
+    def: "剔除市场因子后的20日残差波动率"
+    dim: "风格"
+    dataset: "factors/l1"
+    column: "style_idio_vol_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0981, t=-7.08 → 方向按实测符号取 -1"
+  style_idio_vol_60:
+    cn: "特质波动60日"
+    def: "剔除市场因子后的60日残差波动率"
+    dim: "风格"
+    dataset: "factors/l1"
+    column: "style_idio_vol_60"
+    direction: -1
+    basis: "本机实测（2026-09-17，125 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0917, t=-5.88 → 方向按实测符号取 -1"
+  style_residual_ret_20:
+    cn: "残差收益20日"
+    def: "剔除风格因子后的20日残差收益"
+    dim: "风格"
+    dataset: "factors/l1"
+    column: "style_residual_ret_20"
+    direction: -1
+    basis: "本机实测（2026-09-17，127 个月末截面 RankIC vs 未来20交易日收益）: IC=-0.0589, t=-4.76 → 方向按实测符号取 -1"

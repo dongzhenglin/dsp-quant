@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 调研报告（含媒体调查结论）
   license_note: 仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 赵老哥深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：赵老哥 · 打板妖股派
@@ -55,3 +70,4 @@ metadata:
 ## 参考
 - 总览框架：`niu-san-distillation`
 - **完整调研**：`niu-san-distillation/references/牛散调研报告_章盟主赵老哥炒股养家冯柳_20260815.md`（§二 赵老哥）
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_赵老哥_20261003.md`——上游给出了最具体的打板可操作要点（封板时间/封单比/换手带/第 N 板），**属未验证交易规则**，只能作特征假设来源

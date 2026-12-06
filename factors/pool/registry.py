@@ -57,6 +57,7 @@ class FactorRegistry:
                 score REAL,
                 added_at TEXT,
                 last_eval_at TEXT,
+                last_attempt_at TEXT,
                 last_eval_detail TEXT,
                 note TEXT DEFAULT '',
                 locked INTEGER DEFAULT 0
@@ -65,6 +66,14 @@ class FactorRegistry:
             cols = [r[1] for r in con.execute("PRAGMA table_info(factors)").fetchall()]
             if "locked" not in cols:
                 con.execute("ALTER TABLE factors ADD COLUMN locked INTEGER DEFAULT 0")
+            # ★2026-10-05 兼容旧库：补 last_attempt_at（"最近一次尝试评估的时刻"，成功失败都记）。
+            #   为什么需要它：评估器的批量入口对"取不到分"的因子**不写分也不写 last_eval_at**
+            #   （有意如此，避免把"未注册/评估失败"误判成 retired）。但那样一来，
+            #   配了 `factor_pool.max_per_round` 之后，**永远评不出的因子会一直排在队首**，
+            #   把上限吃光 ⇒ 后面的因子**永远轮不到**（队列饥饿）。用 last_attempt_at 做退避：
+            #   失败也留痕，该因子在增量窗口内不再入选，窗口过后自动重试。
+            if "last_attempt_at" not in cols:
+                con.execute("ALTER TABLE factors ADD COLUMN last_attempt_at TEXT")
             con.commit()
 
     # ---------- 写 ----------
@@ -122,9 +131,34 @@ class FactorRegistry:
                              json.dumps(detail, ensure_ascii=False, default=str) if detail else None, name))
             con.commit()
 
+    def mark_attempt(self, name):
+        """★2026-10-05 记录"最近一次尝试评估"的时刻（**成功失败都记**，退避用）。
+
+        为什么需要：评估器批量入口对"取不到分"的因子**有意不写分**（避免把"未注册/评估失败"
+        误判成 retired），但那样它就没有任何时间戳 ⇒ 配了 `max_per_round` 之后会**一直排在队首**
+        把上限吃光，后面的因子永远轮不到。写了本字段后：`pending_factors()` 用
+        `COALESCE(last_eval_at, last_attempt_at)` 算年龄 ⇒ 失败因子退避一个增量窗口再重试，
+        **既不再饿死队列，也不会被静默丢弃**。
+        """
+        try:
+            with sqlite3.connect(str(self.db_path)) as con:
+                con.execute("UPDATE factors SET last_attempt_at=? WHERE name=?",
+                            (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), name))
+                con.commit()
+        except Exception:
+            pass
+
     def remove(self, name):
         with sqlite3.connect(str(self.db_path)) as con:
             con.execute("DELETE FROM factors WHERE name=?", (name,))
+            con.commit()
+
+    def set_direction(self, name, direction):
+        """写回因子方向（评估后按 RankIC 符号定号：+1 正向 / -1 反向 / 0 未定）。
+        ★2026-09-14 新增：direction 供前端 dirCell 展示与策略侧取数方向。"""
+        with sqlite3.connect(str(self.db_path)) as con:
+            con.execute("UPDATE factors SET direction=? WHERE name=?",
+                        (int(direction or 0), name))
             con.commit()
 
     # ---------- 读 ----------

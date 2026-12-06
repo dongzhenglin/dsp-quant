@@ -1,0 +1,57 @@
+# config/code_normalize_targets.yaml
+# ★2026-10-09 用户报障修复：**存量代码列格式归一**的目标清单（配置驱动，禁止在脚本里硬编码表名）。
+#
+# 背景（用户报障原话）：「部分表格中存在前缀+六位代码的情况，比如 `sz920061`，导致数据无法下载，
+# 程序运行不准确」。全库实测（`_tmp\_scan_db_code_fmt.py`，67 个 db）结论：
+#   · `sz92xxxx` / `sh92xxxx` 这类**无歧义错配零命中**（报障串是运行时拼出来的，见 data/code_norm.py）；
+#   · 但确实存在**前缀式与后缀式混用**的代码列 —— 本文件就是它们的台账。
+#
+# 政策：**读时归一（data/code_norm.py）+ 写入侧归一（data/fetch_cls_market.py::_secu）+ 存量一次性归一（本表）**。
+#
+# 用法：
+#   .\.venv\Scripts\python.exe -X utf8 scripts\normalize_code_tables.py --status
+#   .\.venv\Scripts\python.exe -X utf8 scripts\normalize_code_tables.py --dry-run
+#   .\.venv\Scripts\python.exe -X utf8 scripts\normalize_code_tables.py --apply
+
+db_root: data/cache
+
+# 需要归一的目标列（每项：db / table / column）
+targets:
+  - db: sentiment_ext.db
+    table: zt_pool_cls
+    column: secu_code
+    note: >
+      56 行全部前缀式（sh600059 式，上游 levistock parquet 原值）。
+      写入方 data/fetch_cls_market.py 已改为入库即 `_secu()` 归一；本项用于修正存量。
+  - db: sentiment_ext.db
+    table: wind_stocks_cls
+    column: secu_code
+    note: >
+      18 行里 16 行前缀式 + 2 行后缀式（920344.BJ / 920627.BJ）**同一列混用**
+      （=AGENTS.md 数据边界第 4 条同族陷阱）。同上，写入侧已归一。
+
+# ★明确**不归一**的列（写在这里是为了防止后人"顺手一起改"造成数据损坏）
+excluded:
+  - db: index_valuation.db
+    table: index_valuation_daily
+    column: index_code
+    reason: >
+      不是股票代码，是上游 danjuan 的**多市场指数 id 空间**（实测 63 个 distinct：SH000300 /
+      SZ399001 / CSI930652 / CSIH30094 / HKHSI / HSTECH / NDX / SP500 / GDAXI / 裸 935600 …）
+      ⇒ 没有 `.SH/.SZ` 形式，归一即损坏。见 data/fetch_index_valuation.py::ensure() 注释与
+      docs/数据边界全量明细.md。
+  - db: bars.db
+    table: bar_meta
+    column: code
+    reason: >
+      17,052 行里 30 行用 `EX.CODE` **点前缀**式（`SH.000001` / `BJ.899050`），其余为后缀式
+      —— 这是**指数/板块伪行的历史约定**（已登记 config/data_schema.yaml::quarantine），
+      data_schema.yaml 明确"读时归一、不原地改"。改动它会波及 bars.db 下游宽表与回测面板。
+  - db: finance_quality.db
+    table: quality
+    column: code
+    reason: "已登记 quarantine（后缀 3,718 + 裸 267,566）；本域读时经 code_variants 兜底，不在此归一。"
+  - db: rzrq_stock.db
+    table: margin_stock
+    column: code
+    reason: "已登记 quarantine（后缀 6,660 + 裸 6,875,407，688 万行）；见 AGENTS.md 数据边界第 4 条。"

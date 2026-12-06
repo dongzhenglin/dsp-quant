@@ -1,11 +1,30 @@
 ---
 name: one-click-deploy
-description: 一键部署向导。面向从 GitHub 下载 deepseek-harness-quant 开源包的新用户：接入 AI API 后，分步骤引导把系统自动接入数据源，达到开箱可运行的程度。向导严格遵守"一步一步问用户要东西"：环境检测→AI API key→行情数据源→配置落盘→拉取数据→全链验证，每步确认后进入下一步；缺失项用合成演示数据兜底，绝不编造数据。当用户（新部署场景）说"部署/安装/接入数据/配置 API key/初始化系统/一键部署"时使用。
+description: 一键部署向导。面向从 GitHub 下载 DeepSeek HARNESS Quant（DSHQuant）开源包的新用户：接入 AI API 后，分步骤引导把系统自动接入数据源，达到开箱可运行的程度。向导严格遵守"一步一步问用户要东西"：环境检测→AI API key→行情数据源→配置落盘→拉取数据→全链验证，每步确认后进入下一步；缺失项用合成演示数据兜底，绝不编造数据。当用户（新部署场景）说"部署/安装/接入数据/配置 API key/初始化系统/一键部署"时使用。
 whenToUse: 开源包新用户的初始化与部署；用户要求接入 AI API、配置数据源、跑通全链验证；或"按照一键部署引导走"。
 metadata:
   version: v1.0
   created: 2026-08-16
-  scope: 开源包 deepseek-harness-quant（用户侧部署环境，路径以包根目录为基准）
+  scope: 开源包 DSHQuant（DeepSeek HARNESS Quant，用户侧部署环境，路径以包根目录为基准）
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '07'
+    subcategory: 07.devops
+    workflow:
+      primary_stage: orchestration
+      workflow_stages:
+      - orchestration
+    interface:
+      mode: hybrid
+      entrypoints:
+      - kind: script
+        path: 启动.cmd
+      - kind: doc
+        path: assets/skills/one-click-deploy/SKILL.md
+    summary_zh: 一键部署与启动：环境体检、依赖修复、计划任务安装与 Deck/Harness 拉起。
+    status: active
+    license: Apache-2.0（本仓）
 ---
 
 # 一键部署向导（v1.0）

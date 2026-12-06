@@ -11,8 +11,16 @@ import sys
 from collections import defaultdict
 from pathlib import Path
 
-BASE = Path(r".")
+BASE = Path(__file__).resolve().parent.parent   # 项目根（不再依赖 CWD，BRIEF2 §4）
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+sys.path.insert(0, str(BASE))                   # ★让 data.ro_connect 可导入（脚本目录 ≠ 仓库根）
+
+# ★2026-10-04 D1/B1【BLOCKER】：只读连接统一走 data/ro_connect.py::connect_ro（唯一判据来源，
+#   守卫 ro_connect.py:71）：`-wal`/`-journal` 非空或库文件头第 18/19 字节=2 ⇒ 拒绝 immutable、
+#   回落 mode=ro。理由：`immutable=1` **完全不读 `-wal`** ⇒ bars.db 有未 checkpoint 的 WAL 时
+#   **静默少读已提交行**（受控实验 1000+500 行只读到 1000 行且不报错；证据 fixes_D.md §D1）——
+#   归因算的是"下一交易日全市场收益中位"，少读最新交易日的行会直接改结论。
+from data.ro_connect import connect_ro
 
 
 def latest(pat, sub):
@@ -42,7 +50,7 @@ for e in entries:
 print(f"有 T+1 记录: {len(recs)}")
 
 # 市场 T+1 中位数（每入池日 → 次日全市场收益中位，与 pitch_review 同口径）
-con = sqlite3.connect("file:data/cache/bars.db?mode=ro&immutable=1", uri=True)
+con = connect_ro("data/cache/bars.db", timeout=5)   # ★D1/B1：见文件头（相对字面量口径不变）
 mkt = {}
 for r in recs:
     d0, d1 = r["d0"], ""

@@ -37,8 +37,44 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-QD_DB = r"data\cache\finance_quality.db"
-FIN_DB = r"data\cache\finance.db"
+# ★2026-09-13 数据目录动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data\cache\..."：子进程工作目录非仓库根时会连错库/静默建空库。
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+QD_DB = str(_CACHE_DIR / "finance_quality.db")
+FIN_DB = str(_CACHE_DIR / "finance.db")
+
+
+def norm6(code) -> str:
+    """代码归一为无后缀 6 位：'600519.SH' / 'sh.600519' / '600519' → '600519'。
+
+    ★2026-09-13 修复：本机 finance_quality.db 的 quality.code 为无后缀 6 位（'000001'），
+      而策略侧（scan/pitch）传的是 '000001.SZ' 带后缀格式 → 原实现 dict 命中恒失败，
+      全市场风控恒为 NO_DATA（BLOCK/WATCH 一票否决形同虚设，Pitch 卡片无风控）。"""
+    s = str(code or "").strip().upper()
+    for pre in ("SH.", "SZ.", "BJ."):
+        if s.startswith(pre):
+            s = s[3:]
+    return s.split(".")[0]
+
+
+def to_ratio(v):
+    """百分数 → 比率：|v|>1.5 视为百分数口径则 /100，否则原样返回。
+
+    ★2026-09-13 修复：RED_FLAGS 阈值按比率定义（负债率 0.70 / 毛利率 0.95），
+      但本机 quality 表实测为百分数口径（负债率中位 42.99、毛利率中位 27.96）
+      → 原实现 ①负债率 >0.70 恒成立（人人红旗）②_check_row 的 dirty_data 守卫
+      abs(gp)>1.0 把几乎所有股票打成 NO_DATA。此处统一归一到比率口径。
+      current_ratio / cfo_to_np 是倍率，不参与归一。
+    ★R676：**判据唯一来源**改为 `data.finance_units.as_ratio(v, sanity=None)` ——
+      本函数原有一份"|v|>1.5 就 /100"的实现，与 `finance_units.as_ratio` 是**同一条判据的两份代码**
+      （阈值各自硬编码；哪天一处改成 1.0/2.0 就会静默分歧）。`sanity=None` 表示**不做**脏值封顶，
+      与旧实现等价（保留全部脏值给上层的 dirty_data 守卫去判）。
+    """
+    from data.finance_units import as_ratio
+    return as_ratio(v, sanity=None)
+
+
 OUT = BASE / "logs" / "stock_risk_map_v2.json"   # v2（接入 Beneish 完整版 2026-08-09；v1 文件被外包占用锁）
 # ★2026-08-11 写保护免疫：固定名多次写被锁（实测 scan_all PermissionError）→ 每次写时间戳文件；
 #   读取端（deck_server /api/risk glob、portfolio._risk_map）取最新；固定名仅首写兼容
@@ -72,22 +108,27 @@ def _conn_qd():
 
 def latest_period(con) -> str:
     """取"最新且覆盖≥1000 只"的报告期（2026-08-09 修复：原逻辑在最新期<1000 时
-    回退到"覆盖最全期"=2024-06-30，但 2026-03-31 已覆盖 1767 只 → 直接取最新覆盖期，时效性+2 年）"""
+    回退到"覆盖最全期"=2024-06-30，但 2026-03-31 已覆盖 1767 只 → 直接取最新覆盖期，时效性+2 年）
+    ★2026-09-13：上界由硬编码 '2026-07-01' 改为动态「当季起点」（跨季度无需改代码）。"""
+    _t = datetime.now()
+    _cur_q = f"{_t.year}-{((_t.month - 1) // 3) * 3 + 1:02d}-01"
     r = con.execute(
-        "SELECT period FROM quality WHERE period < '2026-07-01' "
-        "GROUP BY period HAVING COUNT(*) >= 1000 ORDER BY period DESC LIMIT 1").fetchone()
+        "SELECT period FROM quality WHERE period < ? "
+        "GROUP BY period HAVING COUNT(*) >= 1000 ORDER BY period DESC LIMIT 1", (_cur_q,)).fetchone()
     if r:
         return r[0]
     r = con.execute(
-        "SELECT period, COUNT(*) c FROM quality WHERE period < '2026-07-01' "
-        "GROUP BY period ORDER BY c DESC LIMIT 1").fetchone()
+        "SELECT period, COUNT(*) c FROM quality WHERE period < ? "
+        "GROUP BY period ORDER BY c DESC LIMIT 1", (_cur_q,)).fetchone()
     return r[0] if r else None
 
 
 def _check_row(code: str, period: str, roe, gp, cr, liab, cfo, m_level: str = None) -> dict:
     """单行数据 → 风控结果（无 IO，供批量与单只共用）
     m_level: Beneish M-Score 等级（HIGH/WATCH/LOW/None），R6 红旗输入
+    ★2026-09-13：先做百分数→比率归一（见 to_ratio），使阈值与实测数据口径一致。
     """
+    gp, liab = to_ratio(gp), to_ratio(liab)
     if liab is not None and liab > 1.5 or (gp is not None and abs(gp) > 1.0):
         return {"code": code, "score": None, "level": "NO_DATA",
                 "flags": [{"id": "dirty_data", "desc": "质量数据口径异常（待主服务器恢复重拉）",
@@ -125,13 +166,14 @@ def _check_row(code: str, period: str, roe, gp, cr, liab, cfo, m_level: str = No
 
 
 def check_one(code: str) -> dict:
-    """单只股票风控检查 → {code, score, level, flags[], period}"""
+    """单只股票风控检查 → {code, score, level, flags[], period}
+    ★2026-09-13：quality.code 为无后缀 6 位，此处 norm6 归一后查询（否则带后缀入参恒空）"""
     con = _conn_qd()
     period = latest_period(con)
     row = con.execute(
         "SELECT roe_avg, gp_margin, current_ratio, liability_to_asset, cfo_to_np "
         "FROM quality WHERE code=? AND period=?",
-        (code, period)).fetchone()
+        (norm6(code), period)).fetchone()
     con.close()
     if not row:
         return {"code": code, "score": None, "level": "NO_DATA",
@@ -139,9 +181,11 @@ def check_one(code: str) -> dict:
                 "period": period}
     # R6：Beneish M-Score（★2026-08-09 升级：优先完整版 beneish_full（本地三表 8 指标），
     #   失败/无数据时回落降级版 risk.beneish；两者均无 → None 跳过 R6）
+    #   ★修复：beneish_full 的入口函数是 compute_full()（该模块无 check_one），
+    #   原 import check_one 必然 ImportError 并被下方 except 吞掉 → 完整版从未生效，永远走降级版。
     m_level = None
     try:
-        from risk.beneish_full import check_one as beneish_full_check
+        from risk.beneish_full import compute_full as beneish_full_check
         br = beneish_full_check(code)
         m_level = br.get("level") if br and br.get("m_score") is not None else None
     except Exception:

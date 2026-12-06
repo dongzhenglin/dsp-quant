@@ -32,7 +32,9 @@ def parse_num(x):
         except ValueError:
             return None
     mul = 1.0
-    if s.endswith("亿"):
+    if s.endswith("万亿"):          # ★R672：`"1.5万亿"` 这种复合单位（否则会被当成"亿"再解析 → None）
+        mul, s = 1e12, s[:-2]
+    elif s.endswith("亿"):
         mul, s = 1e8, s[:-1]
     elif s.endswith("万"):
         mul, s = 1e4, s[:-1]
@@ -42,6 +44,38 @@ def parse_num(x):
         return None
 
 
+def parse_amount(x):
+    """★R672：金额解析 → `(数值, 是否有单位后缀)`。
+
+    · 有单位后缀（`亿`/`万`）⇒ `parse_num` 已换成分**元**（确定性），第二项 True；
+    · 裸数字 ⇒ 单位未知，第二项 False（由 `to_yi` 按量级兜底）。
+    """
+    if x is None or isinstance(x, bool):
+        return (None, False)
+    s = str(x).strip()
+    had = s.endswith("亿") or s.endswith("万")
+    return (parse_num(x), had)
+
+
+def to_yi(value, has_unit):
+    """把 `parse_num` 的结果统一成**亿**（★R672 修的中心）。
+
+    ★旧实现的 bug（实测 2026-11-27）：`v/1e8 if abs(v) > 1e7 else v` ——
+      把 `[1e4, 1e7)` 区间的**元**当成了"亿"。样本：002776 的 2026-06-30 营业总收入
+      原始值 `"990.64万"` ⇒ 9,906,400 **元** ⇒ 未除 1e8 ⇒ 入库成 **9,906,400 亿**（错 1e8 倍）。
+      全表由此产生 56 行量纲级脏值（负营收也同理）。
+    ★新规则：
+      · **有单位后缀 ⇒ 一定是元 ⇒ 一律 ÷1e8**（不看量级）；
+      · 裸数字 ⇒ `|v| >= 1e4` 视为元（÷1e8），否则视为亿（保留）。
+        （裸数字本身就是"单位未知"的兜底；akshare 的财务摘要在这些列上基本都带单位。）
+    """
+    if value is None:
+        return None
+    if has_unit:
+        return value / 1e8
+    return value / 1e8 if abs(value) >= 1e4 else value
+
+
 def quarter_month(period):
     """报告期 'YYYY-MM-DD' → (year, month)；失败返回 None"""
     try:
@@ -49,6 +83,44 @@ def quarter_month(period):
         return d.year, d.month
     except (ValueError, TypeError):
         return None
+
+
+def quarter_end_period(year, quarter):
+    """(2026, 2) → '2026-06-30'（该季度最后一天）；非法季度返回 None
+
+    ★R354：给「增量补拉」提供报告期字符串 —— 两个财报补拉通道（finance_report / quality）
+    都按「库里已到哪一期」决定要不要再拉，必须用同一种期次表示法。
+    """
+    try:
+        y, q = int(year), int(quarter)
+    except (TypeError, ValueError):
+        return None
+    if not 1 <= q <= 4:
+        return None
+    import calendar
+    m = q * 3
+    return "%04d-%02d-%02d" % (y, m, calendar.monthrange(y, m)[1])
+
+
+def expected_period(today=None, include_running=False):
+    """「今天应该已经披露到哪一期」
+
+    · 默认 include_running=False ⇒ 返回**最近一个已结束的季度**：2026-10-17 → '2026-09-30'
+      （Q4 在进行中，所以最近已结束的是 Q3；Q3 季报 10 月起陆续披露，早报的票已在库里）
+    · include_running=True ⇒ 装进行中的本季：2026-10-17 → '2026-12-31'（通常尚无数据，
+      只有季报预告/早报的票会进来 —— 用于「想连当期一起拉」的场景）
+
+    ★R354：这是 finance_report / quality 两个通道「增量 vs 全量」的判据。原实现每次全量
+    重拉（quality 5,898 票 × 6 季 ≈ 4~5 小时、finance_report 逐票 HTTP ≈ 40 分钟），
+    但库里历史早已齐备 —— 实测只有 704 票(quality) / 177 票(finance_report) 落后于期望期。
+    """
+    d = today or datetime.now().date()
+    curb = (d.month - 1) // 3 + 1
+    if include_running:
+        return quarter_end_period(d.year, curb)
+    if curb > 1:
+        return quarter_end_period(d.year, curb - 1)
+    return quarter_end_period(d.year - 1, 4)
 
 
 # ---------------- 核心计算 ----------------

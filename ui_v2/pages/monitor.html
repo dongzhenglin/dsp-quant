@@ -1,0 +1,580 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 盘中监控</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* ★2026-10-03 盘中监控页（monitor/）：操作计划多情景预案 + 全市场异动 + 预警流水
+     动态化：本页不含任何股票/类型/阈值硬编码——全部来自 /api/monitor/* 接口。 */
+  .mon-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:10px; }
+  .mon-chip { font-size:12px; padding:5px 11px; border-radius:20px; background:#16161a;
+    border:1px solid #2a2a30; color:var(--muted); }
+  .mon-chip b { color:#e4e4e7; font-weight:600; }
+  .mon-chip.ok b { color:#4ade80; } .mon-chip.bad b { color:#f87171; } .mon-chip.warn b { color:#fbbf24; }
+  .mon-kpis { display:grid; grid-template-columns:repeat(auto-fit, minmax(140px,1fr)); gap:12px; margin-top:12px; }
+  .mon-kpi { padding:12px 14px; border-radius:var(--r-md); background:#131316; border:1px solid #2a2a30; }
+  .mon-kpi .k { font-size:11px; color:var(--muted); }
+  .mon-kpi .v { font-size:20px; font-weight:800; margin-top:4px; font-variant-numeric:tabular-nums; }
+  .mon-table { width:100%; border-collapse:collapse; font-size:12px; }
+  .mon-table th { text-align:left; padding:7px 8px; color:var(--muted); font-weight:600;
+    border-bottom:1px solid #2a2a30; white-space:nowrap; }
+  .mon-table td { padding:7px 8px; border-bottom:1px solid rgba(255,255,255,.05);
+    font-variant-numeric:tabular-nums; vertical-align:top; }
+  .mon-table tr:hover td { background:rgba(94,106,210,.06); }
+  .mon-scroll { max-height:520px; overflow:auto; }
+  /* ★2026-11-29 涨红跌绿（A股惯例，与门户/持仓/市场页一致）：原 up=绿、down=红 反了 */
+  .tag-up { color:var(--red); } .tag-down { color:var(--green); } .tag-flat { color:#a1a1aa; }
+  .btn { font-size:12px; padding:5px 11px; border-radius:7px; cursor:pointer; border:1px solid #3a3a44;
+    background:#1c1c22; color:#d4d4d8; }
+  .btn:hover { background:#26262e; }
+  .btn-primary { background:#4b56b8; border-color:#5e6ad2; color:#fff; }
+  .btn-primary:hover { background:#5e6ad2; }
+  .btn-danger { border-color:#7f1d1d; color:#fca5a5; }
+  .btn-sm { padding:3px 8px; font-size:11px; }
+  .sw { position:relative; display:inline-block; width:38px; height:20px; vertical-align:middle; }
+  .sw input { display:none; }
+  .sw i { position:absolute; inset:0; background:#33333c; border-radius:20px; transition:.2s; cursor:pointer; }
+  .sw i:before { content:''; position:absolute; width:14px; height:14px; left:3px; top:3px;
+    background:#a1a1aa; border-radius:50%; transition:.2s; }
+  .sw input:checked + i { background:#3f7d4f; }
+  .sw input:checked + i:before { transform:translateX(18px); background:#eafff1; }
+  .mon-form { display:grid; grid-template-columns:repeat(auto-fit, minmax(150px,1fr)); gap:10px; margin-top:8px; }
+  .mon-form label { display:block; font-size:11px; color:var(--muted); margin-bottom:3px; }
+  .mon-form input, .mon-form select, .mon-form textarea { width:100%; background:#0f0f12; color:#e4e4e7;
+    border:1px solid #2a2a30; border-radius:7px; padding:6px 8px; font-size:12px; font-family:inherit; }
+  .mon-form textarea { min-height:170px; font-family:ui-monospace,Consolas,monospace; line-height:1.5; }
+  .mon-full { grid-column:1 / -1; }
+  .mon-note { font-size:11px; color:var(--muted); line-height:1.7; margin-top:6px; }
+  .mon-plan { border:1px solid #2a2a30; border-radius:var(--r-md); padding:11px 13px; margin-top:9px;
+    background:#131316; }
+  .mon-plan .hd { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+  .mon-plan .nm { font-weight:700; color:#f4f4f5; font-size:13px; }
+  .mon-plan .cd { font-size:11px; color:var(--muted); font-variant-numeric:tabular-nums; }
+  .mon-plan .sc { margin-top:8px; padding:8px 10px; border-radius:8px; background:#0f0f12;
+    border:1px solid #26262e; font-size:12px; }
+  .mon-plan .sc .t { font-weight:600; color:#c7d2fe; }
+  .mon-plan .sc .kv { color:var(--muted); margin-top:3px; font-variant-numeric:tabular-nums; }
+  .mon-plan .sc.best { border-color:#3f7d4f; }
+  .mon-msg { font-size:12px; margin-top:8px; padding:7px 10px; border-radius:7px; display:none; }
+  .mon-msg.ok { display:block; background:rgba(74,222,128,.08); color:#86efac; border:1px solid rgba(74,222,128,.3); }
+  .mon-msg.err { display:block; background:rgba(248,113,113,.08); color:#fca5a5; border:1px solid rgba(248,113,113,.3); }
+</style>
+</head>
+<body style="background:var(--bg);margin:0">
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h"><span class="bar"></span><h1>盘中监控</h1>
+    <span class="sub">操作计划多情景预案 · 全市场异动 · 预警推送</span></div>
+  <div class="mini" style="opacity:.7">数据源：东财异动（push2ex）· 腾讯/新浪快照 · 交易日历。
+    预警通道见 config/notify.yaml；阈值见 config/monitor.yaml。本页只陈述触发事实，不构成买卖建议。</div>
+
+  <div class="mon-bar" id="mon-bar"><span class="mon-chip">加载中…</span></div>
+  <div class="mon-kpis" id="mon-kpis"></div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <h2> 操作计划（多情景预案） <span class="tag">T+1 分支写清楚</span></h2>
+    <div class="mon-bar">
+      <button class="btn btn-primary" id="btn-gen">从最新决策卡片生成预案</button>
+      <button class="btn" id="btn-new">新建计划（JSON）</button>
+      <button class="btn" id="btn-reload">刷新</button>
+      <label class="mon-chip" style="cursor:pointer">
+        <input type="checkbox" id="chk-active"> 只看今日生效
+      </label>
+    </div>
+    <div class="mon-msg" id="mon-msg"></div>
+
+    <div id="mon-editor" style="display:none;margin-top:10px">
+      <div class="mon-form" id="mon-form"></div>
+      <div class="mon-bar" style="margin-top:8px">
+        <button class="btn btn-primary" id="btn-save">保存</button>
+        <button class="btn" id="btn-cancel">取消</button>
+        <span class="mon-note" id="edit-hint" style="margin:0"></span>
+      </div>
+    </div>
+
+    <div id="mon-plans" style="margin-top:10px">加载中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <h2> 涨停梯队与情绪结构 <span class="tag">本地 limit_pool.db 重算</span></h2>
+    <div class="mini" style="color:var(--muted)">连板梯队 / 晋级率 / 炸板率 / 封板时段，全部由本地四池
+      （涨停·炸板·跌停·昨涨停，东财 push2ex）确定性重算；★晋级率分母用<b>前一日涨停池</b>——
+      上游「昨日涨停池」不带连板数（lbc 恒为 0），拿它做分母会得到恒 0 的假结论。</div>
+    <div class="mon-bar">
+      <span class="mon-chip" id="ld-date">数据日 —</span>
+      <select class="btn" id="ld-pick"></select>
+      <span class="mon-chip" id="ld-kpi">—</span>
+    </div>
+    <div class="mon-kpis" id="ld-tiers"></div>
+    <div class="mon-scroll" style="margin-top:10px"><div id="ld-body">加载中…</div></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <h2> 全市场异动 <span class="tag">东财 push2ex</span></h2>
+    <div class="mini" style="color:var(--muted)">只展示已入库的异动事件；「关注」列标记该标的是否在关注集（持仓 / 最新候选 / 当日计划）内。</div>
+    <div class="mon-bar">
+      <span class="mon-chip" id="chg-date">数据日 —</span>
+      <select class="btn" id="chg-type"><option value="">全部类型</option></select>
+      <input class="btn" id="chg-codes" placeholder="只看这些代码（逗号分隔）" style="min-width:210px">
+      <button class="btn" id="btn-chg-refresh">手动抓一轮（dry-run）</button>
+    </div>
+    <div class="mon-scroll" style="margin-top:8px"><div id="mon-changes">加载中…</div></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <h2> 预警流水 <span class="tag">含被抑制的记录</span></h2>
+    <div class="mini" style="color:var(--muted)">「抑制」= 命中条件但因冷却/当日已发/价格仍在区间内而未重复推送 —— 留证以便回答"为什么没响"。</div>
+    <div class="mon-bar">
+      <select class="btn" id="alt-decision">
+        <option value="sent">只看已发出</option><option value="all">全部（含抑制）</option>
+        <option value="suppressed">只看抑制</option>
+      </select>
+      <button class="btn" id="btn-alt">刷新</button>
+    </div>
+    <div class="mon-scroll" style="margin-top:8px"><div id="mon-alerts">加载中…</div></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <h2> 推送通道</h2>
+    <div id="mon-notify">加载中…</div>
+    <div class="mon-note">填好 config/notify.yaml 的 webhook 后点下方按钮测试（默认 dry-run，不会真的发出去）。</div>
+    <div class="mon-bar">
+      <select class="btn" id="nt-channel"></select>
+      <button class="btn" id="btn-nt-dry">测试（dry-run）</button>
+      <button class="btn btn-danger" id="btn-nt-real">真实发送测试</button>
+    </div>
+    <div class="mon-msg" id="nt-msg"></div>
+  </div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script>
+(function () { LW.sidebar.render('sidebar', { active: 'monitor' }); })();
+
+(function () {
+  'use strict';
+  var OVERVIEW = null, PLANS = null;
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+  }
+  function msg(id, text, cls) {
+    var el = document.getElementById(id);
+    if (!el) return;
+    el.className = 'mon-msg ' + (cls || '');
+    el.textContent = text || '';
+    if (!text) el.className = 'mon-msg';
+  }
+  function num(x, d) { return (x === null || x === undefined || x === '') ? '—' : Number(x).toFixed(d === undefined ? 2 : d); }
+  function pct(x) { return (x === null || x === undefined) ? '—' : (Number(x) >= 0 ? '+' : '') + Number(x).toFixed(2) + '%'; }
+
+  // ── 顶部状态 ───────────────────────────────────────────────
+  function renderBar() {
+    var o = OVERVIEW || {}, s = o.stats || {}, n = o.notify || {};
+    var chans = (n.channels || []).filter(function (c) { return c.effective; }).map(function (c) { return c.channel; });
+    var cfg = o.config || {};
+    var ce = cfg.load_error;
+    var html = '';
+    html += '<span class="mon-chip">监控库 <b>' + esc((s.db || '').split('\\').pop()) + '</b></span>';
+    html += '<span class="mon-chip' + (chans.length ? ' ok' : ' warn') + '">生效推送通道 <b>' +
+            (chans.length ? esc(chans.join(' / ')) : '仅 console（未配 webhook）') + '</b></span>';
+    html += '<span class="mon-chip">异动最新数据日 <b>' + esc(s.changes_latest_date || '—') + '</b></span>';
+    html += '<span class="mon-chip">配置 <b>' + esc((cfg.path || '').split('\\').pop()) + '</b>' +
+            (ce ? '（解析失败，已回退缺省）' : '') + '</span>';
+    document.getElementById('mon-bar').innerHTML = html;
+
+    var kp = [
+      ['开启预警的计划', s.plans_alert_on], ['计划总数', s.plans],
+      ['已发出预警', s.alerts_sent], ['被抑制', s.alerts_suppressed],
+      ['异动事件', s.changes]
+    ];
+    document.getElementById('mon-kpis').innerHTML = kp.map(function (k) {
+      return '<div class="mon-kpi"><div class="k">' + k[0] + '</div><div class="v">' +
+             esc(k[1] === undefined ? '—' : k[1]) + '</div></div>';
+    }).join('');
+  }
+
+  function renderSession() {
+    LW.api.get('/api/monitor/session').then(function (d) {
+      var st = d.session || {}, el = document.getElementById('mon-bar');
+      var phase = { pre: '盘前', auction: '集合竞价', am: '上午盘', noon: '午间休市', pm: '下午盘', closed: '休市' }[st.phase] || st.phase;
+      var ok = d.effective_trading;
+      var chip = document.createElement('span');
+      chip.className = 'mon-chip ' + (ok ? 'ok' : 'bad');
+      chip.innerHTML = '当前 <b>' + esc(phase) + '</b> · 今日' + (ok ? '开市' : '休市') +
+        ' · ' + esc((d.quote_confirm || {}).evidence || '');
+      el.insertBefore(chip, el.firstChild);
+    }).catch(function () {});
+  }
+
+  // ── 计划 ───────────────────────────────────────────────────
+  function renderPlans(d) {
+    PLANS = d;
+    var rows = d.plans || [];
+    var box = document.getElementById('mon-plans');
+    if (!rows.length) {
+      box.innerHTML = '<div class="mon-note">暂无计划。可点「从最新决策卡片生成预案」。' +
+        '注意：生成的计划默认<b>不开预警</b>，确认后再打开开关。</div>';
+      return;
+    }
+    box.innerHTML = rows.map(function (p) {
+      var scs = (p.scenarios || []).map(function (s) {
+        return '<div class="sc' + (s.is_best ? ' best' : '') + '">' +
+          '<div class="t">' + esc(s.title || '') + (s.is_best ? ' ★最优' : '') + '</div>' +
+          '<div class="kv">条件：' + esc(s.condition || '—') + '</div>' +
+          '<div class="kv">动作：' + esc(s.action || '—') + '　仓位：' + esc(s.position || '—') + '</div>' +
+          '<div class="kv">触发区间：' + num(s.trigger_price_min) + ' ~ ' + num(s.trigger_price_max) +
+          '　止损：' + num(s.stop_loss_price_num) +
+          '　目标1：' + num(s.target1_min) + '　目标2：' + num(s.target2_min) + '</div>' +
+          (s.stop_loss_price ? '<div class="kv">止损规则：' + esc(s.stop_loss_price) + '</div>' : '') +
+          '</div>';
+      }).join('');
+      return '<div class="mon-plan" data-id="' + p.id + '">' +
+        '<div class="hd">' +
+          '<span class="nm">' + esc(p.name || p.code) + '</span>' +
+          '<span class="cd">' + esc(p.code) + '　计划日 ' + esc(p.plan_date) +
+            (p.plan_end_date ? (' ~ ' + esc(p.plan_end_date)) : '') + '</span>' +
+          '<span class="cd">[' + esc(p.status) + ']　来源 ' + esc(p.source || '—') + '</span>' +
+          '<span style="margin-left:auto"></span>' +
+          '<label class="sw" title="盘中预警开关"><input type="checkbox" class="sw-alert"' +
+            (p.enable_alert ? ' checked' : '') + '><i></i></label>' +
+          '<button class="btn btn-sm act-edit">编辑</button>' +
+          '<button class="btn btn-sm btn-danger act-del">删除</button>' +
+        '</div>' +
+        (p.summary ? '<div class="mon-note">' + esc(p.summary) + '</div>' : '') +
+        (p.overall_judgment ? '<div class="mon-note">判断：' + esc(p.overall_judgment) + '</div>' : '') +
+        scs + '</div>';
+    }).join('');
+
+    Array.prototype.forEach.call(box.querySelectorAll('.mon-plan'), function (el) {
+      var id = parseInt(el.getAttribute('data-id'), 10);
+      el.querySelector('.sw-alert').addEventListener('change', function (e) {
+        LW.api.post('/api/monitor/plan_alert', { id: id, enable: e.target.checked }).then(function () {
+          msg('mon-msg', '计划 #' + id + ' 预警已' + (e.target.checked ? '开启' : '关闭'), 'ok');
+          reload();
+        }).catch(function (err) { msg('mon-msg', '操作失败：' + err.message, 'err'); });
+      });
+      el.querySelector('.act-del').addEventListener('click', function () {
+        if (!window.confirm('删除计划 #' + id + '？该操作不可撤销。')) return;
+        LW.api.post('/api/monitor/plan_delete', { id: id }).then(function () { reload(); });
+      });
+      el.querySelector('.act-edit').addEventListener('click', function () {
+        var p = (PLANS.plans || []).filter(function (x) { return x.id === id; })[0];
+        openEditor(p);
+      });
+    });
+  }
+
+  function loadPlans() {
+    var q = document.getElementById('chk-active').checked ? '?active_on=' + today() : '';
+    return LW.api.get('/api/monitor/plans' + q, { bypass: true }).then(function (d) {
+      renderPlans(d);
+      return d;
+    });
+  }
+
+  function today() {
+    var d = new Date(), m = ('0' + (d.getMonth() + 1)).slice(-2), dd = ('0' + d.getDate()).slice(-2);
+    return d.getFullYear() + '-' + m + '-' + dd;
+  }
+
+  // ── 编辑器（JSON 直编，字段契约由接口下发） ─────────────────
+  function openEditor(plan) {
+    var tpl = (PLANS && PLANS.template) || {};
+    var obj = plan ? JSON.parse(JSON.stringify(plan)) : JSON.parse(JSON.stringify(tpl));
+    var form = document.getElementById('mon-form');
+    form.innerHTML =
+      '<div><label>代码</label><input id="f-code" value="' + esc(obj.code || '') + '"></div>' +
+      '<div><label>名称</label><input id="f-name" value="' + esc(obj.name || '') + '"></div>' +
+      '<div><label>计划开始日 (YYYY-MM-DD)</label><input id="f-date" value="' + esc(obj.plan_date || today()) + '"></div>' +
+      '<div><label>计划结束日（空=仅当日）</label><input id="f-end" value="' + esc(obj.plan_end_date || '') + '"></div>' +
+      '<div><label>状态</label><select id="f-status">' + ((PLANS.statuses || []).map(function (s) {
+        return '<option value="' + s + '"' + (obj.status === s ? ' selected' : '') + '>' + s + '</option>';
+      }).join('')) + '</select></div>' +
+      '<div><label>盘中预警</label><select id="f-alert"><option value="0"' + (!obj.enable_alert ? ' selected' : '') +
+        '>关闭</option><option value="1"' + (obj.enable_alert ? ' selected' : '') + '>开启</option></select></div>' +
+      '<div class="mon-full"><label>推送通道（逗号分隔，留空=用 notify.yaml 默认）</label><input id="f-ch" value="' +
+        esc((obj.notify_channels || []).join(',')) + '"></div>' +
+      '<div class="mon-full"><label>情景 scenarios（JSON 数组；触发/止损/目标的价格字段 0 表示不监控）</label>' +
+        '<textarea id="f-json">' + esc(JSON.stringify(obj.scenarios || [], null, 1)) + '</textarea></div>' +
+      '<div class="mon-full"><label>操作纪律 discipline（JSON 数组）</label>' +
+        '<textarea id="f-disc" style="min-height:80px">' + esc(JSON.stringify(obj.discipline || [], null, 1)) + '</textarea></div>' +
+      '<div class="mon-full"><label>一句话总结</label><input id="f-sum" value="' + esc(obj.summary || '') + '"></div>' +
+      '<div class="mon-full"><label>总体判断</label><input id="f-judge" value="' + esc(obj.overall_judgment || '') + '"></div>' +
+      '<div class="mon-full"><label>风险提示</label><input id="f-risk" value="' + esc(obj.risk_warning || '') + '"></div>';
+    document.getElementById('edit-hint').textContent = plan
+      ? ('编辑计划 #' + plan.id + '（保存后生效）')
+      : '新建计划（保存后写入 monitor.db，默认不开启预警）';
+    document.getElementById('mon-editor').style.display = 'block';
+    document.getElementById('mon-editor').setAttribute('data-id', plan ? plan.id : '');
+    try { document.getElementById('mon-editor').scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {}
+  }
+
+  function saveEditor() {
+    var id = document.getElementById('mon-editor').getAttribute('data-id');
+    var body = {
+      plan_date: document.getElementById('f-date').value.trim(),
+      plan_end_date: document.getElementById('f-end').value.trim(),
+      code: document.getElementById('f-code').value.trim(),
+      name: document.getElementById('f-name').value.trim(),
+      status: document.getElementById('f-status').value,
+      enable_alert: document.getElementById('f-alert').value === '1',
+      notify_channels: document.getElementById('f-ch').value.split(',').map(function (s) { return s.trim(); })
+        .filter(Boolean),
+      summary: document.getElementById('f-sum').value,
+      overall_judgment: document.getElementById('f-judge').value,
+      risk_warning: document.getElementById('f-risk').value,
+      source: 'manual'
+    };
+    if (id) body.id = parseInt(id, 10);
+    try {
+      body.scenarios = JSON.parse(document.getElementById('f-json').value || '[]');
+      body.discipline = JSON.parse(document.getElementById('f-disc').value || '[]');
+    } catch (e) {
+      msg('mon-msg', 'JSON 解析失败：' + e.message, 'err');
+      return;
+    }
+    LW.api.post('/api/monitor/plan_save', { plan: body }).then(function (r) {
+      msg('mon-msg', '保存成功（id=' + r.id + '，' + r.action + '）', 'ok');
+      document.getElementById('mon-editor').style.display = 'none';
+      reload();
+    }).catch(function (err) { msg('mon-msg', '保存失败：' + err.message, 'err'); });
+  }
+
+  // ── 涨停梯队 ───────────────────────────────────────────────
+  function loadLadder(date) {
+    var url = '/api/monitor/ladder' + (date ? ('?date=' + encodeURIComponent(date)) : '');
+    LW.api.get(url, { bypass: !!date }).then(function (d) {
+      if (!d.ok) {
+        document.getElementById('ld-body').innerHTML =
+          '<div class="mon-note">' + esc(d.error || '无数据') +
+          (d.available ? ('（可用区间 ' + esc(d.available.first) + ' ~ ' + esc(d.available.last) + '）') : '') +
+          '</div>';
+        return;
+      }
+      document.getElementById('ld-date').textContent = '数据日 ' + d.date + '（上一交易日 ' + d.prev_date + '）';
+      var k = d.kpi;
+      document.getElementById('ld-kpi').innerHTML = '涨停 <b>' + k.zt + '</b>　炸板 <b>' + k.zb +
+        '</b>（率 ' + (k.break_rate === null ? '—' : (k.break_rate * 100).toFixed(1) + '%') + '）　跌停 <b>' +
+        k.dt + '</b>　最高 <b>' + k.max_lbc + '板</b>';
+      document.getElementById('ld-tiers').innerHTML = (d.tiers || []).map(function (t) {
+        return '<div class="mon-kpi"><div class="k">' + esc(t.label) + '</div><div class="v">' + t.count +
+          ' 家</div><div class="k">封板资金 ' + (t.fund_sum / 1e8).toFixed(2) + ' 亿</div></div>';
+      }).join('');
+      var p = d.promotion || {};
+      var promoRows = (p.items || []).map(function (i) {
+        return '<tr><td>' + i.from_lbc + '板 → ' + i.to_lbc + '板</td><td>' + i.success + ' / ' +
+          i.prev_count + '</td><td>' + (i.rate === null ? '—' : (i.rate * 100).toFixed(1) + '%') + '</td></tr>';
+      }).join('');
+      var tierRows = (d.tiers || []).map(function (t) {
+        return '<tr><td>' + esc(t.label) + '</td><td>' + t.count + '</td><td>' +
+          (t.amount_sum / 1e8).toFixed(2) + ' 亿</td><td>' +
+          esc(t.members.map(function (m) { return m.name + '(' + m.code + ')'; }).join('、')) +
+          (t.members_total > t.members.length ? (' 等 ' + t.members_total + ' 家') : '') + '</td></tr>';
+      }).join('');
+      var cc = p.yzt_crosscheck || {};
+      document.getElementById('ld-body').innerHTML =
+        '<table class="mon-table"><thead><tr><th>梯队</th><th>家数</th><th>成交额</th><th>代表（按成交额）</th></tr></thead><tbody>' +
+        tierRows + '</tbody></table>' +
+        '<div class="mon-note"><b>晋级率</b>（来源：' + esc(p.source) + '）</div>' +
+        '<table class="mon-table"><thead><tr><th>晋级</th><th>成功/基数</th><th>晋级率</th></tr></thead><tbody>' +
+        promoRows + '<tr><td><b>全体昨涨停今日仍涨停</b></td><td>' + (p.overall || {}).still_limit_up +
+        ' / ' + (p.overall || {}).prev_count + '</td><td>' +
+        (((p.overall || {}).rate === null || (p.overall || {}).rate === undefined) ? '—' :
+          ((p.overall || {}).rate * 100).toFixed(1) + '%') + '</td></tr></tbody></table>' +
+        '<div class="mon-note">封板时段：' +
+        (d.seal_buckets || []).map(function (b) { return esc(b.bucket) + '=' + b.count; }).join('　') +
+        '　｜　行业：' + (d.top_industry || []).slice(0, 8).map(function (i) {
+          return esc(i.industry) + '=' + i.count; }).join('　') + '</div>' +
+        '<div class="mon-note">龙头：' + (d.leaders || []).map(function (l) {
+          return esc(l.name) + '(' + l.lbc + '板/' + esc(l.hybk || '') + ')'; }).join('　') + '</div>' +
+        (cc.yzt_today_count ? ('<div class="mon-note">上游交叉核对：昨日涨停池 ' + cc.yzt_today_count +
+          ' 只 vs 前一日涨停池 ' + cc.prev_zt_count + ' 只，交集 ' + cc.intersection +
+          '（两池本就不完全一致，差异已如实列出）</div>') : '');
+      // 日期选择器（接口下发可用区间，前端不硬编码）
+      var sel = document.getElementById('ld-pick');
+      if (!sel.options.length) {
+        var days = [], cur = new Date(d.coverage.last_date.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3'));
+        var first = d.coverage.first_date.replace(/(\d{4})(\d{2})(\d{2})/, '$1-$2-$3');
+        for (var i = 0; i < 60 && cur >= new Date(first); i++) {
+          var s = cur.getFullYear() + '-' + ('0' + (cur.getMonth() + 1)).slice(-2) + '-' + ('0' + cur.getDate()).slice(-2);
+          days.push(s); cur.setDate(cur.getDate() - 1);
+        }
+        sel.innerHTML = days.map(function (x) {
+          return '<option value="' + x.replace(/-/g, '') + '"' + (x.replace(/-/g, '') === d.date ? ' selected' : '') +
+            '>' + x + '</option>'; }).join('');
+      }
+    }).catch(function (err) {
+      document.getElementById('ld-body').innerHTML = '<div class="mon-note">加载失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  // ── 异动 ───────────────────────────────────────────────────
+  function loadChanges() {
+    var t = document.getElementById('chg-type').value;
+    var codes = document.getElementById('chg-codes').value.trim();
+    var q = [];
+    if (t) q.push('types=' + encodeURIComponent(t));
+    if (codes) q.push('codes=' + encodeURIComponent(codes));
+    q.push('limit=300');
+    LW.api.get('/api/monitor/changes?' + q.join('&'), { bypass: true }).then(function (d) {
+      document.getElementById('chg-date').textContent = '数据日 ' + (d.date || '—') +
+        '　共 ' + (d.n || 0) + ' 条';
+      var sel = document.getElementById('chg-type');
+      if (sel.options.length <= 1 && (d.types || []).length) {
+        sel.innerHTML = '<option value="">全部类型</option>' + d.types.map(function (x) {
+          return '<option value="' + x.code + '">' + esc(x.name) + '</option>'; }).join('');
+      }
+      var focus = ((d.focus || {}).codes) || [];
+      var rows = d.rows || [];
+      if (!rows.length) {
+        document.getElementById('mon-changes').innerHTML =
+          '<div class="mon-note">暂无记录（非交易时段正常；可点「手动抓一轮」）</div>';
+        return;
+      }
+      document.getElementById('mon-changes').innerHTML = '<table class="mon-table"><thead><tr>' +
+        '<th>时间</th><th>代码</th><th>名称</th><th>异动</th><th>价格</th><th>涨跌幅</th><th>金额(万)</th><th>关注</th>' +
+        '</tr></thead><tbody>' + rows.map(function (r) {
+          var dir = ((d.dir_map || {}).up || []).indexOf(r.change_type) >= 0 ? 'tag-up' :
+                    (((d.dir_map || {}).down || []).indexOf(r.change_type) >= 0 ? 'tag-down' : 'tag-flat');
+          return '<tr><td>' + esc(r.tm) + '</td><td>' + esc(r.code) + '</td><td>' + esc(r.name) + '</td>' +
+            '<td class="' + dir + '">' + esc(r.type_name) + '</td><td>' + num(r.price) + '</td>' +
+            '<td class="' + dir + '">' + pct(r.change_rate) + '</td>' +
+            '<td>' + (r.amount ? (Number(r.amount) / 1e4).toFixed(0) : '—') + '</td>' +
+            '<td>' + (focus.indexOf(r.code) >= 0 ? '★' : '') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }).catch(function (err) {
+      document.getElementById('mon-changes').innerHTML = '<div class="mon-note">加载失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  function loadAlerts() {
+    var dec = document.getElementById('alt-decision').value;
+    LW.api.get('/api/monitor/alerts?limit=200&decision=' + dec, { bypass: true }).then(function (d) {
+      var rows = d.alerts || [];
+      if (!rows.length) {
+        document.getElementById('mon-alerts').innerHTML = '<div class="mon-note">暂无预警记录</div>';
+        return;
+      }
+      document.getElementById('mon-alerts').innerHTML = '<table class="mon-table"><thead><tr>' +
+        '<th>时间</th><th>计划</th><th>代码</th><th>类型</th><th>判定</th><th>价格</th><th>说明</th><th>推送</th>' +
+        '</tr></thead><tbody>' + rows.map(function (r) {
+          return '<tr><td>' + esc(r.ts) + '</td><td>#' + r.plan_id + '</td><td>' + esc(r.code) + '</td>' +
+            '<td>' + esc(r.alert_type) + '</td><td>' + esc(r.decision) + '</td><td>' + num(r.price) + '</td>' +
+            '<td>' + esc(r.reason || '') + '</td><td>' + (r.push_ok ? 'OK' : '—') + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    }).catch(function (err) {
+      document.getElementById('mon-alerts').innerHTML = '<div class="mon-note">加载失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  // ── 推送通道 ───────────────────────────────────────────────
+  function loadNotify() {
+    LW.api.get('/api/monitor/notify', { bypass: true }).then(function (d) {
+      var sel = document.getElementById('nt-channel');
+      sel.innerHTML = (d.channels || []).map(function (c) {
+        return '<option value="' + c.channel + '">' + c.channel +
+          (c.effective ? '（生效）' : (c.configured ? '（已配未启）' : '（未配置）')) + '</option>';
+      }).join('');
+      document.getElementById('mon-notify').innerHTML = '<table class="mon-table"><thead><tr>' +
+        '<th>通道</th><th>启用</th><th>已配置</th><th>生效</th><th>目标（脱敏）</th></tr></thead><tbody>' +
+        (d.channels || []).map(function (c) {
+          return '<tr><td>' + esc(c.channel) + '</td><td>' + (c.enabled ? '是' : '否') + '</td><td>' +
+            (c.configured ? '是' : '否') + '</td><td>' + (c.effective ? '是' : '否') + '</td><td>' +
+            esc(c.target || '—') + '</td></tr>';
+        }).join('') + '</tbody></table>' +
+        '<div class="mon-note">配置来源：' + esc(d.source || '') + '（默认通道：' +
+        esc((d.default_channels || []).join(', ') || '—') + '）</div>';
+    }).catch(function (err) {
+      document.getElementById('mon-notify').innerHTML = '<div class="mon-note">加载失败：' + esc(err.message) + '</div>';
+    });
+  }
+
+  function testNotify(real) {
+    var ch = document.getElementById('nt-channel').value;
+    LW.api.post('/api/monitor/notify_test', {
+      channel: ch, dry_run: !real,
+      title: 'DSHQuant 监控测试', content: '来自 /monitor 页面的测试消息。'
+    }).then(function (r) {
+      msg('nt-msg', (real ? '真实发送' : 'dry-run') + '：成功 [' + (r.sent || []).join(',') +
+        '] 失败 [' + (r.failed || []).join(',') + '] 跳过 [' + (r.skipped || []).join(',') + ']',
+        (r.failed || []).length ? 'err' : 'ok');
+    }).catch(function (e) { msg('nt-msg', '失败：' + e.message, 'err'); });
+  }
+
+  // ── 生成预案 ───────────────────────────────────────────────
+  function genPlans() {
+    msg('mon-msg', '正在用最新决策卡片生成预案…', '');
+    LW.api.post('/api/monitor/plan_from_decisions', { write: false }).then(function (r) {
+      var lines = (r.plans || []).map(function (p) {
+        if (p.skipped) return '⚠ ' + p.code + ' 跳过：' + p.skipped;
+        return p.code + ' ' + p.name + '：' + (p.scenarios || []).length + ' 情景（' +
+          (p.scenarios || []).map(function (s) { return s.title; }).join(' / ') + '）';
+      });
+      if (!r.plans || !r.plans.length) { msg('mon-msg', '没有可生成的卡片', 'err'); return; }
+      var ok = window.confirm('来源：' + r.pitch_file + '\n决策日：' + r.pitch_date + '\n\n' +
+        lines.join('\n') + '\n\n是否写入这些计划？（写入后默认不开预警）');
+      if (!ok) { msg('mon-msg', '已取消（预览未落库）', ''); return; }
+      LW.api.post('/api/monitor/plan_from_decisions', { write: true, enable_alert: false }).then(function (r2) {
+        msg('mon-msg', '已写入 ' + (r2.written || []).length + ' 份计划：' +
+          (r2.written || []).map(function (w) { return '#' + w.id + ' ' + w.code; }).join(', '), 'ok');
+        reload();
+      });
+    }).catch(function (e) { msg('mon-msg', '生成失败：' + e.message, 'err'); });
+  }
+
+  function reload() {
+    LW.api.clear();
+    LW.api.get('/api/monitor/overview', { bypass: true }).then(function (d) { OVERVIEW = d; renderBar(); });
+    loadPlans();
+    loadChanges();
+  }
+
+  // ── 绑定 ───────────────────────────────────────────────────
+  document.getElementById('btn-reload').addEventListener('click', reload);
+  document.getElementById('chk-active').addEventListener('change', loadPlans);
+  document.getElementById('btn-new').addEventListener('click', function () { openEditor(null); });
+  document.getElementById('btn-save').addEventListener('click', saveEditor);
+  document.getElementById('btn-cancel').addEventListener('click', function () {
+    document.getElementById('mon-editor').style.display = 'none';
+  });
+  document.getElementById('btn-gen').addEventListener('click', genPlans);
+  document.getElementById('chg-type').addEventListener('change', loadChanges);
+  document.getElementById('ld-pick').addEventListener('change', function () {
+    loadLadder(this.value);
+  });
+  document.getElementById('btn-alt').addEventListener('click', loadAlerts);
+  document.getElementById('alt-decision').addEventListener('change', loadAlerts);
+  document.getElementById('btn-chg-refresh').addEventListener('click', function () {
+    msg('mon-msg', '正在抓取（dry-run，不会推送）…', '');
+    LW.api.post('/api/monitor/changes_refresh', { dry_run: true }).then(function (r) {
+      msg('mon-msg', '抓取完成：' + r.fetched + ' 条，入库 ' + (r.saved && r.saved.inserted) +
+        '，关注集命中 ' + r.focus_rows + '，数据日 ' + r.biz_date, 'ok');
+      loadChanges();
+    }).catch(function (e) { msg('mon-msg', '抓取失败：' + e.message, 'err'); });
+  });
+  document.getElementById('btn-nt-dry').addEventListener('click', function () { testNotify(false); });
+  document.getElementById('btn-nt-real').addEventListener('click', function () { testNotify(true); });
+
+  // 首屏
+  LW.api.get('/api/monitor/overview').then(function (d) { OVERVIEW = d; renderBar(); });
+  renderSession();
+  loadPlans();
+  loadChanges();
+  loadAlerts();
+  loadNotify();
+  loadLadder();
+  // 盘中每 60s 自动刷新异动与流水（休市时接口很快，代价可忽略）
+  LW.api.poll('/api/monitor/changes?limit=300', 60, function () { loadChanges(); });
+  LW.api.poll('/api/monitor/alerts?limit=200&decision=sent', 120, function () { loadAlerts(); });
+})();
+</script>
+</body>
+</html>

@@ -25,6 +25,24 @@ BASE = Path(__file__).resolve().parent.parent.parent
 #   trigger:   触发条件（lambda 函数，输入因子行 Series，输出 True/False）
 #   evidence:  证据链（CS 编号/研究报告）
 # ---------------------------------------------------------------
+# ---------------------------------------------------------------
+# 机会类型胜率基准（唯一真源 ★2026-09-13）
+#   来源：17 年滚动回测（2011-2026，188 期，6 个月持有）+ 2026-08-11 实证校准。
+#   为何集中：原本三处各写一套（scan.winrate_approx=17 年实证值、
+#   backtest_winrate.WIN_HARDCODED 与 sim_tracks._load_winrates=06-08 旧乐观值 reversal0.62/value0.65）
+#   → 同一类机会在实盘评分与回测/接口里得到不同概率分（回测结论与实盘不同源）。
+#   消费方：scan.winrate_approx / backtest_winrate / sim_tracks / deck_server 的 /api/winrates 兜底。
+#   注：若 logs/opportunity_winrates.json（真实滚动回测，样本 n≥30）存在，优先用它。
+# ---------------------------------------------------------------
+DEFAULT_WINRATES = {
+    "quality_gap": 0.704, "value": 0.625, "revalue": 0.536,
+    "pv_consensus": 0.533, "event": 0.515, "breakout": 0.455,
+    "reversal": 0.39,        # 17 年负期望 → 概率分低 → 评分自然低于门槛（宁缺毋滥）
+}
+DEFAULT_WINRATES_FALLBACK = 0.50      # 未登记类型兜底
+DEFAULT_WINRATES_NOTE = ("17 年滚动回测（2011-2026 / 188 期 / 6 月持有）实证胜率"
+                         "；真实回测文件 logs/opportunity_winrates.json 存在且 n≥30 时优先。")
+
 OPPORTUNITY_TYPES = {
     "reversal": {
         "name": "反转",

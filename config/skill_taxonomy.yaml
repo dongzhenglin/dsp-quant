@@ -1,0 +1,122 @@
+# 技能与 Agent 生态目录（taxonomy）—— ★R711 参照 github.com/quantskills/quantskills 的
+# 「契约优先 + 仓库声明 + Registry 生成」单向模型落地到本仓。
+#
+# 定位：本文件只定义**分类学与治理规则**（会变的东西）；每个技能/Agent 的**事实**写在
+#       它自己的根声明里（`assets/skills/<name>/SKILL.md` 的 `metadata.dshQuant` 块 /
+#       `harness/home/.agent-presets/<name>/preset.yml` 的 `dshQuant` 块）；
+#       `scripts/build_skill_registry.py` 只做**扫描 → 校验 → 规范化 → 生成快照**，禁止人工修补生成物。
+#
+# 五段主视图（业主口径）：数据 → 因子研究 → 回测验证 → 风险监控 → 交易自动化（+ 研究与治理）。
+#   ★视图是**交叉标签**，不是第二套分类：每个资产仍只有一个 category/subcategory。
+#
+# 改本文件 = 改分类学 ⇒ 必须重新生成快照并跑守卫：
+#   .venv\Scripts\python.exe -X utf8 scripts\build_skill_registry.py --check
+#   .venv\Scripts\python.exe -B -X utf8 validation\test_skill_registry.py
+version: 1
+schema_version: "1.0.0"
+organization: dshquant
+
+# ---------------------------------------------------------------- 一级/二级分类
+# 一级编号是**稳定标识**（不要重排）；展示名可改。
+domains:
+  "01":
+    name: 数据与数据资产
+    subcategories:
+      "01.data-connectors": 数据源与连接器
+      "01.warehouse-cache": 仓库与缓存
+      "01.normalization": 标准化与主数据
+      "01.pit-quality": PIT 与数据质量
+  "02":
+    name: 因子研究
+    subcategories:
+      "02.factor-idea": 因子创意
+      "02.factor-generation": 因子生成
+      "02.factor-evaluation": 因子评价
+      "02.factor-pool": 因子池与在线化
+      "02.factor-workflow": 因子挖掘工作流
+  "03":
+    name: 回测验证
+    subcategories:
+      "03.backtest-engine": 回测引擎
+      "03.backtest-acceptance": 回测验收
+      "03.bias-audit": 偏差与前视审计
+      "03.attribution": 绩效归因
+  "04":
+    name: 风险监控
+    subcategories:
+      "04.market-regime": 市场状态
+      "04.flow-crowding": 资金与拥挤
+      "04.portfolio-risk": 组合风险
+      "04.alerts": 自动预警
+  "05":
+    name: 交易自动化
+    subcategories:
+      "05.signal-strategy": 策略与信号
+      "05.orders-execution": 仓位与订单
+      "05.paper-live": 模拟与实盘
+  "06":
+    name: 研究与情报
+    subcategories:
+      "06.investor-distillation": 牛散与投资者蒸馏
+      "06.investor-panel": 大佬评审团
+      "06.research-persona": 研究人格与自我档案
+  "07":
+    name: 生态与工程
+    subcategories:
+      "07.skill-catalog": 技能目录与治理
+      "07.devops": 开发与发布
+      "07.ops-console": 运维控制台
+      "07.agent-presets": Agent 预设
+
+# ---------------------------------------------------------------- 流程阶段（交叉标签）
+# primary_stage 必须唯一且必须包含在 workflow_stages 里（与 quantskills 同规则）。
+stages:
+  - data-ingestion
+  - data-quality
+  - feature-engineering
+  - factor-generation
+  - factor-screening
+  - modeling
+  - portfolio-construction
+  - backtesting
+  - evaluation
+  - risk
+  - monitoring
+  - execution
+  - reporting
+  - orchestration
+  - research
+  - knowledge
+
+# ---------------------------------------------------------------- 五段主视图（辅助索引）
+views:
+  数据基础: [data-ingestion, data-quality]
+  因子研究: [feature-engineering, factor-generation, factor-screening, modeling]
+  回测验证: [portfolio-construction, backtesting, evaluation]
+  风险监控: [risk, monitoring]
+  交易自动化: [execution, reporting]
+  研究与治理: [research, knowledge, orchestration]
+
+# ---------------------------------------------------------------- 接口契约枚举
+# structured：有机器可读入口（脚本/命令/JSON）；hybrid：既有机器入口又有自然语言说明；
+# natural-language：只能由 Agent 读提示词执行；not-applicable：纯编排/纯报告，不参与组合。
+interface_modes: [structured, hybrid, natural-language, not-applicable]
+not_applicable_reasons: [natural-language-only, report-only, orchestration-only]
+
+# ---------------------------------------------------------------- 治理规则（校验器执行）
+governance:
+  # 禁用承诺词：出现即校验失败（与 quantskills §8 同口径；本仓额外加中文高频夸大词）
+  forbidden_claims:
+    - 保证收益
+    - 稳赚
+    - 必赚
+    - 躺赚
+    - 无风险套利
+    - 包赚
+  # 这些一级分类的资产**必须**写 risk_note（研究用途/失效边界），否则校验失败
+  risk_categories: ["04", "05"]
+  require_license: true
+  # 摘要长度上限（单个 summary_zh；超长即校验失败，防把整段说明塞进目录）
+  summary_max_chars: 200
+  # 入口路径必须真实存在（相对仓根）；缺失 ⇒ 校验失败（"声明了但不可调用"= 假接口）
+  require_entrypoints_exist: true

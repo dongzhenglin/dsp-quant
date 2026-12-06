@@ -13,13 +13,24 @@ import yaml
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent
-CONFIG = yaml.safe_load((BASE_DIR / "config" / "params.yaml").read_text(encoding="utf-8"))
+# 读 config/params.yaml；缺失/损坏时回退 .example 模板（开源包只带模板，仓库 clone 无 params.yaml），
+# 再不行用空表——保证任何安装形态下 `python main.py` 都不会崩在导入期（AGENTS.md：缺失不崩溃）。
+CONFIG = {}
+for _p in (BASE_DIR / "config" / "params.yaml", BASE_DIR / "config" / "params.yaml.example"):
+    try:
+        CONFIG = yaml.safe_load(_p.read_text(encoding="utf-8")) or {}
+    except Exception:
+        continue
+    if CONFIG:
+        break
 
 
 def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "help"
     print(f"[DeepSeek HARNESS Quant v2.5] 命令: {cmd}")
-    print(f"配置已加载: 数据源={list(CONFIG['data']['sources'].values())}")
+    # params.yaml（最小配置）不含 data.sources，直接下标会 KeyError 崩掉所有命令 → 缺省兜底
+    _sources = (CONFIG.get("data") or {}).get("sources") or {}
+    print(f"配置已加载: 数据源={list(_sources.values()) or '（未配置 data.sources，走代码内缺省）'}")
 
     if cmd in ("update", "validate", "screen", "backtest", "report"):
         print(f">>> '{cmd}' 模块开发中——下一阶段实现（当前为骨架）")

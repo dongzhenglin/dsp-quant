@@ -5,20 +5,49 @@
 面板加载一次，矩阵化复利计算（同 cta_regime_validation v3 口径）。"""
 import sys
 import time
-sys.path.insert(0, r"data/factorpool")
+from pathlib import Path
+
+BASE = Path(__file__).resolve().parent.parent          # 项目根（不再依赖 CWD）
 sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
+# ★外部因子池 core/ 是**供应商交付件**（不在本仓库；config/params.yaml 未设 factor_pool.dir
+#   → 默认即仓库根 data/factorpool/，与 data/refresh_after_data.py 口径一致）。
+#   缺件时显式声明缺口并以退出码 3 退出（= 环境缺口），不留裸 ModuleNotFoundError。
+FP = BASE / "data" / "factorpool"
+_FP_NEED = ("core/run_pool.py", "core/factors.py")     # 本脚本实际导入的交付模块
+_FP_LACK = [r for r in _FP_NEED if not (FP / r).is_file()]
+if _FP_LACK:
+    print("=" * 78, file=sys.stderr)
+    print("[GAP] 环境缺口（非代码缺陷）：外部因子池 core 包未交付/不完整", file=sys.stderr)
+    print("  缺什么：%s（期望目录 %s）" % ("、".join(_FP_LACK), FP / "core"), file=sys.stderr)
+    print("  现状　：%s 下只有 %s" % (FP, sorted(p.name for p in FP.iterdir()) if FP.is_dir()
+                                     else "（无该目录）"), file=sys.stderr)
+    print("  从哪来：core/ 由因子池供应商交付（外部交付件，不在本仓库；开源包只含代码 + 取数脚本）",
+          file=sys.stderr)
+    print("  怎么修：把供应商交付的 core/ 放到 %s 后重跑本脚本" % (FP / "core"), file=sys.stderr)
+    print("  影响　：本脚本不产出 output/cta_sensitivity.json（缺口如实声明，不得用假数据替代）",
+          file=sys.stderr)
+    print("  退出码：3 = 环境缺口（区别于 1 = 断言/运行失败）", file=sys.stderr)
+    print("=" * 78, file=sys.stderr)
+    sys.exit(3)
+sys.path.insert(0, str(FP))
 
 import numpy as np
 import pandas as pd
-from core import run_pool as rp
-import core.factors as _f
+try:
+    from core import run_pool as rp
+    import core.factors as _f
+except ImportError as e:   # core/ 在但导入失败（交付不完整/损坏）→ 同样按环境缺口显式退出，不裸崩
+    print(f"[GAP] 环境缺口：{FP / 'core'} 存在但导入失败（{e}）→ 该交付件不可用/不完整，"
+          f"请联系因子池供应商补齐后重跑本脚本。退出码 3（环境缺口）。", file=sys.stderr, flush=True)
+    sys.exit(3)
 
 t0 = time.time()
 print("[sens] 加载面板 + HS300...", flush=True)
 panel = rp.load_panel()
 turn_low = -_f.factor_turnover(panel, window=40).reindex(panel.index)
 
-h = pd.read_parquet(r".\output\hs300_monthly.parquet")
+h = pd.read_parquet(BASE / "output" / "hs300_monthly.parquet")
 hs_m = h["close"].copy() if "close" in h.columns else h.iloc[:, 0].copy()
 if not isinstance(hs_m.index, pd.DatetimeIndex):
     hs_m.index = pd.to_datetime(hs_m.index)
@@ -71,6 +100,7 @@ def run(top_n: int, band: float, timing: bool = True):
     n_full = sum(1 for v in cash.values if v == 0)
     return {"top_n": top_n, "band": band, "ann": ann, "mdd": mdd, "sharpe": sharpe,
             "nav": df["nav"].iloc[-1], "n_full_cash_months": n_full,
+            "timing": bool(timing),   # ★显式择时标记：热力图据此过滤（band 相同无法区分有/无择时行）
             "span": f"{df['ym'].iloc[0]}~{df['ym'].iloc[-1]}"}
 
 print("\n[sens] 敏感性网格（面板 turn 2019+ 口径；对照：无择时 40日 top20 = +15.96%/-8.8%/1.11）", flush=True)
@@ -90,6 +120,6 @@ for top_n in (10, 20, 40):
 import json
 out = {"ts": time.strftime("%Y-%m-%d %H:%M:%S"), "rows": rows,
        "note": "低频 CTA 择时参数敏感性；无择时对照 +15.96%/-8.8%/1.11（2019+ 因子池审计）"}
-with open(r".\output\cta_sensitivity.json", "w", encoding="utf-8") as f:
+with open(BASE / "output" / "cta_sensitivity.json", "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, indent=1)
 print(f"[sens] 完成 {time.time()-t0:.0f}s → output/cta_sensitivity.json", flush=True)

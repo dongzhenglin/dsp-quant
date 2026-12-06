@@ -1,58 +1,158 @@
-﻿# ---- 环境 ----
-.venv/
-venv/
-__pycache__/
-*.pyc
-*.pyo
+﻿# DSHQuant 忽略规则（2026-12-06 重建）
+# ---------------------------------------------------------------------------
+# 背景：工作树实测 **165 GB / 264,785 文件**，其中 data 122GB / vendor 26GB /
+#       backups 12.8GB / .venv 1.2GB。原始 .gitignore 已丢失（目录里查不到任何
+#       *gitignore* 文件），此时任何 `git add -A` 都会把数据库与凭据一起纳入。
+# 目标：只跟踪**代码与文档**（≈ 数百个文件），永不跟踪数据/凭据/构建产物。
+# 口径来自 github-maintainer 技能 §5.4「gitignore 铁律」，并按本机实测增补。
+# ---------------------------------------------------------------------------
 
-# ---- 本地配置（含真实密钥，勿提交） ----
+# ---- 凭据（最高优先级，必须永不入库）----
 config/params.yaml
+config/credentials.env
+config/*.env
 harness/home/.credentials.yaml
+**/.credentials.yaml
+**/.credentials.yml
+.cores
+*.pem
+*.key
 
-# ---- HARNESS 运行时与用户数据 ----
-harness/node_modules/
-harness/home/sessions/
-harness/home/storages/
-harness/home/profiles/web/node_modules/
-harness/home/.anonymous-user-id
-harness/home/.credentials.yaml
-
-# ---- 数据（Tushare 协议：不得再分发；请自行获取） ----
+# ---- 数据（本机 122GB，全部不入库）----
 data/cache/
+data/cache_rebuild/
+data/cache_scratch2/
+data/minute/
+data/lake/
+data/raw_archive/
+data/reports/
+data/throttle/
 data/factorpool/
-data/trash/
+data/migration/
+data/logs/
+data/demo/
+data/*.db
+data/*.sqlite
+data/*.sqlite3
 *.db
+*.db-wal
+*.db-shm
 *.sqlite
+*.sqlite3
 *.parquet
+*.feather
+*.h5
+*.npy
+*.npz
+*.pkl
 *.xlsx
+*.xls
+*.7z
+*.tar.gz
+*.tar
+*.zip
 
 # ---- 运行产物 ----
 logs/
 output/
 report/
-deck/dashboard_*_20*.html
-deck/*.json
-
-# ---- 系统 / IDE ----
-.DS_Store
-Thumbs.db
-.idea/
-.vscode/
-*.log
-
-# ---- 打包产物 ----
-build/
+runtime/
 dist/
-*.spec
-
-# ---- 更新机制产物 ----
+build/
 updates/
 backups/
+_tmp/
+_factory_tmp/
+_sh/
+_sh/
+_piptmp/
+_piptmp*/
+_testrun/
+state/
+downloads/
+*.spec
+QuantDeck.exe
+QuantDeck.spec
 
-# ---- 顶层单文件 EXE（>100MB，走 Release 附件） ----
-/QuantDeck.exe
-harness/home/profiles/node_modules/
+# ---- 第三方与虚拟环境 ----
+.venv/
+venv/
+vendor/
+vendor_libs/
+node_modules/
+**/node_modules/
+__pycache__/
+*.py[cod]
+*.pyo
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
 
-# ---- 内部维护文档（含本机路径，不进公开仓库） ----
-docs/上传GitHub.md
-docs/发布清单_v1.0.9.md
+# ---- 本地临时/一次性脚本与截图（本轮与历史留下的）----
+_tmp_*.py
+_tmp_*
+*.bak
+*.bak-*
+*.bak_*
+*.bak_r*
+_bak_*
+*.bak-zzshare-*
+*.orig
+*.rej
+*.__dup*
+*.dup2026*
+_spec_*
+_dom*.html
+_dom_*.*
+_dsprobe_*.json
+_v_*.png
+_v_top*.png
+_v_view*.png
+_portal_*.png
+_portal_*.txt
+_portal_*.js
+_portal_inline.js
+_patch_bridge.js
+_summary_*.png
+_sys_*.png
+_timing_*.json
+_timing_*.png
+_tk_rows_now.json
+_zz*.*
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
+~$*
+
+# ★2026-12-06 实测修正：gitignore 是 **last match wins**，上面的 `!config/*.yaml`
+#   例外会把 `config/params.yaml`（含 API key）重新纳入。凭据规则必须放在**最后**再压一次。
+config/params.yaml
+config/params.yaml.bak*
+config/credentials.env
+config/*credentials*
+harness/home/.credentials.yaml
+**/.credentials.yaml
+*.pem
+*.key
+
+# ---- deck 运行态产物（865 个 json + 53 个 dashboard 快照，2026-12-06 实测）----
+deck/*.json
+deck/dashboard_*.html
+deck/stop_alerts_*.json
+deck/*.bak-*
+_dev_auto_run.log
+_restart_before.txt
+_wtest.txt
+*.log
+.git.broken-*
+validation/backtest_charts/
+
+# ---- harness/ 只跟踪 v1.0.9 已发布的 18 个文件，其余是运行时 ----
+# 会话 / attachments / .staging / .upgrade-backup / node_modules / 本地 skills / 凭据导入物
+# （已跟踪的 18 个不受 ignore 影响：git 只对"未跟踪"文件应用忽略规则）
+harness/*

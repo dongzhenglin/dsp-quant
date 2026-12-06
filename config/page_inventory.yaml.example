@@ -1,0 +1,255 @@
+# 页面清单（活页 / 冻结页）—— ★2026-10-07 R8 新增
+#
+# 为什么有这个文件：本仓存在**两代页面**：
+#   · **v2 活页**：ui_v2/pages/*.html，由 /api/live/* 驱动，随数据自更新；
+#   · **旧 dashboard 页**：deck/dashboard_*.html，由 report/dashboard_*.py 生成 ——
+#     而**该安装不带这些生成器**（见 dev_auto.py::_skip_missing 的说明：属主系统私有模块）。
+#     ⇒ 这些页是**静态快照**，**不会自更新**，但健康扫描一直把它们当功能页，
+#       只测「返回 200」⇒ **「页面 37/37」里混着一批冻结页**，读者会以为它们新鲜。
+#
+# 架构铁律第 2 条：会变的东西放配置。本文件即「哪些页是冻结的 + 替代页在哪」的唯一真源。
+# 消费方：data/health_scan.py（把冻结页单列并报数据停滞天数）。
+# 模板：config/page_inventory.yaml.example（开源包要求）。
+
+version: 1
+
+# 冻结页清单：route=路由；file=被服务的基名文件；replace=实时替代页；data_from=页内数据时点（滞后天数由扫描器算）；
+#   status=该路由**预期状态码**（缺省 200；若某旧路由是设计上的 301 去重，此处写 301，
+#   kind=frozen（**默认**，外壳与内容都是快照）/ mixed（★**外壳是快照，但页内脚本仍在 fetch 实时 API**
+#        ⇒ 陈旧的是**烘焙进去的那部分内容**，实时块仍在更新。实测 4 个：
+#        dashboard_backtest/pitchtrack/live/system_overview —— 不区分就会把「有实时块」的页
+#        说成整页陈旧，与 R8 立的「证据优先」原则冲突）
+#          否则它会因「非 200」被误报为故障）。
+frozen_pages:
+  - route: /dashboard_opp.html
+    file: dashboard_opp.html
+    title: 机会池看板（旧）
+    replace: /
+    data_from: 2026-08-13
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+  - route: /dashboard_watch.html
+    file: dashboard_watch.html
+    title: 观察池看板（旧）
+    replace: /
+    data_from: 2026-08-13
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+  - route: /dashboard_factors.html
+    file: dashboard_factors.html
+    title: 因子看板（旧）
+    replace: /factors
+    data_from: 2026-08-14
+  - route: /dashboard_backtest.html
+    file: dashboard_backtest.html
+    title: 回测看板（旧）
+    replace: /backtest
+    data_from: 2026-08-10
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+    kind: mixed        # 外壳快照，但页内脚本仍在 fetch 实时 API（实测）
+  - route: /dashboard_auction.html
+    file: dashboard_auction.html
+    title: 竞价看板（旧）
+    replace: /pitch
+    data_from: 2026-07-02
+  - route: /dashboard_actions.html
+    file: dashboard_actions.html
+    title: 动作看板（旧）
+    replace: /execution
+    data_from: 2026-08-14
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+  - route: /dashboard_history.html
+    file: dashboard_history.html
+    title: 历史看板（旧）
+    replace: /pitch
+    data_from: 2026-08-10
+  - route: /dashboard_glossary.html
+    file: dashboard_glossary.html
+    title: 术语表（旧）
+    replace: /help
+    data_from: 2026-08-10
+  - route: /dashboard_pitchtrack.html
+    file: dashboard_pitchtrack.html
+    title: Pitch 远期收益池（旧）
+    replace: /pitchtrack
+    data_from: 2026-08-13
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+    kind: mixed        # 外壳快照，但页内脚本仍在 fetch 实时 API（实测）
+  - route: /dashboard_research.html
+    file: dashboard_research.html
+    title: 研究库（旧）
+    replace: /report
+    data_from: 2026-08-09
+    status: 301        # ★该路由是**设计上的 301 去重**（旧研究库 → /report），不是 200
+  - route: /dashboard_research_lib.html
+    file: dashboard_research_lib.html
+    title: 研究库 lib（旧）
+    replace: /report
+    data_from: 2026-08-09
+  - route: /dashboard_techpitch.html
+    file: dashboard_techpitch.html
+    title: 科技池看板（旧）
+    replace: /pitch
+    data_from: 2026-08-13
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+  - route: /dashboard_live.html
+    file: dashboard_live.html
+    title: 实时看板（旧）
+    replace: /
+    data_from: 2026-08-16
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+    kind: mixed        # 外壳快照，但页内脚本仍在 fetch 实时 API（实测）
+  - route: /dashboard_dynamic.html
+    file: archive_old/dashboard_dynamic_20260811_130103.html（路由 _latest_page("dashboard_dynamic_*.html")，基名不存在）
+    title: 动态看板（旧）
+    replace: /
+    data_from: 2026-08-14
+  - route: /system_overview.html
+    file: system_overview_20260812_091121.html
+    title: 系统全景（50 轮里程碑）
+    replace: /
+    data_from: 2026-08-12
+    kind: mixed        # ★实测：页内脚本仍在 fetch 实时 API（外壳是快照，实时块仍更新）
+    kind: mixed        # 外壳快照，但页内脚本仍在 fetch 实时 API（实测）
+
+# ── 活页（v2，API 驱动、随数据自更新）────────────────────────────────────────
+#   ·为什么要登记：此前「哪些页是活的」只存在于两份代码常量里
+#     （`deck/check_ui_fields.PAGE_ROUTES` 与 `data/health_scan.PAGES`）⇒ 加了新页两处都要改、
+#     漏改就漂移。R11 起以本清单为**唯一真源**，回归 `test_page_route_inventory.py` 会对账
+#     `deck_server.py` 的实际路由，**漏登记/幽灵登记都会被断言抓住**。
+#   ·route=主 URL；aliases=等价别名（多为 .html 形式，服务端同分支）；page=文件名（不带 .html）。
+live_pages:
+  - page: portal
+    route: /
+    aliases: [/v2, /v2/]
+    kind: v2
+  - page: market
+    route: /market
+    aliases: [/market.html]
+    kind: v2
+  - page: moneyflow
+    route: /moneyflow
+    aliases: [/moneyflow.html]
+    kind: v2
+  - page: control
+    route: /control
+    aliases: [/control.html]
+    kind: v2
+  - page: pitch
+    route: /pitch
+    aliases: [/pitch.html, /deck.html]
+    kind: v2
+  - page: holdings
+    route: /holdings
+    aliases: [/holdings_dash.html]
+    kind: v2
+  - page: execution
+    route: /execution
+    aliases: [/execution.html]
+    kind: v2
+  - page: monitor
+    route: /monitor
+    aliases: [/monitor.html]
+    kind: v2
+  - page: factors
+    route: /factors
+    aliases: [/factors_dash.html]
+    kind: v2
+  - page: factory
+    route: /factory
+    aliases: [/factory.html]
+    kind: v2
+  - page: backtest
+    route: /backtest
+    aliases: [/backtest.html]
+    kind: v2
+  - page: pitchtrack
+    route: /pitchtrack
+    aliases: [/pitchtrack.html]
+    kind: v2
+  - page: panel
+    route: /panel
+    aliases: [/panel.html]
+    kind: v2
+  - page: report
+    route: /report
+    aliases: [/report.html]
+    kind: v2
+  - page: data
+    route: /data
+    aliases: [/data.html]
+    kind: v2
+  - page: help
+    route: /help
+    aliases: [/help_dash.html]
+    kind: v2
+  - page: etf
+    route: /etf
+    aliases: [/etf.html]
+    kind: v2
+  - page: subj_quant
+    route: /subj_quant
+    aliases: [/subj_quant.html]
+    kind: v2
+
+  # ── 旧 URL 的**活页**（LW.api 驱动、随数据更新；只是 URL 名还叫 dashboard_*）──
+  #   ★R9 曾把它们误标为「冻结」（理由「基名文件不存在」）—— 实际服务的是另一个文件且是活页。
+  - page: ranks
+    route: /dashboard_ranks.html
+    aliases: []
+    kind: legacy-live
+    file: ranks.html
+    note: 涨跌幅榜 + 引擎/风控对照（LW.api + /api/live 取数）
+  - page: stockcheck
+    route: /dashboard_stockcheck.html
+    aliases: []
+    kind: legacy-live
+    file: stockcheck.html
+    note: 个股检测页（LW.api 取数；mtime 2026-10-05）
+# ── 301 去重路由（旧 URL → v2 页；**不是功能页**，回归只验「确实是 301」）──────────
+#   为什么登记：它们是 `deck_server` 里真实存在的路由分支；不登记则「漂移守卫」会报未登记。
+redirect_pages:
+  - route: /index.html
+    to: /
+    note: 孤儿页 → 门户（★U1-4）
+  - route: /dashboard.html
+    to: /dashboard_live.html
+    note: 旧静态系统看板 → 实时系统状态面板
+  - route: /dashboard_holdings.html
+    to: /holdings
+    note: 旧持有池页 → v2 持仓页
+  - route: /dashboard_monitor.html
+    to: /dashboard_live.html
+    note: 旧监控页
+  - route: /dashboard_pool.html
+    to: /dashboard_watch.html
+    note: 旧池页
+
+# ── 仍在服务的旧页（**无 v2 等价页**）：仍是静态快照，但无替代入口 ⇒ 额外登记 ---------
+#   注：`/timing_dash` 与 `/dashboard_ranks.html`、`/dashboard_stockcheck.html` 属此类 ——
+#   后两者已在 `live_pages` 内（它们是 LW.api 活页）；`/timing_dash` 无 ui_v2 页，故放这里。
+legacy_pages:
+  - route: /timing_dash
+    aliases: [/timing_dash.html]
+    file: timing_dash.html
+    note: 择时面板；**无 v2 等价页**（v2 的择时在 /market 与门户内），故不并入 frozen_pages
+
+# 生成器清单：dev_auto --sched 会尝试跑这些；**本安装全部不存在**（私有模块），
+# 因此旧页永不刷新。此处显式登记，替代「每轮 15 条静默跳过日志」。
+generators_missing_in_this_install:
+  - report/enhance_factor_report.py
+  - report/dashboard_factors.py
+  - report/dashboard_watch.py
+  - report/dashboard_holdings.py
+  - report/dashboard_pitchtrack.py
+  - report/dashboard_techpitch.py
+  - report/dashboard_actions.py
+  - report/dashboard_live.py
+  - report/dashboard_backtest.py
+  - report/dashboard_u2.py
+  - report/dashboard_pool.py
+  - report/dashboard_monitor.py
+  - report/dashboard_research.py
+  - report/dashboard_dynamic.py
+  - report/dashboard_portal.py
+
+# 设计说明（勿删）：这些页不删的理由 = 历史快照仍有查阅价值（如旧 Pitch 收益曲线）；
+# 处置方式 = **显式标记为冻结 + 给出替代页**，而不是继续当作活页报健康。

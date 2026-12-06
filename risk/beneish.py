@@ -43,8 +43,13 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-QD_DB = r"data\cache\finance_quality.db"
-FIN_DB = r"data\cache\finance.db"
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data\cache\..."：工作目录非仓库根时会连错库/静默建空库 → Beneish
+#   降级版恒"无数据"（R6 最重红旗失效）。改走 data/cache.py 规范解析器（写法同 risk/stock_risk.py:40-44）。
+from data.cache import CACHE_DIR as _CACHE_DIR   # noqa: E402
+
+QD_DB = str(_CACHE_DIR / "finance_quality.db")
+FIN_DB = str(_CACHE_DIR / "finance.db")
 OUT = BASE / "logs" / "beneish_report.json"
 
 # 阈值（需求指定）
@@ -61,11 +66,14 @@ def _conn(db):
 
 
 def _latest_two_periods() -> list:
-    """quality 表最新两个覆盖期（最新期覆盖≥1000 才作为 cur；否则用覆盖最全两期）"""
+    """quality 表最新两个覆盖期（最新期覆盖≥1000 才作为 cur；否则用覆盖最全两期）
+    ★2026-09-13：上界由硬编码 '2026-07-01' 改为动态「当季起点」（跨季度无需改代码）"""
+    _t = datetime.now()
+    _cur_q = f"{_t.year}-{((_t.month - 1) // 3) * 3 + 1:02d}-01"
     con = _conn(QD_DB)
     rows = con.execute(
-        "SELECT period, COUNT(*) FROM quality WHERE period < '2026-07-01' "
-        "GROUP BY period ORDER BY period DESC").fetchall()
+        "SELECT period, COUNT(*) FROM quality WHERE period < ? "
+        "GROUP BY period ORDER BY period DESC", (_cur_q,)).fetchall()
     con.close()
     if not rows:
         return []
@@ -77,9 +85,16 @@ def _latest_two_periods() -> list:
 
 
 def _load_quality(period: str) -> dict:
-    """period → {code: {gp, liab, cfo, roe}}（脏数据防御：liab>1.5 或 |gp|>1.0 跳过）"""
+    """period → {code: {gp, liab, cfo, roe}}（口径先归一，再对越界值做脏数据守卫）
+
+    ★2026-09-13 修复：原守卫 `liab>1.5 or |gp|>1.0 → continue` 是按比率口径写的，
+      而本机 quality 表是百分数（负债率中位 42.99、毛利率中位 27.96）
+      → **每一行都被跳过**，compute_map 恒返回 {}（beneish_report.json total=0，
+      R6 红旗全市场静默失效）。改为先 as_ratio 归一到比率，再对归一后的值做守卫。
+    """
     if not period:
         return {}
+    from data.finance_units import as_ratio
     con = _conn(QD_DB)
     rows = con.execute(
         "SELECT code, gp_margin, liability_to_asset, cfo_to_np, roe_avg FROM quality WHERE period=?",
@@ -87,28 +102,44 @@ def _load_quality(period: str) -> dict:
     con.close()
     d = {}
     for code, gp, liab, cfo, roe in rows:
-        if (liab is not None and liab > 1.5) or (gp is not None and abs(gp) > 1.0):
-            continue  # 百分数残留脏数据
-        d[code] = {"gp": gp, "liab": liab, "cfo": cfo, "roe": roe}
+        gp, liab = as_ratio(gp), as_ratio(liab)
+        if (liab is not None and (liab < 0 or liab > 1.5)) or (gp is not None and abs(gp) > 1.0):
+            continue  # 归一后仍越界 → 真脏数据
+        d[code] = {"gp": gp, "liab": liab, "cfo": cfo, "roe": as_ratio(roe)}
     return d
 
 
 def _load_fin_sgi() -> dict:
-    """finance.db 最新期 sq_rev_yoy → {code6: sgi}；无同比则用 sq_revenue 相邻期比"""
+    """finance.db 最新完整期 sq_rev_yoy → {code6: sgi}（无同比则缺省）
+
+    ★2026-09-13 修复：① 原取 MAX(period)（可能只是几十只的残缺期）→ 改为
+      「覆盖≥4000 只的最新完整期」；② 单季同比口径混杂（tdx 8.35=8.35% 百分数、
+      akshare 0.037≈3.7% 比率、另有 1.6e9 脏值）→ 统一走
+      data.finance_units.normalize_finance_frame（按 source 分流 + 越界置 None），
+      避免 1.6e9 造出 SGI≈1.6e7 把 M-Score 打成 HIGH 的假红旗。
+    """
+    _t = datetime.now()
+    _cur_q = f"{_t.year}-{((_t.month - 1) // 3) * 3 + 1:02d}-01"
     con = _conn(FIN_DB)
-    period = con.execute("SELECT MAX(period) FROM finance_report").fetchone()[0]
+    row = con.execute(
+        "SELECT period FROM finance_report WHERE period < ? "
+        "GROUP BY period HAVING COUNT(*) >= 4000 ORDER BY period DESC LIMIT 1",
+        (_cur_q,)).fetchone()
+    period = row[0] if row else con.execute(
+        "SELECT MAX(period) FROM finance_report").fetchone()[0]
     rows = con.execute(
-        "SELECT code, sq_rev_yoy, sq_revenue FROM finance_report WHERE period=?",
+        "SELECT code, sq_rev_yoy, sq_revenue, source FROM finance_report WHERE period=?",
         (period,)).fetchall()
     con.close()
+    import pandas as pd
+    from data.finance_units import normalize_finance_frame
+    df = pd.DataFrame(rows, columns=["code", "sq_rev_yoy", "sq_revenue", "source"])
+    df = normalize_finance_frame(df)
     sgi = {}
-    for code, yoy, rev in rows:
+    for code, yoy in zip(df["code"], df["sq_rev_yoy"]):
         code6 = str(code)[:6]
-        v = None
         if yoy is not None and yoy == yoy and yoy > -0.99:
-            v = 1.0 + float(yoy) / 100.0 if abs(yoy) > 1 else 1.0 + float(yoy)  # 兼容百分数/小数
-        if v is not None:
-            sgi[code6] = v
+            sgi[code6] = 1.0 + float(yoy)
     return sgi
 
 

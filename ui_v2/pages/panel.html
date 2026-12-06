@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 大佬评审团</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  /* 页面级样式（仅布局/容器；颜色一律走 design token，业务数据零硬编码） */
+  .pn-search { background:#16161a; border:1px solid var(--line); border-radius:8px; color:#f4f4f5;
+               padding:7px 10px; font-size:13px; min-width:260px; outline:none; }
+  .pn-search:focus { border-color:var(--navy2); }
+  .pn-grp { margin-top:14px; }
+  .pn-grp-h { display:flex; align-items:center; gap:8px; font-size:13px; font-weight:600;
+              padding:6px 0 8px; border-bottom:1px solid var(--line); }
+  .pn-dot { width:9px; height:9px; border-radius:50%; flex:0 0 auto; }
+  .pn-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(210px,1fr)); gap:10px; margin-top:10px; }
+  .pn-card { border:1px solid var(--line); border-radius:10px; padding:10px 12px; cursor:pointer;
+             background:#141418; transition:transform .15s var(--ease-hover), border-color .15s; }
+  .pn-card:hover { transform:translateY(-2px); border-color:var(--navy2); }
+  .pn-nm { font-size:13px; font-weight:600; color:#f4f4f5; display:flex; align-items:center; gap:6px; }
+  .pn-en { font-size:11px; color:var(--muted); margin-top:2px; }
+  .pn-chips { margin-top:7px; display:flex; flex-wrap:wrap; gap:4px; }
+  .pn-chip { font-size:10px; color:#a1a1aa; border:1px solid var(--line); border-radius:4px; padding:1px 5px; }
+  .pn-tag { font-size:10px; color:#fbbf24; border:1px solid rgba(251,191,36,.4); border-radius:4px; padding:1px 5px; }
+  .pn-note { font-size:10px; color:#f87171; margin-top:6px; }
+  .pn-empty { text-align:center; opacity:.6; padding:18px; font-size:12px; color:var(--muted); }
+  .pn-mask { position:fixed; inset:0; background:rgba(0,0,0,.55); display:none; z-index:60; }
+  .pn-mask.on { display:block; }
+  .pn-modal { position:fixed; z-index:61; top:8vh; left:50%; transform:translateX(-50%);
+              width:min(860px,92vw); max-height:80vh; overflow:auto; display:none;
+              background:#141418; border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+  .pn-modal.on { display:block; }
+  .pn-modal h2 { font-size:15px; margin:0 0 4px; }
+</style>
+</head>
+<body>
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h">
+    <span class="bar"></span>
+    <h1 id="pn-title">大佬评审团</h1>
+    <span class="sub" id="pn-sub">加载中…</span>
+    <button id="pn-refresh" class="v2-btn v2-btn-ghost" style="margin-left:auto" title="强制重拉（绕过 60s 接口缓存）">刷新</button>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px" id="pn-meta-card">
+    <div class="mini" id="pn-meta" style="opacity:.75">加载中…</div>
+  </div>
+
+  <div class="v2-kpi" id="pn-kpi"></div>
+
+  <div class="v2-card anim-fade-in-up">
+    <h2>评审团成员 <span class="tag" id="pn-count">—</span></h2>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:6px">
+      <input id="pn-search" class="pn-search" placeholder="搜索 姓名 / 英文名 / 流派 / id" autocomplete="off">
+      <span class="mini" id="pn-hint" style="opacity:.65"></span>
+    </div>
+    <div id="pn-groups"><div class="pn-empty">加载中…</div></div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" id="pn-seat-card" style="display:none">
+    <h2>游资席位与射程 <span class="tag">席位数据由 skills/uzi-investor-panel/references/seats_23.yaml 下发</span></h2>
+    <div id="pn-seats" style="margin-top:8px"></div>
+  </div>
+
+  <div class="mini" id="pn-foot" style="text-align:center;margin-top:18px;opacity:.6"></div>
+</div>
+
+<div class="pn-mask" id="pn-mask"></div>
+<div class="pn-modal" id="pn-modal"></div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/search.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+/* 大佬评审团页（/panel）—— ★数据全部来自 API，前端零硬编码：
+     /api/panel/investors  名单 + 分组 + 席位 + 统计（config/panel_investors.yaml 驱动）
+     /api/panel/rules      单人所辖量化规则（按需拉取）
+   页面配置（show_fields/show_rule_count/show_seats/show_search）同样由接口下发。 */
+(function () {
+  'use strict';
+  var R = LW.render;
+  var DATA = null;          // /api/panel/investors 结果
+  LW.sidebar.render('sidebar', { active: 'panel' });
+
+  function kpi(label, value, desc) {
+    return '<div class="kp"><div class="lb">' + R.esc(label) + '</div>' +
+           '<div class="vl td-num">' + R.esc(R._f(value)) + '</div>' +
+           '<div class="dt">' + R.esc(R._f(desc, '')) + '</div></div>';
+  }
+
+  function card(it, page) {
+    var chips = '';
+    if (page.show_fields && it.fields && it.fields.length) {
+      chips = '<div class="pn-chips">' + it.fields.map(function (f) {
+        return '<span class="pn-chip">' + R.esc(f) + '</span>';
+      }).join('') + '</div>';
+    }
+    var cnt = (page.show_rule_count && it.rules_count)
+      ? '<span class="pn-chip" title="该投资人的量化规则条数">规则 ' + R.esc(it.rules_count) + '</span>' : '';
+    return '<div class="pn-card" data-id="' + R.esc(it.id) + '" title="' + R.esc(it.source || '') + '">' +
+      '<div class="pn-nm">' + R.esc(it.name) +
+        (it.tag ? '<span class="pn-tag">' + R.esc(it.tag) + '</span>' : '') +
+        (cnt ? '<span style="margin-left:auto">' + cnt + '</span>' : '') + '</div>' +
+      '<div class="pn-en">' + R.esc(it.en || it.id) + '</div>' +
+      chips +
+      (it.note ? '<div class="pn-note">' + R.esc(it.note) + '</div>' : '') +
+    '</div>';
+  }
+
+  function renderGroups(kw) {
+    var page = (DATA && DATA.page) || {};
+    var box = document.getElementById('pn-groups');
+    var groups = (DATA && DATA.groups) || [];
+    var shown = 0, html = '';
+    kw = (kw || '').trim().toLowerCase();
+    groups.forEach(function (g) {
+      var items = (g.investors || []).filter(function (it) {
+        if (!kw) return true;
+        return (it.name + ' ' + (it.en || '') + ' ' + (it.school || '') + ' ' + it.id).toLowerCase().indexOf(kw) >= 0;
+      });
+      if (!items.length) return;
+      shown += items.length;
+      html += '<div class="pn-grp">' +
+        '<div class="pn-grp-h"><span class="pn-dot" style="background:' + R.esc(g.color || '#8b8b93') + '"></span>' +
+        R.esc(g.id) + ' · ' + R.esc(g.name) +
+        '<span class="mini" style="opacity:.6;font-weight:400">' + items.length + ' 人</span></div>' +
+        '<div class="pn-grid">' + items.map(function (it) { return card(it, page); }).join('') + '</div>' +
+      '</div>';
+    });
+    box.innerHTML = html || '<div class="pn-empty">没有匹配的成员（换个关键词，或检查 config/panel_investors.yaml）</div>';
+    document.getElementById('pn-hint').textContent = '显示 ' + shown + ' / ' + ((DATA && DATA.stats && DATA.stats.total) || 0) + ' 人';
+  }
+
+  function renderSeats() {
+    var page = (DATA && DATA.page) || {};
+    var seats = (DATA && DATA.seats) || [];
+    if (!page.show_seats || !seats.length) return;
+    document.getElementById('pn-seat-card').style.display = '';
+    var rows = seats.map(function (s) {
+      var fit = s.fit_rules ? JSON.stringify(s.fit_rules) : '—';
+      var prem = R.esc(s.premium || '—');
+      if ((s.premium || '').indexOf('revers') >= 0) prem = '⚠ ' + prem;
+      return '<tr><td><b>' + R.esc(s.nickname) + '</b></td>' +
+             '<td>' + R.esc(R._f(s.real_name)) + '</td>' +
+             '<td>' + R.esc(R._f(s.tier)) + '</td>' +
+             '<td>' + R.esc(R._f(s.style)) + '</td>' +
+             '<td>' + prem + '</td>' +
+             '<td class="mini" style="max-width:280px;word-break:break-all">' + R.esc(fit) + '</td></tr>';
+    }).join('');
+    document.getElementById('pn-seats').innerHTML =
+      R.table(['昵称', '实名', '等级', '风格', '跟买溢价', '射程条件'], rows, '暂无席位数据');
+  }
+
+  function openDetail(id) {
+    var modal = document.getElementById('pn-modal');
+    var mask = document.getElementById('pn-mask');
+    var it = null;
+    ((DATA && DATA.groups) || []).forEach(function (g) {
+      (g.investors || []).forEach(function (x) { if (x.id === id) it = x; });
+    });
+    modal.innerHTML = '<h2>' + R.esc(it ? it.name : id) + ' · 量化规则 <span class="tag">加载中…</span></h2>';
+    modal.classList.add('on'); mask.classList.add('on');
+    LW.api.get('/api/panel/rules?investor_id=' + encodeURIComponent(id)).then(function (d) {
+      if (!d || !d.ok) {
+        modal.innerHTML = '<h2>' + R.esc(it ? it.name : id) + '</h2><div class="mini" style="color:var(--muted)">' +
+          R.esc((d && d.error) || '规则不可用') + '</div>';
+        return;
+      }
+      var pack = (d.items && d.items[0]) || { rules: [] };
+      var rows = (pack.rules || []).map(function (r) {
+        return '<tr><td><b>' + R.esc(r.name) + '</b><div class="mini" style="opacity:.55">' + R.esc(r.rule_id) + '</div></td>' +
+               '<td class="td-num">' + R.esc(R._f(r.weight)) + '</td>' +
+               '<td class="mini">' + R.esc(R._f(r.pass_msg)) + '</td>' +
+               '<td class="mini" style="opacity:.75">' + R.esc(R._f(r.fail_msg)) + '</td></tr>';
+      }).join('');
+      modal.innerHTML =
+        '<h2>' + R.esc(it ? it.name : id) + ' · 量化规则 <span class="tag">' + (pack.count || 0) + ' 条 · ' +
+          R.esc(R._f((it && (it.en || it.school)) || '')) + '</span></h2>' +
+        '<div class="mini" style="opacity:.6;margin:4px 0 10px">' +
+          '规则来自 <code>skills/uzi-investor-panel/references/rules_by_investor.yaml</code>' +
+          (it && it.fields && it.fields.length ? ' · 字段白名单：' + R.esc(it.fields.join('、')) : '') + '</div>' +
+        R.table(['规则', '权重', '命中时报告模板', '未命中时报告模板'], rows, '该成员暂无规则数据') +
+        '<div style="text-align:right;margin-top:12px"><button class="v2-btn v2-btn-ghost" id="pn-close">关闭</button></div>';
+      var c = document.getElementById('pn-close');
+      if (c) c.addEventListener('click', closeDetail);
+    }).catch(function (e) {
+      modal.innerHTML = '<h2>' + R.esc(it ? it.name : id) + '</h2><div class="mini">规则加载失败：' + R.esc(e) + '</div>';
+    });
+  }
+
+  function closeDetail() {
+    document.getElementById('pn-modal').classList.remove('on');
+    document.getElementById('pn-mask').classList.remove('on');
+  }
+
+  function render(d) {
+    DATA = d;
+    if (!d || !d.ok) {
+      document.getElementById('pn-groups').innerHTML =
+        '<div class="pn-empty">评审团数据不可用：' + R.esc((d && d.error) || '接口异常') + '</div>';
+      document.getElementById('pn-sub').textContent = '数据不可用';
+      return;
+    }
+    var meta = d.meta || {}, stats = d.stats || {}, page = d.page || {};
+    document.getElementById('pn-title').textContent = meta.title || '大佬评审团';
+    document.getElementById('pn-sub').textContent = meta.subtitle || '';
+    document.getElementById('pn-count').textContent = (stats.total || 0) + ' 人 · ' + (stats.groups || 0) + ' 流派';
+    document.getElementById('pn-meta').innerHTML =
+      '<div>数据源：' + R.esc(meta.source || '—') + '</div>' +
+      '<div style="margin-top:4px">配置：<code>' + R.esc((d.source && d.source.config) || '—') + '</code></div>' +
+      (meta.disclaimer ? '<div style="margin-top:4px;color:#fbbf24">' + R.esc(meta.disclaimer) + '</div>' : '') +
+      ((d.warnings && d.warnings.length)
+        ? '<div style="margin-top:4px;color:#f87171">提示：' + R.esc(d.warnings.join('；')) + '</div>' : '');
+    document.getElementById('pn-kpi').innerHTML =
+      kpi('投资人', stats.total, '实际展示 ' + (stats.total - (stats.hidden || 0)) + ' 人') +
+      kpi('流派', stats.groups, 'A–I 九大流派') +
+      kpi('量化规则', stats.rules_total, '按 66 人分组') +
+      kpi('游资席位', stats.seats, '含射程条件');
+    document.getElementById('pn-search').style.display = page.show_search === false ? 'none' : '';
+    document.getElementById('pn-foot').textContent =
+      (meta.disclaimer || '') + ' · 本页仅为方法论与规则展示，不构成投资建议。';
+    renderGroups('');
+    renderSeats();
+  }
+
+  /* 事件委托只绑定一次（#pn-groups 元素常驻，render 会多次替换其内容；
+     若在 render 内绑定，刷新/重载会叠加监听 → 重复弹层） */
+  (function bindOnce() {
+    var box = document.getElementById('pn-groups');
+    if (!box || box.getAttribute('data-bound') === '1') return;
+    box.setAttribute('data-bound', '1');
+    box.addEventListener('click', function (ev) {
+      var el = ev.target.closest ? ev.target.closest('.pn-card') : null;
+      if (el) openDetail(el.getAttribute('data-id'));
+    });
+  })();
+
+  function load(bypass) {
+    document.getElementById('pn-groups').innerHTML = '<div class="pn-empty">加载中…</div>';
+    LW.api.get('/api/panel/investors', { bypass: !!bypass }).then(render).catch(function (e) {
+      document.getElementById('pn-groups').innerHTML = '<div class="pn-empty">接口异常：' + R.esc(e) + '</div>';
+    });
+  }
+
+  document.getElementById('pn-search').addEventListener('input', function () { renderGroups(this.value); });
+  document.getElementById('pn-refresh').addEventListener('click', function () { LW.api.clear(); load(true); });
+  document.getElementById('pn-mask').addEventListener('click', closeDetail);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDetail(); });
+  load(false);
+})();
+</script>
+
+<div class="mini" style="text-align:center;margin-top:18px;opacity:.7"><span class="dsq-brand">Deepseek HARNESS Quant</span><span style="color:var(--muted)"> · 作者：LW </span><span style="opacity:.5"> · 低频主观量化 · 宁缺毋滥</span></div>
+</body>
+</html>

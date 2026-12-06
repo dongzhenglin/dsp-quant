@@ -10,6 +10,7 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
 
 import numpy as np
 import pandas as pd
@@ -139,7 +140,7 @@ if __name__ == "__main__":
     import sqlite3
 
     cache = DailyCache()
-    con = sqlite3.connect(str(cache.db_path))
+    con = connect_ro(cache.db_path)
     codes = [r[0] for r in con.execute(
         "SELECT DISTINCT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'")][:800]
     con.close()

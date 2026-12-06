@@ -10,16 +10,18 @@
 | 解释器 | `DSHQuant（历史目录名）\.venv\Scripts\python.exe`（系统默认 python 无数据包） |
 | 版本 | Python 3.13.14 / pandas 3.0.5 / numpy 2.4.6 |
 | 面板 | `research_engine.load_universe()`（parquet 缓存 0.4s；列: open/high/low/close/volume/amount/turn/pct_chg/is_st；无 preclose；收益用 pct_chg/100） |
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 | 特征 | `core.panel_v1._factor_single(panel, None, None, name)`（**不是** FACTOR_REGISTRY.compute——126 因子 compute_fn 全为 None） |
 | 验证链 | `quality_gate_check.verify_factor`；import 有副作用（自动跑 5 因子全链 ~230s），用 `qgc.df=df; qgc.rebal=...` 注入 |
-| 数据路径 | `D:\劳威派量化数据\cache\{bars,hist_mv,stock_basic}.db` |
+| 数据路径 | `D:\华为家庭存储\DEEPSEEK\DSHQuant\data\cache\{bars,hist_mv,stock_basic}.db` |
 
 ## 二、13 个问题的根因速查
 
 ### 实现/环境类（8）
 1. **ICIR 逐日循环超时** → 向量化：`rank(axis=1)` 后逐日 Pearson。
 2. **DataFrame.std().item() 报错** → `float(out.std().to_numpy().mean())`。
-3. **默认 python 无包** → 用 canslim-quant .venv。
+3. **默认 python 无包** → 用 DSHQuant .venv。
 4. **FACTOR_REGISTRY.compute 全 None** → 用 `_factor_single`。
 5. **面板无 preclose** → 用 pct_chg 或 close/prev shift。
 6. **pandas 3.0 移除 rolling(axis=)** → `df.rolling(w, min_periods=1)`（默认沿 index）。

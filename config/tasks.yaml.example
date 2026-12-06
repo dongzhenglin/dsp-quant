@@ -1,0 +1,228 @@
+# 日常任务清单（唯一真源 ★2026-09-13；★2026-09-17 补：A股数据补全任务）
+#
+# 用途：
+#   · scripts/install_tasks.py  —— 注册/卸载/查看 Windows 计划任务
+#   · data/sched_tasks.py       —— 健康检查/门户“下次计划运行”读同一份清单
+#
+# 说明：本文件为可编辑模板；缺省值写在 data/sched_tasks.py（不依赖 yaml 也能跑）。
+# 修改后重新跑 `python scripts/install_tasks.py --install` 即可使新配置生效（幂等）。
+#
+# ★2026-09-17 新增 3 个任务（本次数据中心补全作业）：
+#   LWQuant-Moneyflow     紧接 AstockSync 完成（兜底 17:25）  个股资金流日更（新浪源；东财 push2his 本机被 IP 风控）
+#   LWQuant-StockBasic    周六   标的清单刷新（含退市股/退市日 → 消除生存偏差）
+#   LWQuant-SwIndustry    每月1日 申万行业变迁史（消除 ind_* 因子行业前视偏差）
+#
+# ★2026-12-01 R728 新增**可选键 `chain`**（链式触发 = 上一任务收尾即启动我；实现 data/task_chain.py）：
+#   chain: {after: <上一任务名>, window: ["HH:MM","HH:MM"], gap_sec: 0,
+#           skip_if_done_today: true, sources: [scheduled, watcher], enabled: true}
+#   无 chain 的任务行为不变；墙钟排期保留为兜底。体检：data\task_chain.py --validate
+version: 1
+tasks:
+  - name: LWQuant-DeckGuard
+    desc: "每 30min 守护（保证 Deck :8787 在线，挂了自动拉起）"
+    script: "deck/ensure_deck.py"
+    args: []
+    schedule: {kind: minute, every_minutes: 30, start: "00:00", duration: "24:00"}
+
+  - name: LWQuant-BreakoutMon
+    desc: "交易时段每 30min 突破监控（新高/量比 NEW 提醒）"
+    script: "factors/opportunities/breakout_monitor.py"
+    args: []
+    schedule: {kind: minute, every_minutes: 30, start: "09:30", duration: "06:00"}
+
+  - name: LWQuant-TushareInc
+    desc: "17:30 Tushare 日线增量（未配 token 时自动跳过，不断链）"
+    script: "data/incremental_daily_tushare.py"
+    args: []
+    schedule: {kind: daily, time: "17:30"}
+
+  - name: LWQuant-IndexValuation
+    desc: "18:10 指数估值快照入库（蛋卷公开接口，63 个指数）★上游只给当日快照、无历史序列 → 必须按日累积，漏一天即永久缺口"
+    script: "data/fetch_index_valuation.py"
+    args: []
+    schedule: {kind: daily, time: "18:10"}
+
+  - name: LWQuant-AfterCloseScan
+    desc: "17:35 盘后机会扫描"
+    script: "data/after_close_scan.py"
+    args: []
+    schedule: {kind: daily, time: "17:35"}
+
+  - name: LWQuant-MinuteBackfill
+    desc: "18:20 分钟数据独立源回填（供应商当日未交付时用 a-stock-data 源腾讯分钟K/新浪1m补齐 → 决策链「分钟数据」「竞价信号」当日闭环；幂等，已交付日自动跳过）"
+    script: "data/minute_backfill_astock.py"
+    args: ["--workers", "14"]
+    schedule: {kind: daily, time: "18:20"}
+
+  - name: LWQuant-WufuCache
+    desc: "18:15 五福轮动缓存（9 只全球 ETF + 4 指数日线，通达信→腾讯→新浪逐级降级；--skip-if-fresh 已最新则跳过）"
+    script: "scripts/build_wufu_cache.py"
+    args: ["--skip-if-fresh"]
+    schedule: {kind: daily, time: "18:15"}
+
+  # ★2026-10-01 增：逐笔（分笔）日更收集器（修「tick 只有 2026-07-20 单日快照」）
+  #   源＝a-stock-data §1.4 腾讯分笔（只有最近一个交易日，历史无法回补）；写入 tick.db 同一张表。
+  #   容量纪律：约 0.6 MB/只/日，全市场逐日约 3.4 GB/日 → 只收 config.params.yaml 里的关注集，
+  #   并由 --max_mb_per_day 兜底（超限即停止本次收数，不无声爆盘）。
+  - name: LWQuant-TickCollect
+    desc: "18:40 逐笔（分笔）日更收集（关注集；tick.db 追加，历史 tick 源不提供无法回补）"
+    script: "data/fetch_tick_astock.py"
+    args: []
+    schedule: {kind: daily, time: "18:40"}
+
+  - name: LWQuant-AstockSync
+    desc: "16:20 A股新数据源增量同步（a-stock-data/mootdx/baostock：涨停四池 + 个股主力资金流 + 十大流通股东(机构/社保) + 机构调研；估值拆到 18:30 的 LWQuant-AstockValuation，避开 17:30 下班时段；分钟走 LWQuant-MinuteBackfill 不重复）"
+    script: "data/sync_astock_data.py"
+    args: ["--universe", "800", "--pool-days", "2", "--steps", "pools,moneyflow,holders,survey", "--parallel-io"]
+    schedule: {kind: daily, time: "16:20"}
+
+  - name: LWQuant-AstockValuation
+    desc: "18:30 A股估值/未复权价（baostock PE/PB/PS/PCF + 换手 + ST + 未复权 close，800 只 × 15 天；从 AstockSync 拆出，避开 17:30 下班时段）"
+    script: "data/sync_astock_data.py"
+    args: ["--universe", "800", "--valuation-days", "15", "--steps", "valuation"]
+    schedule: {kind: daily, time: "18:30"}
+
+  # ★2026-09-17 增：个股资金流日更（新浪源）
+  #   东财 push2his fflow/daykline 本机被 IP 级风控（所有参数形态 RemoteDisconnected），
+  #   改用新浪 MoneyFlow（实测 0 失败、num=1000 可回 4 年）→ moneyflow_daily 从 0 行变可用。
+  #   幂等：INSERT OR REPLACE，不删既有历史。
+  # ★2026-12-01 R728：**链式触发**示例 —— 下游任务声明 `chain.after`，上一任务一收尾就启动本任务；
+  #   原墙钟（17:25）保留为兜底，本日已成功跑过则兜底那次秒退（见 data/task_chain.py 铁律 3）。
+  - name: LWQuant-Moneyflow
+    desc: "紧接 LWQuant-AstockSync 完成即启动（新浪 MoneyFlow 主力净额/特大单；17:25 仅兜底）"
+    script: "data/migration/p11_moneyflow.py"
+    args: []
+    chain:
+      after: LWQuant-AstockSync        # 上一任务：它一收尾就拉起本任务
+      window: ["15:05", "23:59"]       # 只在这个时段内接受链式触发（盘中手动跑上一任务不动本任务）
+      gap_sec: 5                       # 上一任务收尾后留 5s，避开同一批 SQLite 连接的收尾写入
+      skip_if_done_today: true         # 本日已成功跑过 ⇒ 17:25 兜底那次直接跳过（不重复跑整轮）
+    schedule: {kind: daily, time: "17:25"}
+
+  # ★2026-09-17 增：标的清单刷新（退市股 + 退市日）
+  #   原 stock_basic 5,562 只全 status='1'、out_date 全空 → 回测存在生存偏差。
+  #   baostock query_stock_basic() 全量含 337 只已退市股票。
+  #   ⚠ 调度器（scripts/pipeline_watcher.py / data/sched_tasks.py）只支持
+  #     daily / hourly / minute 三种 kind —— **没有** weekly/monthly，
+  #     写 weekly 会被静默跳过。故这两项设为 daily，由脚本自身幂等（重复跑无副作用）。
+  - name: LWQuant-StockBasic
+    desc: "08:00 标的清单刷新（baostock 全量：补退市股与退市日，消除生存偏差；幂等）"
+    script: "data/migration/p10_stock_basic_sw.py"
+    args: ["--step", "basic"]
+    # ★R686：per-task 超时（秒）。病史：2026-11-26 21:32 这次运行在 baostock `login success!` 之后
+    #   **卡死 6 小时**（rc=124 / 21600 s），而它正常只要 **23 秒** —— 根因之一是它继承了全局
+    #   `manual.timeout_sec=21600`（6h）。这里显式声明 900 s：真挂死 15 分钟就报错，不再白占 6 小时。
+    timeout_sec: 900
+    schedule: {kind: daily, time: "08:00"}
+
+  # ★2026-09-17 增：申万行业变迁史
+  #   原 ind_* 因子用「当前行业」回溯历史 = 前视偏差；申万公开 XLS 给行业变迁史。
+  - name: LWQuant-SwIndustry
+    desc: "08:10 申万行业变迁史刷新（消除 ind_* 因子的行业前视偏差；幂等）"
+    script: "data/migration/p10_stock_basic_sw.py"
+    args: ["--step", "sw"]
+    # ★R686：per-task 超时（秒）。病史：2026-11-26 21:32 这次运行在 baostock `login success!` 之后
+    #   **卡死 6 小时**（rc=124 / 21600 s），而它正常只要 **23 秒** —— 根因之一是它继承了全局
+    #   `manual.timeout_sec=21600`（6h）。这里显式声明 900 s：真挂死 15 分钟就报错，不再白占 6 小时。
+    timeout_sec: 900
+    schedule: {kind: daily, time: "08:10"}
+
+  # ★2026-10-01 增：竞价强度信号日更（决策链「竞价信号」环节闭环）
+  #   背景：供应商 1 分钟竞价源停更后，本仓库已有 factors/opportunities/auction_sina_backfill.py
+  #   （新浪 1 分钟，实测可用且到最新交易日），但它原先**不在任何 pipeline 里**
+  #   → 决策链「竞价信号」长期显示滞后（有源无管道）。
+  #   口径：gap / v30_ratio / first5_ratio / strength，只补 20260808 之后（避免新浪降级数据覆盖旧准确值）。
+  #   代价：--candidates ≈ 1546 只 × 实测 ~2.1s/只 ≈ 55 分钟（新浪节流是硬要求，别改成并发）。
+  #   幂等：输出 logs/auction_signal_sina_<ts>.json，scan.load_auction_signals 按文件名倒序合并，重叠日期以新浪为准。
+  - name: LWQuant-AuctionSignal
+    desc: "17:45 竞价强度信号日更（候选池+持仓；新浪1分钟，供应商停更时的替代通道 → 决策链「竞价信号」闭环；约 1 小时）"
+    script: "factors/opportunities/auction_sina_backfill.py"
+    args: ["--candidates"]
+    schedule: {kind: daily, time: "17:45"}
+
+  # ★2026-10-01 增：持仓盯市兜底（决策链「持仓」环节）
+  #   持仓环节的新鲜度按盯市产物 report/position_risk_*.json 判定；原先没有任何计划任务直接跑它
+  #   （依赖 daily_pipeline 内部步骤），一旦日链失败该环节就滞后。这里补一条独立兜底，脚本幂等。
+  - name: LWQuant-PositionRisk
+    desc: "18:45 持仓盯市/风控快照兜底（report/position_risk_*.json；空仓时写空态，幂等）"
+    script: "risk/position_monitor.py"
+    args: []
+    schedule: {kind: daily, time: "18:45"}
+
+  - name: LWQuant-FactorArchive
+    desc: "17:40 因子档案链（外部因子池未接入时自动跳过）"
+    script: "data/factor_archive_chain.py"
+    args: ["--skip-gen"]
+    schedule: {kind: daily, time: "17:40"}
+
+  - name: LWQuant-DailyPipeline
+    desc: "18:30 每日全链（数据→估值/因子→机会池→Pitch→三层池→信号）"
+    script: "data/daily_pipeline.py"
+    args: []
+    schedule: {kind: daily, time: "18:30"}
+
+  - name: LWQuant-FactorDaily
+    desc: "19:15 因子池报告（lifecycle --report）"
+    script: "factors/pool/lifecycle.py"
+    args: ["--report"]
+    schedule: {kind: daily, time: "19:15"}
+
+  - name: LWQuant-FactorLifecycle
+    desc: "19:30 因子生命周期（滚动 ICIR 多窗口时序：icir60/icir120/ic60_short；因子页「ICIR60」列真值来源）"
+    script: "data/build_factor_lifecycle.py"
+    args: ["--n-codes", "800"]
+    schedule: {kind: daily, time: "19:30"}
+
+  - name: LWQuant-FactorPoolPublish
+    desc: "19:50 因子池交付刷新（manifest/health/daily_scores；必须在 FactorLifecycle 之后，否则窗口真值滞后一轮）"
+    script: "data/publish_factorpool.py"
+    args: ["--n-codes", "500"]
+    schedule: {kind: daily, time: "19:50"}
+
+  # ★2026-10-04 增：市场拥挤度本地兜底（修因子页拥挤度仪表「待生成」；只读 bars.db，幂等，实测 ≈60s）
+  - name: LWQuant-CrowdingCache
+    desc: "19:45 市场拥挤度本地兜底（data/cache/crowding/；先供应商后本地兜底，见 docs/数据说明.md）"
+    script: "scripts/build_crowding_cache.py"
+    args: ["--skip-if-fresh"]
+    schedule: {kind: daily, time: "19:45"}
+
+  # ★2026-10-04 增：市场宽度 + 市场温度本地兜底（修门户实时条/择时面板「宽度/温度 未显示值」）
+  #   温度脚本顺带刷新宽度域（同一张 bars 面板）⇒ 宽度无需单独排任务；两域共 ≈43s，--skip-if-fresh 幂等。
+  - name: LWQuant-BreadthSentimentCache
+    desc: "19:46 市场宽度+温度本地兜底（data/cache/breadth/ + sentiment/；先供应商后本地兜底，见 docs/数据说明.md）"
+    script: "scripts/build_sentiment_cache.py"
+    args: ["--skip-if-fresh"]
+    schedule: {kind: daily, time: "19:46"}
+
+  - name: LWQuant-FactorCorr
+    desc: "19:55 因子相关性矩阵（因子页「相关性」Tab 自动出热力图）"
+    script: "data/build_factor_corr.py"
+    args: []
+    schedule: {kind: daily, time: "19:55"}
+
+  - name: LWQuant-DevDriver
+    desc: "每 4h 巡检（dev_auto --sched：完整数据链 + 模拟盘 + 看板；班次 03/07/11/15/19/23）"
+    script: "dev_auto.py"
+    args: ["--sched"]
+    schedule: {kind: hourly, every_hours: 4, start: "03:00"}
+
+  # ★2026-10-04 增：adata 快照类数据入库（人气热榜 / 限售解禁 / 北向资金）—— 详见
+  #   docs/数据源补全_adata_20261004.md 与 docs/改造完成记录_20261004.md。
+  #   为什么必须挂日更：`hot_rank_ths` / `pop_rank_east` / `hot_concept_ths` / `lifting`(限售解禁)
+  #     全是**快照式** —— 上游只给「当前 / 最近一个月」状态，**漏一天即永久缺口、不可回补**
+  #     （同 LWQuant-IndexValuation、LWQuant-DimSnapshot 的模式）。
+  #   `north_flow` 本身是日频历史（可回补），但**2024-08-19 起监管取消净买入额披露**
+  #     （库内该日之后金额一律 NULL + `disclosed=0`，见 AGENTS.md「数据边界」），
+  #     一并日更以持续记录边界日之后的状态，避免有人把 NULL 当 0。
+  #   ⚠️ 两个脚本都**默认增量**；`--full` 是一次性全量重建，**不要**放进计划任务。
+  - name: LWQuant-AdataHotRank
+    desc: "18:05 adata 快照入库（同花顺热股100 + 热门概念20/行业20 + 东财人气100 + 限售解禁158；★快照式漏一天即永久缺口；同日重跑先删后插、幂等）"
+    script: "data/fetch_hot_rank.py"
+    args: ["--with-industry"]
+    schedule: {kind: daily, time: "18:05"}
+
+  - name: LWQuant-AdataNorthFlow
+    desc: "18:06 北向资金增量入库（沪股通/深股通/合计，2017-01-03 起；★2024-08-19 起官方停披露 → 金额置 NULL + disclosed=0；列名已按东财 MUTUAL_TYPE 口径纠正）"
+    script: "data/fetch_north_flow.py"
+    args: []
+    schedule: {kind: daily, time: "18:06"}

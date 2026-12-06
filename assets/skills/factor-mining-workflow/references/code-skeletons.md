@@ -1,6 +1,6 @@
 # 代码骨架（融合工作流实测可用版）
 
-> 全部代码在 2026-08-15 trial 中实跑通过（Python 3.13 / pandas 3.0.5 / canslim-quant .venv）。
+> 全部代码在 2026-08-15 trial 中实跑通过（Python 3.13 / pandas 3.0.5 / DSHQuant .venv）。
 > 完整可复现脚本：`_trial_alphagpt/semi_phase*.py`。
 
 ## 1. 环境与面板
@@ -10,6 +10,8 @@ import sys
 sys.path.insert(0, r"DSHQuant（本地主系统）\factor_pool\scripts")
 sys.path.insert(0, r"DSHQuant（本地主系统）\factor_pool")
 from research_engine import load_universe, get_industry   # 面板缓存 0.4s
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 from core.panel_v1 import _factor_single                  # 特征唯一入口
 from core.combo_backtest import combo_backtest            # 验收v1 组合回测
 
@@ -121,6 +123,8 @@ stats = res["stats"]   # 累计/年化/回撤/夏普/胜率
 
 ⚠️ 注意：
 - score 用 `research_engine.load_universe()` 面板即可（同 data_loader.build_universe 缓存版；规范要求 `rp.load_panel()` 口径一致即可）
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 - **域内选股天然实现**：域外股票 score=NaN，`sort_values(descending).head(top_n)` 只选到域内
 - code 口径：进 combo 前 `score.index = score.index.set_levels(score.index.levels[1].str.split('.').str[0].str.zfill(6), level=1)`（若带后缀）
 

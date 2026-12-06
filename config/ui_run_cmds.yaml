@@ -1,0 +1,80 @@
+# ══════════════════════════════════════════════════════════════════
+# 前端「怎么跑一轮 / 怎么复算」命令矩阵（★2026-10-06 新增）
+# 为什么放这里：工厂页与因子链页原先把 CLI 文本**写死在 HTML** 里
+#   （ui_v2/pages/factory.html 的 var CMD、factors.html 的「怎么复算」块）——
+#   违反架构铁律「前端不写死业务数据」，且命令一改要动页面代码。
+# 下发方式（只读接口，不触发任何写操作）：
+#   GET /api/live/factory        → data.run_cmd   （本文件 factory 段，行列表）
+#   GET /api/live/factor_chain   → data.run_cmds  （本文件 chain 段，行列表）
+#   GET /api/live/factor_chain   → data.run_cmd   （= chain 段首行，兼容旧前端）
+# 约定：每项一行命令，可原样复制到仓库根目录执行（工作目录 = D:\DEEPSEEK\DSHQuant）；
+#   行尾 # 注释原样展示给用户。缺本文件时后端回落内置缺省（内容与本文件一致）。
+# ══════════════════════════════════════════════════════════════════
+factory:
+  - "python -X utf8 factors/factory/cli.py selftest        # 离线自检（9 项，秒级）"
+  - "python -X utf8 factors/factory/cli.py run --stocks 300 --population 120 --generations 4 --topk 8 --theme 量价结构"
+  - "python -X utf8 factors/factory/cli.py run --engine random --stocks 150 --population 30 --generations 4   # 随机基线对照"
+  - "python -X utf8 factors/factory/cli.py prompt --out _factory_tmp/llm_prompt.txt   # 生成 LLM 提示词（LLM 引擎）"
+  - "python -X utf8 factors/factory/cli.py run --engine mixed --candidates _factory_tmp/cands.json"
+chain:
+  - "python -X utf8 validation/factor_chain/cli.py all --stocks 300"
+  - "python -X utf8 validation/factor_chain/cli.py audit      # 阶段一 数据体检"
+  - "python -X utf8 validation/factor_chain/cli.py store      # 阶段二 因子计算与存储"
+  - "python -X utf8 validation/factor_chain/cli.py ic         # 阶段三 IC/分层回测"
+  - "python -X utf8 validation/factor_chain/cli.py backtest   # 阶段四 全量回测"
+  - "python -X utf8 validation/factor_chain/cli.py oos        # 阶段五 样本外/过拟合"
+
+# ★2026-12-05 R731：通达信桥接命令组（只读；交易命令不进 UI，避免误触）
+tdx:
+  - "python -X utf8 data/tdx_bridge.py --json status            # 桥接探活：客户端/TQ/公式数/板块数"
+  - "python -X utf8 data/tdx_bridge.py --json block-list        # 读通达信自定义板块"
+  - "python -X utf8 data/tdx_bridge.py --json watchlist         # 读自选股 zxg.blk"
+  - "python -X utf8 data/tdx_bridge.py --json formula-list --type 1   # 条件选股公式清单"
+  - "python -X utf8 data/tdx_bridge.py --json screenshot --out logs/tdx_shot.png   # 抓通达信窗口"
+  - "python -X utf8 data/tdx_bridge.py --json signals            # 读自定义外部数据"
+
+# ★2026-12-05 R732：东方财富桥接命令组（只读）
+em:
+  - "python -X utf8 data/em_bridge.py --json status          # 终端/HTTP/掘金 三通道探活"
+  - "python -X utf8 data/em_bridge.py --json snapshot --page-size 20   # 全市场截面（估值表兜底）"
+  - "python -X utf8 data/em_bridge.py --json screen --min-pct 3 --max-pe 80 --limit 20   # 条件筛选"
+  - "python -X utf8 data/em_bridge.py --json reports --kind balance --code 600300   # 三大报表"
+  - "python -X utf8 data/em_bridge.py --json push-block --block DSH东财筛选 --min-pct 3 --max-pe 80 --limit 20   # 筛选结果直接落通达信板块"
+  - "python -X utf8 data/em_bridge.py --json window --action screenshot --out logs/em_shot.png   # 抓终端窗口"
+  - "python -X utf8 data/em_tdx_pipeline.py --json   # 盘后流水线：筛选→板块→预警（15:10）"
+  - "python -X utf8 data/em_tdx_push.py --json   # 盘后推送：命中清单+预警价（15:20）"
+# ★2026-12-06 R767：同花顺桥接命令组（只读）
+ths:
+  - "python -X utf8 data/ths_bridge.py --json status    # 同花顺/远航版 进程·窗口·9500 探活"
+  - "python -X utf8 data/ths_bridge.py --json blocks --limit 10    # 远航版板块文件统计"
+  - "python -X utf8 data/ths_bridge.py --json window --action screenshot --out logs/ths_shot.png    # 抓窗口"
+  - "python -X utf8 data/ths_bridge.py --json tree --limit 20    # 远航版板块树（名称+成分数）"
+  - "python -X utf8 data/ths_bridge.py --json export --name \"上证180\" --tdx-block THS_上证180    # 导出为通达信板块"
+  - "python -X utf8 data/ths_bridge.py --json export-all --keywords 行业,概念,指数 --max-blocks 30    # 批量导出"
+  - "python -X utf8 tools/research_brief.py --ths 上证180 --limit 10    # 只在 THS 板块内选股"
+# ★2026-12-06 R783：四端数据源
+datafeed:
+  - "python -X utf8 data/datafeed.py --json probe    # 探测四端健康与延迟"
+  - "python -X utf8 data/datafeed.py --json bars 600519 --days 30    # 自动选最快源取日线"
+  - "python -X utf8 data/datafeed.py --json quote 600519,000001    # 自动选最快源取快照"
+  - "python -X utf8 data/datafeed.py --json stats    # 各源成功/失败/延迟统计"
+# ★2026-12-06 R785：大智慧 / 益盟
+dzh:
+  - "python -X utf8 data/dzh_bridge.py --json status    # 大智慧进程/端口/板块文件"
+  - "python -X utf8 data/dzh_bridge.py --json names --limit 20    # 板块名表"
+  - "python -X utf8 data/dzh_bridge.py --json master --limit 20   # 证券主表(代码/名称)"
+ym:
+  - "python -X utf8 data/ym_bridge.py --json status    # 益盟进程/目录"
+  - "python -X utf8 data/ym_bridge.py --json groups --limit 20    # 概念板块清单"
+# ★2026-12-06 R786：本地行情仓 / 自动补数
+datastore:
+  - "python -X utf8 data/datastore.py --json ensure 600519 --days 120    # 补单只入仓"
+  - "python -X utf8 data/datastore.py --json missing --limit 50    # 缺口巡检"
+autofill:
+  - "python -X utf8 data/autofill.py --json plan --limit 800    # 巡检"
+  - "python -X utf8 data/autofill.py --json run --limit 500    # 盘后补全"
+  - "python -X utf8 data/autofill.py --json gen-tasks    # 生成缺失数据下载任务"
+# ★2026-12-06 R792：单文件仪表盘
+dashboard:
+  - "python -X utf8 tools/dashboard.py --out logs/dashboard.html    # 生成离线仪表盘"
+  - "python -X utf8 tools/dashboard.py --quick --out logs/dashboard_quick.html    # 快速版"

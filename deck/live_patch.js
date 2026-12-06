@@ -140,7 +140,16 @@
       kpis[2].textContent = thr.pitch_same_type || 80; kpis[3].textContent = d.pitch.length;
     }
     var sub = q('.header .sub');
-    if (sub) sub.textContent = '数据日期 ' + (d.date || '—') + ' ｜ 实时刷新 ' + d.ts + ' ｜ ' + (d.file || '');
+    // ★2026-10-06 F-20 RE-3②③：分隔符**条件拼接**——旧写法对无 file 的端点（/api/live/watch
+    //   实测 keys 无 file）尾部留一个空 ` ｜ `；日期缺失时**整项隐藏**（不再显示无信息占位
+    //   「数据日期 —」）。读法仍是兜底式（三元/`||`）⇒ 缺字段不崩、不出现 undefined。
+    if (sub) {
+      sub.textContent = [
+        (d.date ? '数据日期 ' + d.date : ''),
+        '实时刷新 ' + d.ts,
+        (d.file || '')
+      ].filter(function (s) { return !!s; }).join(' ｜ ');
+    }
     // Pitch 徽章
     var pl = q('.pitch-line');
     if (pl) {
@@ -484,17 +493,36 @@
     } catch (e) {}
     // ★2026-08-11 百轮#18 止损预警展示（池级 stop_alerts：near 临近 / triggered 触发）
     var sa = d.stop_alerts || {};
-    var sec2 = null; // ????????
+    // ★2026-09-25 修复：原 `var sec2 = null;` 占位使整块 `if (sec2)` 永不执行 →
+    //   止损预警横幅（#lw-stop-alert）功能静默死亡，而同函数别处仍在用 d.stop_alerts。
+    //   宿主容器与同文件 #lw-advice 同源（首个 .section；缺失时退到 .wrap / body）。
+    //   口径：live_holdings 已把 stop_alerts.entries 裁剪为「真实持仓相关条目」
+    //   （后端注释：前端只用这些），故按 entries 逐条统计 NEAR/TRIGGERED
+    //   （与门户 held_near/held_triggered 同口径）；entries 缺失时退回池级汇总并标注「全池」。
+    var saEntries = sa.entries || [];
+    var saHeld = saEntries.length > 0;
+    var near = 0, trig = 0;
+    if (saHeld) {
+      saEntries.forEach(function (e) {
+        if (e && e.status === 'TRIGGERED') trig++;
+        else if (e && e.status === 'NEAR') near++;
+      });
+    } else {
+      near = sa.near || 0; trig = sa.triggered || 0;
+    }
+    var saMon = saHeld ? saEntries.length : (sa.monitored || 0);
+    var sec2 = document.querySelector('.section') || document.querySelector('.wrap') || document.body;
     if (sec2) {
-      var near = (sa.near || 0), trig = (sa.triggered || 0);
       var saEl = document.getElementById('lw-stop-alert');
       if (!saEl) {
         saEl = document.createElement('div'); saEl.id = 'lw-stop-alert';
-        saEl.style.cssText = 'margin:8px 0;padding:6px 12px;border-radius:8px;font-size:11.5px;'
-          + ((trig > 0 || near > 0) ? 'background:#C0392B22;border:1px solid #C0392B;color:#C0392B;' : 'background:#F0F3F8;border:1px solid #e5e9f0;color:#66788a;');
-        sec2.parentNode.insertBefore(saEl, sec2);
+        if (sec2 === document.body) document.body.appendChild(saEl);
+        else sec2.parentNode.insertBefore(saEl, sec2);
       }
-      saEl.textContent = (trig > 0 || near > 0 ? '🚨 ' : '🛡 ') + '止损预警：监测 ' + (sa.monitored || 0) + ' 只'
+      // 配色按当前状态每次刷新（原来只在首次创建时设一次 → 状态翻转后配色陈旧）
+      saEl.style.cssText = 'margin:8px 0;padding:6px 12px;border-radius:8px;font-size:11.5px;'
+        + ((trig > 0 || near > 0) ? 'background:#C0392B22;border:1px solid #C0392B;color:#C0392B;' : 'background:#F0F3F8;border:1px solid #e5e9f0;color:#66788a;');
+      saEl.textContent = (trig > 0 || near > 0 ? '🚨 ' : '🛡 ') + '止损预警（' + (saHeld ? '持仓' : '全池') + '）：监测 ' + saMon + ' 只'
         + (near > 0 ? ' ｜ ⚠️ 临近止损 ' + near + ' 只' : '')
         + (trig > 0 ? ' ｜ 🔴 已触发 ' + trig + ' 只' : '');
     }
@@ -527,6 +555,7 @@
           '<td class="mini">' + esc(p.entry_date || '—') + '</td>' +
           '<td>' + sellBtn + '</td></tr>';
       }).join('');
+      ptb.innerHTML = rows;   // ★缺陷修复：原缺该行 → 持仓表 rows 被丢弃，表格永远停在静态快照（卖出按钮/止盈止损状态不出现）
     // ★2026-08-11 百轮#40：组合绩效（净值/回撤 SVG 曲线 + 交易统计）
     // ★百轮#69：+ 沪深300 基准虚线 + 超额收益统计
     var pfb = document.getElementById('perf-box');
@@ -666,8 +695,125 @@
       }).join('') + '</table>';
   }
 
+  /* ================= 因子池（dashboard_factors.html） ================= */
+  /* ★2026-09-25 item4：原页表体是生成器烘焙的 6 行 epu_*（长期陈旧），
+     改由 /api/live/factors 的 pool.factors（含 score/status/family/source/note）+ pool.stats 实时渲染。 */
+  function renderFactors(d) {
+    if (!d || !d.ok) return;
+    var pool = d.pool || {}, stats = pool.stats || {}, bs = stats.by_status || {};
+    var facs = pool.factors || [];
+    var sub = document.querySelector('.header .sub');
+    if (sub) {
+      sub.textContent = '生成 ' + fmt(pool.ts, '—') + ' ｜ 因子池 ' + (facs.length || fmt(stats.total, 0)) + ' 个（'
+        + fmt(bs.active, 0) + ' active / ' + fmt(bs.candidate, 0) + ' candidate / ' + fmt(bs.retired, 0) + ' retired）'
+        + ' ｜ 实时刷新 ' + fmt(d.ts, '—');
+    }
+    var cnt = document.getElementById('fac-pool-count');
+    if (cnt) cnt.textContent = 'dev_auto 巡检 · ' + (facs.length || fmt(stats.total, 0)) + ' 个因子（实时）';
+    var tb = document.getElementById('fac-pool-tbody');
+    if (!tb) return;
+    var ST = { active: '🟢 active', candidate: '🟡 candidate', retired: '🔴 retired' };
+    var rows = facs.slice().sort(function (a, b) { return (+(b.score || 0)) - (+(a.score || 0)); }).map(function (f) {
+      return '<tr><td><b>' + esc(f.name) + '</b></td>'
+        + '<td>' + esc(f.family || '—') + '</td>'
+        + '<td>' + esc(ST[f.status] || f.status || '—') + '</td>'
+        + '<td>' + (f.score != null ? (+f.score).toFixed(1) : '—') + '</td>'
+        + '<td class="mini">' + esc(f.source || '—') + '</td>'
+        + '<td class="mini">' + esc(f.note || '') + '</td></tr>';
+    }).join('');
+    tb.innerHTML = rows || '<tr><td colspan="6" class="mini">因子池无记录</td></tr>';
+  }
+
+  /* ================= 竞价信号（dashboard_auction.html） ================= */
+  /* ★2026-09-25 item4：原页「最新信号日 2026-07-02」+ Top8/Bottom8 名单全为生成器烘焙。
+     改由 /api/live/auction 实时渲染（date/n/n_hot/top/hot_in_pool）。
+     缺口：该路由只下发 top（strength 降序前 30）与 hot，未下发 bottom → 下表显式声明缺口，
+     不再显示烘焙的陈旧名单（需后端补字段，见审计报告 item4）。 */
+  function renderAuction(d) {
+    if (!d || !d.ok) return;
+    var dt = String(d.date || '');
+    var dshow = /^\d{8}$/.test(dt) ? dt.slice(0, 4) + '-' + dt.slice(4, 6) + '-' + dt.slice(6, 8) : (dt || '—');
+    var sub = document.getElementById('auc-sub');
+    if (sub) {
+      sub.innerHTML = '最新信号日 <b>' + esc(dshow) + '</b> ｜ 全市场 <b>' + fmt(d.n, 0) + '</b> 只'
+        + ' · 过热（strength≥6）<b>' + fmt(d.n_hot, 0) + '</b> 只'
+        + ' · 机会池内过热 <b>' + ((d.hot_in_pool || []).length) + '</b> 只'
+        + ' ｜ 数据源：auction_signal（T-3 七年实证）· <b>点行 → 个股检测</b>';
+    }
+    var kd = document.getElementById('auc-kpi-date');
+    if (kd) kd.textContent = dshow;
+    function aucRow(r) {
+      var link = '/dashboard_stockcheck.html?code=' + encodeURIComponent(r.code);
+      return '<tr class="clk" data-code="' + esc(r.code) + '" onclick="location.href=\'' + link + '\'">'
+        + '<td>' + esc(r.code)
+        + (r.hot ? ' <span style="color:#C0392B;font-weight:700" title="strength≥6 高开放量 → 机会池减分防追高">🔥过热</span>' : '')
+        + (r.in_pool ? ' <span class="mini">机会池</span>' : '') + '</td>'
+        + '<td>' + (r.strength != null ? (+r.strength).toFixed(2) : '—') + '</td>'
+        + '<td>' + (r.gap != null ? (+r.gap * 100).toFixed(2) + '%' : '—') + '</td>'
+        + '<td>' + (r.first5_ratio != null ? (+r.first5_ratio).toFixed(2) : '—') + '</td></tr>';
+    }
+    var tb = document.getElementById('auc-top-tbody');
+    if (tb) {
+      tb.innerHTML = (d.top || []).slice(0, 8).map(aucRow).join('')
+        || '<tr><td colspan="4" class="empty">暂无竞价信号</td></tr>';
+    }
+    var bb = document.getElementById('auc-bottom-tbody');
+    if (bb) {
+      bb.innerHTML = '<tr><td colspan="4" class="empty">需后端补字段：/api/live/auction 未下发 bottom（仅 top 30 / hot）'
+        + ' —— 此处已停止显示生成器烘焙的信号日名单</td></tr>';
+    }
+  }
+
+  /* ================= 操作历史（dashboard_history.html） ================= */
+  /* ★2026-09-25 item4：原页 KPI 恒 0、两张表恒「暂无记录」——是生成器写死的空态，与真实数据不符。
+     卖出记录走 refresh 已取的 /api/live/holdings（portfolio.history）；
+     审批记录走 /api/decisions（deck_decisions*.json，独立路由故单独取）。
+     注：deck_decisions 记录无股票名字段 → 该列改为显示 pitch_meta.otype_name（表头同步改「类型」）。 */
+  function renderHistory(d) {
+    if (!d || !d.ok) return;
+    var hist = ((d.portfolio || {}).history || []);
+    var k1 = document.getElementById('hist-kpi-sell');
+    if (k1) k1.textContent = hist.length;
+    var sb = document.getElementById('hist-sell-tbody');
+    if (sb) {
+      var srows = hist.slice().reverse().map(function (h) {
+        return '<tr><td class="mini">' + esc(h.exit_date || '—') + '</td>'
+          + '<td><b>' + esc(h.code) + '</b><span class="mini"> ' + esc(h.name || '') + '</span></td>'
+          + '<td>' + (h.exit_price != null ? h.exit_price : '—') + '</td>'
+          + '<td class="mini">' + esc(h.reason || '—') + '</td></tr>';
+      }).join('');
+      sb.innerHTML = srows || '<tr><td colspan="4" class="empty">暂无卖出记录（持仓管理卖出后记录于此）</td></tr>';
+    }
+    fetch('/api/decisions', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (ds) {
+      if (!Array.isArray(ds)) return;
+      var k2 = document.getElementById('hist-kpi-dec');
+      if (k2) k2.textContent = ds.length;
+      var db = document.getElementById('hist-dec-tbody');
+      if (!db) return;
+      var drows = ds.slice().reverse().map(function (x) {
+        var act = x.action === 'buy'
+          ? '<span style="color:var(--green);font-weight:700">✅ 买入</span>'
+          : '<span style="color:var(--red)">🚫 放弃</span>';
+        var pm = x.pitch_meta || {};
+        return '<tr><td class="mini">' + esc(x.date || '') + '</td>'
+          + '<td><b>' + esc(x.code) + '</b></td>'
+          + '<td class="mini">' + esc(pm.otype_name || '—') + '</td>'
+          + '<td>' + act + '</td>'
+          + '<td class="mini">' + esc(x.target != null ? x.target : '—') + '</td>'
+          + '<td class="mini">' + esc(x.stop != null ? x.stop : '—') + '</td>'
+          + '<td class="mini">' + esc(x.note || '—') + '</td></tr>';
+      }).join('');
+      db.innerHTML = drows || '<tr><td colspan="7" class="empty">暂无审批记录</td></tr>';
+    }).catch(function () {});
+  }
+
   /* ================= 入口 ================= */
-  var RENDER = { opp: renderOpp, watch: renderWatch, tech: renderTech, holdings: renderHoldings, actions: renderActions };
+  var RENDER = { opp: renderOpp, watch: renderWatch, tech: renderTech, holdings: renderHoldings, actions: renderActions,
+    // ★2026-09-25 item4：生成页 live overlay 注册（后端已有等价 /api/live/* 路由）
+    factors: renderFactors, auction: renderAuction, history: renderHistory };
+  // ★2026-09-25 item4：页面名 → 数据路由（后端 /api/live/<name> 白名单无该页名时指向等价路由）
+  //   历史页复用 /api/live/holdings（含 portfolio.history 卖出记录）+ /api/decisions（审批记录）
+  var LIVE_SRC = { history: 'holdings' };
   // ★2026-08-11 百轮#51：待处理面板动态化（止损触发/待审批/新突破 KPI + 区块）
   function renderActions(d) {
     if (!d.ok) return;
@@ -717,9 +863,18 @@
     }
   }
   // ★2026-08-11 百轮#17 择时横幅（决策相关页通用）：当前是否适合买入 + 环境适配（fetch /api/timing）
+  // ★2026-10-04 修（C5 硬编码业务值 / AGENTS 铁律 1）：环境适配的 otype 清单原写死在 JS
+  //   （`['breakout','tech_sentiment','reversal']`，策略类型是"会变的东西"，增删类型要改前端）；
+  //   改为**从接口取**：类型 = /api/timing 的 regime_fit.map 键（后端按当前择时模型下发，新增类型自动出现），
+  //   中文名 = /api/live/enums 的 otypes（与 ui_v2/core/render.js:88-105 同一份枚举下发）。
   function timingBanner() {
     if (['opp', 'watch', 'holdings', 'pitch', 'pool', 'actions'].indexOf(page) < 0) return;
-    fetch('/api/timing', { cache: 'no-store' }).then(function (r) { return r.json(); }).then(function (tm) {
+    Promise.all([
+      fetch('/api/timing', { cache: 'no-store' }).then(function (r) { return r.json(); }),
+      fetch('/api/live/enums', { cache: 'no-store' }).then(function (r) { return r.json(); })
+        .catch(function () { return {}; })
+    ]).then(function (res) {
+      var tm = res[0], OT = (res[1] || {}).otypes || {};
       if (!tm || !tm.level) return;
       var host = document.querySelector('.header') || document.querySelector('.hero');
       if (!host) return;
@@ -729,7 +884,10 @@
         + (tm.level === '适合买入' ? 'background:#0F6E5622;border:1px solid #0F6E56;color:#0F6E56;'
           : (tm.level === '谨慎买入' ? 'background:#D4A84322;border:1px solid #D4A843;color:#8a6d1a;'
             : 'background:#C0392B22;border:1px solid #C0392B;color:#C0392B;'));
-      var rf = tm.regime_fit && tm.regime_fit.map ? ' ｜ 🏷 环境适配 ' + ['breakout', 'tech_sentiment', 'reversal'].map(function (o) { return o + ' ' + (tm.regime_fit.map[o] || '0'); }).join(' · ') : '';
+      var _map = (tm.regime_fit && tm.regime_fit.map) || null;
+      var rf = _map ? ' ｜ 🏷 环境适配 ' + Object.keys(_map).map(function (o) {
+        return (OT[o] || o) + ' ' + (_map[o] || '0');
+      }).join(' · ') : '';
       var st = tm.style_state && tm.style_state.style && tm.style_state.style !== '未知' ? ' ｜ 🎨 风格 ' + tm.style_state.style : '';   // ★#127 风格门控展示
       b.innerHTML = tm.emoji + ' 市场择时：' + esc(tm.level) + '（' + tm.score + ' 分）' + rf + st;
       host.appendChild(b);
@@ -751,7 +909,7 @@
   function refresh() {
     // ★2026-08-11 百轮#30：未注册页（pitchtrack 等有自身刷新逻辑）不发 /api/live 请求（避免 404 冗余）
     if (!RENDER[page] && page !== 'pool') return;
-    fetch('/api/live/' + page, { cache: 'no-store' })
+    fetch('/api/live/' + (LIVE_SRC[page] || page), { cache: 'no-store' })
       .then(function (r) { return r.json(); })
       .then(function (d) {
         _lastData = d;
@@ -774,14 +932,34 @@
             .then(function (sd) { try { renderStrongHits(sd); } catch (e) {} })
             .catch(function () {});
         }
-        // ★数据联动提示：数据文件变化（file 名）→ 提示（ts 是请求时间不能用）
-        if (d && d.ok && (d.file || d.date)) {
-          var _sig = d.file || d.date;
-          if (_lastTs !== null && _lastTs !== _sig) {
-            toastData('🔄 数据已更新' + (d.date ? '（数据日 ' + d.date + '）' : ''));
+        // ★数据联动提示：数据变化 → 提示（ts 是请求时间不能用）
+        // ★2026-10-06 F-20 RE-3①：旧条件 `d.file || d.date` 对 `/api/live/actions`、`/api/live/factors`
+        //   两个键**都没有**（实测 keys）⇒ 这两页的"已更新"提示**永不触发**。新签名：
+        //   file/date 优先（数据文件换代最准），都没有时退化为**响应结构指纹**——剔除每次请求
+        //   都变的 `ts` 与恒定 `ok` 后取 32 位字符串哈希 ⇒ 数据真的变了签名才变，**不是每次
+        //   轮询都弹**。
+        //   ★指纹**就地算**、不抽成 `sig(d)` 函数：`check_ui_fields.py:1187` 的 `_helper_refs`
+        //     把「`f(d)` 调用 ↦ 定义体里 d 的字段」整包归入**必读式**，抽成函数会让 `d.file`
+        //     从"兜底读"变成"必读 ⇒ 缺字段算异常"（实测：watch/actions/factors 三页各多 1 条
+        //     假异常"用 d.file 但 API 无此字段"）。
+        var _sig = null;
+        if (d && d.ok) {
+          if (d.file || d.date) {
+            _sig = String(d.file || d.date);
+          } else {
+            var _c = {}, _ks = Object.keys(d);
+            for (var _i = 0; _i < _ks.length; _i++) {
+              if (_ks[_i] !== 'ts' && _ks[_i] !== 'ok') _c[_ks[_i]] = d[_ks[_i]];
+            }
+            var _s = JSON.stringify(_c), _h = 5381;
+            for (var _j = 0; _j < _s.length; _j++) _h = ((_h * 33) ^ _s.charCodeAt(_j)) >>> 0;
+            _sig = 'fp:' + _h.toString(16) + ':' + _s.length;
           }
-          _lastTs = _sig;
         }
+        if (_sig !== null && _lastTs !== null && _lastTs !== _sig) {
+          toastData('🔄 数据已更新' + (d.date ? '（数据日 ' + d.date + '）' : ''));
+        }
+        if (_sig !== null) _lastTs = _sig;
       })
       .catch(function () { /* 网络失败静默 */ });
   }

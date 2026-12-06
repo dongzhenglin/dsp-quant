@@ -25,9 +25,11 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 LOGS = BASE / "logs"
-DB = Path(r"data/cache/factor_pitch_perf.db")
 
 sys.path.insert(0, str(BASE))
+
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+DB = CACHE_DIR / "factor_pitch_perf.db"
 
 
 def _pitch_files():
@@ -104,6 +106,14 @@ def build():
 
     n_row = 0
     n_covered = 0
+    n_dup = 0
+    # ★2026-10-09：主键 (factor, code, entry_date)，但远期池里同一 (code, entry_date)
+    #   可能来自多个来源/pool_type 批次（实测 163 条里 14 个键重复，最多同一键 8 次），
+    #   展开后 58 个主键碰撞 ⇒ 直接 INSERT 必抛
+    #   sqlite3.IntegrityError: UNIQUE constraint failed: factor_pitch.factor, factor_pitch.code, factor_pitch.entry_date
+    #   （日链「因子归因库（推荐质量）」步必失败）。现按键去重后再落库：
+    #   同键保留「业绩数据更全」的那行（t5 非空 > t1 非空 > 其它），严格 INSERT（不用 OR REPLACE）。
+    seen = {}   # (factor, code, entry_date) → (优先分, 行, 因子, t1, t5, excess)
     per_factor = defaultdict(list)
     for e in entries:
         code = e["code"]
@@ -124,13 +134,26 @@ def build():
         excess = (t1 - mkt1) if (t1 is not None and mkt1 is not None) else None
         src = e.get("pool_type") or "legacy"
         for fname, fval in factors.items():
-            con.execute("""INSERT INTO factor_pitch VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                        (fname, code, e.get("entry_date", ""), otype, src,
-                         fam, (pm or {}).get("score") or e.get("score"), sp.get("stop_loss_pct"),
-                         t1, t5, t20, t60, 1 if t5 is not None else 0,
-                         mkt1, excess, src))
-            per_factor[fname].append({"t1": t1, "t5": t5, "excess": excess})
-            n_row += 1
+            _edate = e.get("entry_date", "")
+            key = (fname, code, _edate)
+            _prio = 2 if t5 is not None else (1 if t1 is not None else 0)
+            if key in seen:
+                n_dup += 1
+                if _prio <= seen[key][0]:
+                    continue
+            seen[key] = (
+                _prio,
+                (fname, code, _edate, otype, src,
+                 fam, (pm or {}).get("score") or e.get("score"), sp.get("stop_loss_pct"),
+                 t1, t5, t20, t60, 1 if t5 is not None else 0,
+                 mkt1, excess, src),
+                fname, t1, t5, excess)
+
+    # 去重后落库（严格 INSERT；冲突要暴露成 bug，而不是被 OR REPLACE 静默盖掉）
+    for _prio, _row, _fname, _t1, _t5, _excess in seen.values():
+        con.execute("""INSERT INTO factor_pitch VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""", _row)
+        per_factor[_fname].append({"t1": _t1, "t5": _t5, "excess": _excess})
+    n_row = len(seen)
 
     # 因子聚合
     for fname, lst in per_factor.items():
@@ -149,7 +172,8 @@ def build():
     con.commit()
     n_factors = len(per_factor)
     con.close()
-    print(f"✅ 建库完成: {n_row} 行（{n_factors} 个因子）| 归因覆盖 {n_covered}/{len(entries)} = {n_covered*100//max(len(entries),1)}%")
+    print(f"✅ 建库完成: {n_row} 行（{n_factors} 个因子）| 归因覆盖 {n_covered}/{len(entries)} = {n_covered*100//max(len(entries),1)}%"
+          f"| 同键去重跳过 {n_dup} 行（同 factor+code+entry_date 多来源批次）")
     print(f"数据库: {DB}")
     return n_row, n_factors
 

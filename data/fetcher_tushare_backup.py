@@ -24,10 +24,19 @@ def _cfg():
     if _BASE is None:
         import yaml
         cfg = yaml.safe_load((Path(__file__).resolve().parent.parent / "config" / "params.yaml")
-                             .read_text(encoding="utf-8"))
-        b = cfg["data"]["tushare_backup"]
-        _BASE = b["url"].rstrip("/")
-        _KEY = b["api_key"]
+                             .read_text(encoding="utf-8")) or {}
+        # ★params.yaml 是最小配置：data.tushare_backup 属**用户私有配置**，缺省不存在
+        #  （只在 params.yaml.example 里）→ 原 cfg["data"]["tushare_backup"] 直接 KeyError。
+        b = (cfg.get("data") or {}).get("tushare_backup") or {}
+        # ★2026-11-18 R365：支持环境变量（不必改仓内 params.yaml）
+        url = str(b.get("url") or os.environ.get("TUSHARE_BACKUP_URL") or "").strip()
+        key = str(b.get("api_key") or os.environ.get("TUSHARE_BACKUP_API_KEY") or "").strip()
+        if not url or not key:
+            raise RuntimeError(
+                "未配置备用数据源 data.tushare_backup(url/api_key)（或环境变量 "
+                "TUSHARE_BACKUP_URL / TUSHARE_BACKUP_API_KEY）：缺省表示未接入该备用源")
+        _BASE = url.rstrip("/")
+        _KEY = key
     return _BASE, _KEY
 
 

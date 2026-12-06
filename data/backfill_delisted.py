@@ -37,10 +37,10 @@ for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
 from data.fetcher_baostock import fetch_daily  # 已修复 isST 解析（F-1）
 
-CACHE_DIR = Path(r"data\cache")
+# ★2026-09-17 路径锚定：CACHE_DIR 改由上方 data.cache 规范解析器提供
 DELISTED_CSV = CACHE_DIR / "delisted_list.csv"
 LOG_DIR = BASE / "logs"
 PROGRESS_FILE = LOG_DIR / "backfill_delisted_progress.txt"

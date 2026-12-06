@@ -1,0 +1,7 @@
+version: 1
+strategies:
+- id: vol_breakout
+  name: 放量突破
+  entry: pct > 3 and vol_ratio5 > 1.8 and close >= new_high60 * 0.99
+  exit: close < ma20
+  top_n: 10

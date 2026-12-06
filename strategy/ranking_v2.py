@@ -33,17 +33,37 @@ sys.path.insert(0, str(BASE))
 import numpy as np
 import pandas as pd
 
-BARS_DB = Path(r"D:/劳威派量化数据/cache/bars.db")
-FIN_DB = Path(r"D:/劳威派量化数据/cache/finance.db")
-BASIC_DB = Path(r"D:/劳威派量化数据/cache/stock_basic.db")
-MV_CSV = Path(r"D:/劳威派量化数据/cache/circ_mv_map_full.csv")
+# ★2026-09-13 数据目录动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为 Path(r"D:/劳威派量化数据/cache/...") 主系统绝对路径——本机不存在该目录
+#   → load_close_panel 抛 sqlite3.OperationalError: unable to open database file，
+#   三层池（strategy/pool_layers.py 依赖 ranking_v2）整体失败、output/pool_layers_*.json
+#   从未产出（系统状态「观察池 滞后」根因）。统一走 data.cache.CACHE_DIR
+#   （LWQUANT_CACHE_DIR 环境变量 > config/params.yaml data.cache_dir > 仓库 data/cache）。
+try:
+    from data.cache import CACHE_DIR as _CACHE_DIR
+except Exception:                                    # 兜底：导入失败退回仓库内相对目录
+    _CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"
+
+BARS_DB = _CACHE_DIR / "bars.db"
+FIN_DB = _CACHE_DIR / "finance.db"
+BASIC_DB = _CACHE_DIR / "stock_basic.db"
+# ★2026-10-06 收敛（数据边界第 38 条）：删除静态快照 `circ_mv_map_full.csv`
+#   （本机不存在、全仓含 git 无生产者、会过期）⇒ 市值走 strategy/mv_source.py（hist_mv.db PIT）。
+
+# ★2026-10-04 G-a（task-7 / D1 同款）：本模块 4 处读 bars.db 主库 / bars_incr_*.db / finance.db
+#   —— 都是**生产库读路径**，且 `load_close_panel` 的"双库合并"正是为了拿到最新已提交日：
+#   原 `?mode=ro&immutable=1` 完全不读未 checkpoint 的 `-wal`，会让增量行/最新报告期静默缺失
+#   （受控实验见 _verify/audit_reports/fixes_D.md §D1）。守卫 data/ro_connect.py:71 决定
+#   immutable 是否安全（bars.db 是 WAL 库 ⇒ 恒回落 mode=ro；非 WAL 的增量库仍放行 immutable）。
+from data.ro_connect import connect_ro    # noqa: E402
+_connect_ro = connect_ro    # 兼容既有调用方（Ga-S 逐文件接入判据）
 
 
 def load_close_panel(days=300, end=None) -> pd.DataFrame:
     """近 N 个交易日全市场 close+volume 面板（date × code，qfq）
     ★2026-08-07 扩展：days 默认 130→300（决策池技术确认需要 MA200/52 周高点）；
     返回 (close_df, volume_df) 双面板"""
-    con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+    con = _connect_ro(BARS_DB, timeout=3)
     # ★#143 双库合并：主库写保护后增量库含最新日（08-12 起排行不虚标旧日）
     if end:
         last = con.execute(
@@ -56,7 +76,7 @@ def load_close_panel(days=300, end=None) -> pd.DataFrame:
             from pathlib import Path as _P
             for _p in sorted(_P(BARS_DB).parent.glob("bars_incr_*.db"))[-3:]:
                 try:
-                    _c = sqlite3.connect(f"file:{_p}?mode=ro&immutable=1", uri=True, timeout=3)
+                    _c = _connect_ro(_p, timeout=3)
                     _m = _c.execute(
                         "SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
                     _c.close()
@@ -74,7 +94,7 @@ def load_close_panel(days=300, end=None) -> pd.DataFrame:
         from pathlib import Path as _P
         for _p in sorted(_P(BARS_DB).parent.glob("bars_incr_*.db"))[-3:]:
             try:
-                _c = sqlite3.connect(f"file:{_p}?mode=ro&immutable=1", uri=True, timeout=3)
+                _c = _connect_ro(_p, timeout=3)
                 _df2 = pd.read_sql(
                     "SELECT date, code, close, volume, high, low FROM daily_bar "
                     "WHERE adjust='qfq' AND date<=? AND close>0", _c, params=(last,))
@@ -99,9 +119,13 @@ def load_close_panel(days=300, end=None) -> pd.DataFrame:
 
 
 def load_fundamentals(end=None) -> pd.DataFrame:
-    """最新一期财报基本面（roe / sq_net_yoy，PIT：period <= end）"""
-    con = sqlite3.connect(str(FIN_DB))
-    sql = """SELECT f.code, f.period, f.roe, f.sq_net_yoy, f.revenue, f.net_profit
+    """最新一期财报基本面（roe / sq_net_yoy，PIT：period <= end）
+    ★2026-09-13 口径归一（★2026-09-17 更正同比口径）：finance_report 的 `roe` 实测为**百分数**
+      （roe 22.23=22.23%），而 `sq_net_yoy` 实测为**比率**（8.35=+835%；akshare_ths/tdx-gpcw 两源一致，
+      裁决记录见 data/finance_units 模块头）。本引擎按比率消费（roe>=0.05 即 5%、输出 *100 转 %）
+      → 读取口统一归一，否则 ROE 门槛实为 0.05% 且 174% 的脏值会被排到第 1（观察池质量失真）。"""
+    con = _connect_ro(FIN_DB, timeout=3)
+    sql = """SELECT f.code, f.period, f.roe, f.sq_net_yoy, f.revenue, f.net_profit, f.source
              FROM finance_report f
              JOIN (SELECT code, MAX(period) p FROM finance_report
                    WHERE period <= ? GROUP BY code) m ON f.code=m.code AND f.period=m.p
@@ -109,6 +133,8 @@ def load_fundamentals(end=None) -> pd.DataFrame:
     df = pd.read_sql(sql, con, params=(end or "2099-12-31",))
     con.close()
     df = df.drop_duplicates("code")
+    from data.finance_units import normalize_finance_frame
+    df = normalize_finance_frame(df)
     df = df.rename(columns={"sq_net_yoy": "nyoy"})
     return df.set_index("code")
 
@@ -133,7 +159,7 @@ def rank(date: str = None, n: int = 30) -> dict:
         if not _last:
             try:
                 import sqlite3 as _s
-                _c = _s.connect(str(BARS_DB))
+                _c = connect_ro(BARS_DB)
                 _last = _c.execute(
                     "SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
                 _c.close()
@@ -183,22 +209,26 @@ def rank(date: str = None, n: int = 30) -> dict:
                 left_on="code6", right_index=True, how="left")
     f = f.drop(columns=["code6"])
 
-    # 市值（快照，信息展示用）
-    mv = {}
-    if MV_CSV.exists():
-        try:
-            m = pd.read_csv(MV_CSV, encoding="utf-8-sig")
-            mv = {str(r.ts_code).upper(): float(r.circ_mv) / 10000 for r in m.itertuples()}
-        except Exception:
-            pass
-    f["mv_yi"] = pd.Series(mv).reindex(f.index)
+    # 市值（★2026-10-06 收敛，数据边界第 38 条：原读静态快照 circ_mv_map_full.csv（无生产者/会过期）
+    #   → 统一走唯一取数入口 strategy/mv_source.py；键 = hist_mv 原样**带后缀大写**，与 f.index 同格式；
+    #   PIT：取 ranking 日期 `date` 所在月**之前**的最近完整月）
+    from strategy import mv_source as _mvsrc
+    _mv_month, _mv_raw = _mvsrc.load_asof(date)
+    f["mv_yi"] = pd.Series(_mv_raw).reindex(f.index)
+    print(f"[ranking_v2] 市值 = {_mvsrc.MV_DB.name}::hist_mv 月 {_mv_month}"
+          f"（PIT < {str(date)[:7]}），覆盖 {int(f['mv_yi'].notna().sum())}/{len(f)} 只（亿元）")
 
     # ---- 数据清洗（优中选优前提：盈利 + 无脏数据）----
-    f["nyoy"] = pd.to_numeric(f["nyoy"], errors="coerce").clip(-300, 300)  # 异常同比截断
-    f["roe"] = pd.to_numeric(f["roe"], errors="coerce")
+    # ★2026-09-13：归一后均为比率；同比截断到 ±300%
+    #   ★2026-09-17 更正：sq_net_yoy **本来就是比率**（不存在"此前数据是百分数"）；
+    #   且 finance_units 现在只对 |v|>1000 置 None（不再按源 ÷100）→ 此处 clip(-3,3)
+    #   是 growth 排序的**唯一**下游截断、实际生效（真增速 >300% 按 300% 计入）。
+    f["nyoy"] = pd.to_numeric(f["nyoy"], errors="coerce").clip(-3, 3)
+    f["roe"] = pd.to_numeric(f["roe"], errors="coerce").clip(-1, 2)   # ROE ±（-100%~200%）
+    f = f[(f["roe"].notna()) | (f["nyoy"].notna())]
 
     # ST 过滤（最新交易日 is_st=1 剔除）
-    con = sqlite3.connect(str(BARS_DB))
+    con = connect_ro(BARS_DB)
     last = con.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
     st_codes = {r[0] for r in con.execute(
         "SELECT code FROM daily_bar WHERE date=? AND is_st=1", (last,)).fetchall()}
@@ -209,11 +239,20 @@ def rank(date: str = None, n: int = 30) -> dict:
     # ★2026-08-14 审计修复：lowvol/reversal 原 ascending=True 方向反（rank(pct, ascending=True)
     #   最小值得最小分位→低波/超跌最深反而最低分，三层池推荐"高波动+高动量"股）。
     #   改 ascending=False：波动最低/超跌最深得最高分（低波+反转实证方向）。
+    # ★2026 审计修复（同类点 · direction 反）：pandas `rank(pct=True, ascending=False)` 的语义是
+    #   **值越小 → 分位越大**（实测 pd.Series([1,2,3]).rank(pct=True, ascending=False) = [1.0, .667, .333]）。
+    #   08-14 那轮把整块统一成 ascending=False，对「低值好」的因子（lowvol/reversal/max_ret20/std20/
+    #   amp20/skew20）正确，但把「高值好」的 **quality/growth 也一起反了**——
+    #   与同处注释（ROE 高→高分 / 净利同比高→高分）、模块 docstring 第 3/4 条（"ROE 降序"、
+    #   "净利润同比降序"）、硬筛选本意（"优中选优 = 高质量 + 正成长"）以及输出理由文案
+    #   （roe>0.1 → "质量良好"、nyoy>0.20 → "成长强劲"）**全部矛盾** → 该引擎实际在
+    #   "ROE≥5% 且 净利同比>0" 的合格集里偏好 ROE/增速**最低**的股票（quality+growth 占总权重 50%）。
+    #   现按意图改回 ascending=True（值越大→分位越大）。
     score = pd.DataFrame(index=f.index)
     score["lowvol"] = f["vol60"].rank(pct=True, ascending=False)      # 波动低→高分
     score["reversal"] = f["mom120"].rank(pct=True, ascending=False)   # 超跌→高分（动量反向）
-    score["quality"] = f["roe"].rank(pct=True, ascending=False)       # ROE 高→高分
-    score["growth"] = f["nyoy"].rank(pct=True, ascending=False)       # 净利同比高→高分
+    score["quality"] = f["roe"].rank(pct=True, ascending=True)        # ROE 高→高分（值大→分位大）
+    score["growth"] = f["nyoy"].rank(pct=True, ascending=True)        # 净利同比高→高分
     # ★2026-08-16 B-14：量价前四强（全负向：低彩票/低波/低振幅/低偏度 → 高分）
     score["max_ret20"] = f["max_ret20"].rank(pct=True, ascending=False)
     score["std20"] = f["std20"].rank(pct=True, ascending=False)
@@ -225,6 +264,36 @@ def rank(date: str = None, n: int = 30) -> dict:
     total = sum(score[k] * w for k, w in W.items())
     f["score"] = total * 100
 
+    # ★★2026-10-04 第十二批：**热度点名负面清单**（风控层减配，`risk/hot_flag.py`）
+    #   实测（`validation/hot_flag_effect.py`，2024-06-03~2026-09-30，T+1 引擎）：
+    #     · 20 日动量 Top20：减配（WARN×0.5 / BLOCK×0）→ 每期净超额 **+0.488pp**、夏普 0.307→**0.551**
+    #     · 直接买"被点名强度"最高的 Top20：每期 **-1.059pp**（反向效应坐实）
+    #     · 本仓主力防守 `turn_low`：Δ = **0.000pp**（点名股根本进不了低换手池）⇒ 开与不开都不动主仓
+    #   ⇒ 所以接在这里（**打分层减配**），而不是选股层：命中即按 `derate_weight` 打折。
+    #   开关与参数全在 `config/negative_list.yaml`（默认见该文件；`enable=false` 时本段零开销）。
+    try:
+        from risk.hot_flag import flag_map as _hot_flag_map, load_config as _hot_cfg
+        _hc = _hot_cfg()
+        if _hc.get("enable"):
+            _asof = date or (str(f.index.name) if f.index.name else None)
+            _fm = _hot_flag_map(_asof)
+            if _fm:
+                _hit, _blk = [], []
+                for _code in f.index:
+                    _r = _fm.get(str(_code)[:6])
+                    if not _r:
+                        continue
+                    _w = 0.0 if _r["level"] == "BLOCK" else float(_hc.get("derate_weight", 0.5))
+                    f.loc[_code, "score"] = float(f.loc[_code, "score"]) * _w
+                    f.loc[_code, "hot_flag"] = f"{_r['level']}:{_r['hits']}次({'+'.join(_r['sources'])})"
+                    (_blk if _r["level"] == "BLOCK" else _hit).append(str(_code))
+                if _hit or _blk:
+                    print(f"[负面清单] 热度点名减配：WARN {len(_hit)} 只×{_hc.get('derate_weight')}、"
+                          f"BLOCK {len(_blk)} 只×0（as_of={getattr(_fm, 'as_of', _asof)}，"
+                          f"见 config/negative_list.yaml）")
+    except Exception as _e:                                       # noqa: BLE001
+        print(f"[负面清单] 跳过（{type(_e).__name__}: {str(_e)[:60]}）—— 不影响排名主流程")
+
     # 硬筛选：优中选优 = 高质量 + 正成长（ROE≥5% 且 净利同比>0）→ 再按四因子排名
     f_valid = f[(f["roe"] >= 0.05) & (f["nyoy"] > 0)].sort_values("score", ascending=False)
     # 行业上限（★2026-08-07 观察池需求：3→5，保证观察池规模；决策池阶段再收紧分散度）
@@ -232,9 +301,15 @@ def rank(date: str = None, n: int = 30) -> dict:
     f_valid["industry"] = basic["industry"].reindex(f_valid.index).fillna("")
     picked, ind_count = [], {}
     for code in f_valid.index:
-        ind = f_valid.loc[code, "industry"]
-        if ind_count.get(ind, 0) < 5:
-            picked.append(code)
+        # ★2026-09-13 行业上限修复：行业标签缺失（本机 stock_basic.industry 5562 行全为空）
+        #   时原逻辑把所有股票归入同一个 "" 行业 → 第 6 只起全部被上限挡掉，
+        #   观察池被静默压成 5 只（output/ranking_top.json n=5 → pool_layers L1 只有 5 只）。
+        #   行业未知时不设上限（数据缺口不该制造伪约束），有行业时仍按 ≤5 分散。
+        ind = str(f_valid.loc[code, "industry"] or "").strip()
+        if ind and ind_count.get(ind, 0) >= 5:
+            continue
+        picked.append(code)
+        if ind:
             ind_count[ind] = ind_count.get(ind, 0) + 1
         if len(picked) >= n:
             break
@@ -276,7 +351,10 @@ def rank(date: str = None, n: int = 30) -> dict:
                 "vol60": round(float(r["vol60"]) * 100, 1),
                 "mom120": round(float(r["mom120"]) * 100, 1),
                 "roe": round(float(r["roe"]) * 100, 1) if pd.notna(r.get("roe")) else None,
-                "nyoy": round(float(r["nyoy"]), 1) if pd.notna(r.get("nyoy")) else None,
+                # ★2026 审计修复：nyoy 内部为比率（normalize_finance_frame 归一，clip(-3,3)），
+                #   与同 dict 的 roe/vol60/mom120（均 ×100 转 %）口径不一致 →
+                #   消费方（report/export_center.py「净利同比%」、本文件 main 打印）实为 100 倍误差。
+                "nyoy": round(float(r["nyoy"]) * 100, 1) if pd.notna(r.get("nyoy")) else None,
             },
             "reason": build_reason(r, score.loc[code], b),
         })
@@ -294,8 +372,10 @@ def build_reason(row, fscore, basic) -> str:
     parts = []
     if pd.notna(row.get("roe")) and row["roe"] > 0.1:
         parts.append(f"ROE {row['roe']*100:.1f}% 质量良好")
-    if pd.notna(row.get("nyoy")) and row["nyoy"] > 20:
-        parts.append(f"净利润同比 +{row['nyoy']:.0f}% 成长强劲")
+    # ★2026 审计修复：row["nyoy"] 为比率（+0.35 = +35%）——原 `> 20` / `+{:.0f}%` 是百分数口径，
+    #   阈值恒不成立（该理由从未出现）+ 文本会少 100 倍；按比率口径修正。
+    if pd.notna(row.get("nyoy")) and row["nyoy"] > 0.20:
+        parts.append(f"净利润同比 +{row['nyoy']*100:.0f}% 成长强劲")
     if pd.notna(row.get("vol60")) and row["vol60"] < 0.03:
         parts.append(f"60日波动 {row['vol60']*100:.1f}% 低波稳健")
     if pd.notna(row.get("mom120")) and row["mom120"] < -0.1:

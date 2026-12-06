@@ -1,0 +1,86 @@
+# 选股协议 2.0（DSH-Select 2.0）—— 通道预算 / Regime 政策 / 持有缓冲 / 硬排除
+# 读取：strategy/selection_protocol.py
+# 消费：report/daily_signal.py（买入指令聚合）、strategy/pool_layers.py（机器决策池）
+# 缺省/缺失 ⇒ 代码内置 DEFAULT 兜底（不崩溃）；改配置不改代码。
+version: 1
+enabled: true
+
+# 运行模式：
+#   active    = 生效（默认）
+#   shadow    = 只计算/披露，不改买入清单（回滚用）
+#   disabled  = 完全关闭，回到旧行为
+mode: active
+
+regime:
+  # half 档（0 < cash < 1）是否允许选股；true = 选股照跑、权重 ×(1-cash)
+  allow_selection_in_half: true
+  # cash >= exit_at 时停止新买（只减不加）
+  exit_at: 1.0
+  # pool_layers 是否在 cash>=0.5 时清空决策池（旧行为）；false = 改为半仓
+  clear_decision_at_half: false
+
+hold_band:
+  # 已持有且 rank<=band 不换，掉出才卖（Top20+Top35 实证：回撤 −2pp、换手 −29%）
+  enabled: true
+  top_n: 20
+  band: 35
+  # 最短持有天数（0 = 关闭；该参数未做组合层实证，默认不用）
+  min_hold_days: 0
+
+channels:
+  # budget = 资金占比上限（0 = 只作研究/排雷，不占资金）
+  c0_turn_low:
+    enabled: true
+    budget: 0.60
+    top_n: 20
+    rebalance_days: 40
+    weight: equal
+    # reference = 只作参考块，不进买入清单；buy = 进买入清单（槽位 14/3/3、预算权重、Top5 3/1/1）
+    mode: reference
+  c1_orthogonal:
+    enabled: true
+    budget: 0.15
+    max_names: 15
+    require_passport: true
+    formula: ""            # 空 = 未配置，预算强制 0
+  c2_event_exclusion:
+    enabled: true
+    budget: 0.0            # 只做排雷，不占 alpha 预算
+    window_days: 20
+    events: [preloss, reduction, lockup]
+  c3_pitch:
+    enabled: true
+    budget: 0.20
+    max_names: 3           # 卫星仓 ≤3 只
+    stop: atr3
+  c4_formula:
+    enabled: false
+    budget: 0.0
+    require_passport: true
+
+hard_exclusions:
+  st: true
+  delisted: true
+  beneish_high: true
+  fake_signal_block: true
+  # ★2026-12-04 事件排雷（只否决）：预亏/减持（公告 20 日窗口）+ 解禁（未来窗口）
+  event_preloss: true
+  event_reduction: true
+  event_lockup: true
+  event_window_days: 20
+  min_ipo_years: 2
+  min_amount20_yi: 0.3
+  # 以下两项当前无稳定数据源，保留开关但默认关闭（不伪造）
+  pledge_ratio_max: 0.0
+  audit_nonstandard: false
+
+construction:
+  max_weight: 0.10
+  industry_cap: 0.30
+  turnover_budget: 0.60
+  reallocate_unused: true
+  max_reallocate: 1.0
+  # 买入清单最多条数（候选，不是持仓；持仓上限仍由 strategy/portfolio.py 管）
+  max_candidates: 20
+  # 无 Pitch/机器池时是否允许「分层抽样」兜底；false = 宁缺毋滥（推荐）
+  allow_stratified_fallback: false

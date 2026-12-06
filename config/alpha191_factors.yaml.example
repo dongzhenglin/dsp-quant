@@ -1,0 +1,60 @@
+# Alpha191 因子目录模板（config/alpha191_factors.yaml）
+#
+# 加载：factors/alpha191/engine.py — 优先读 config/alpha191_factors.yaml，
+#       缺失时回退本模板（缺省不崩溃）。
+#
+# ★动态化铁律：增删/停用/改因子 = 改这个 YAML，不改代码。
+#   本模板只示范 schema；**完整 191 条**见 config/alpha191_factors.yaml。
+#
+# 字段说明：
+#   id        : alpha191_NNN —— GTJA 研报第 NNN 号因子
+#               （加 alpha191_ 前缀是为避免与本工作区已有 WorldQuant Alpha101 的
+#                alpha001~alpha101 重名冲突）
+#   formula   : GTJA 原始公式文字（唯一真源，引擎按 factors/alpha191/parser.py 解析求值）
+#               语言：+ - * / ^ 、比较 = != > < >= <= 、逻辑 & && || AND OR 、三目 ?:、
+#                     函数 DELAY/SUM/MEAN/STD/TSMAX/TSMIN/TSRANK/CORR/COVARIANCE/RANK/
+#                     DECAYLINEAR/WMA/SMA/SUMAC/SUMIF/COUNT/PROD/MAX/MIN/ABS/LOG/SIGN/
+#                     FILTER/REGBETA/REGRESI/SEQUENCE/HIGHDAY/LOWDAY
+#   fields    : 公式引用的行情字段（OPEN/HIGH/LOW/CLOSE/VOLUME/AMOUNT/VWAP/RET/
+#               BANCHMARKINDEXOPEN/BANCHMARKINDEXCLOSE）；引擎据此做前置字段校验
+#   ops       : 公式引用的算子（用于信号族归类与体检，可由构建脚本自动生成）
+#   family    : 信号族（GTJA Alpha191 研报口径全部为「量价」）
+#   direction : +1/-1/0/null；null = 方向未评估（注册进池时记 0 → 不得直接接入策略）
+#   needs     : 外部依赖标记；有值即"本地不可算"（ff3=Fama-French 三因子 / recursive=自引用递归）
+#   vars      : 可选，{中间变量名: 子公式}；用于研报"先定义 DTM/LD/HD/TR/A/B 再引用"的因子，
+#               按声明顺序求值，可引用前面的变量
+#   note      : 转录修订/缺口说明（★凡修正研报原文处必须写清依据）
+#
+# 示例（下方 3 条即是可用真因子，可直接扩写）：
+version: 1
+name: alpha191
+factors:
+  - id: alpha191_002
+    formula: (-1*DELTA((((CLOSE-LOW)-(HIGH-CLOSE))/(HIGH-LOW)),1))
+    fields: [CLOSE, HIGH, LOW]
+    ops: [DELTA]
+    family: 量价
+    direction: null
+    needs: null
+
+  # 只依赖 CLOSE 的因子可自动接入 factor_engine.FACTOR_FUNCS（单序列契约）
+  - id: alpha191_014
+    formula: CLOSE-DELAY(CLOSE,5)
+    fields: [CLOSE]
+    ops: [DELAY]
+    family: 量价
+    direction: null
+    needs: null
+
+  # 研报里有中间变量的因子：用 vars 表达，公式保持研报写法
+  - id: alpha191_069
+    formula: (SUM(DTM,20)>SUM(DBM,20)?(SUM(DTM,20)-SUM(DBM,20))/SUM(DTM,20):(SUM(DTM,20)=SUM(DBM,20)?0:(SUM(DTM,20)-SUM(DBM,20))/SUM(DBM,20)))
+    fields: [OPEN, HIGH, LOW]
+    ops: [DELAY, MAX, SUM]
+    family: 量价
+    direction: null
+    needs: null
+    vars:
+      DTM: "(OPEN<=DELAY(OPEN,1)?0:MAX((HIGH-OPEN),(OPEN-DELAY(OPEN,1))))"
+      DBM: "(OPEN>=DELAY(OPEN,1)?0:MAX((OPEN-LOW),(OPEN-DELAY(OPEN,1))))"
+    note: 补入研报中间变量 DTM/DBM 定义（按 DolphinDB gtjaAlpha69 可执行实现）

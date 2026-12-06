@@ -19,9 +19,9 @@ import subprocess
 import sys
 from pathlib import Path
 
-BASE = Path(__file__).resolve().parent
+BASE = Path(__file__).resolve().parent.parent   # ★项目根（原为 .parent=scripts/ → PY/dev_auto.py/data/logs 全部指错，菜单项必然失败）
 PY = BASE / ".venv" / "Scripts" / "python.exe"
-DATA_DIR = Path("data")
+DATA_DIR = BASE / "data"                        # ★不再依赖 CWD（原 Path("data") 非仓库根启动时指错/建空目录）
 
 MENU = """
 ══════════════════════════════════════════

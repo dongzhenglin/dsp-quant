@@ -1,0 +1,65 @@
+# ============================================================================
+# 外部策略/因子导入目录 —— 模板（开源包随包发布，不含原站私有数据）
+# ============================================================================
+# 复制为 config/ext_gitcn_factors.yaml 后按需增删。factors/ext_gitcn_factors.py
+# 读取本目录求值：**新增/停用因子 = 改本文件，不改代码**（AGENTS.md 动态化铁律）。
+# 主文件缺失时引擎自动回退到本 .example，二者皆缺则返回空目录（不崩溃）。
+#
+# schema：
+#   name      因子名（全局唯一，须先核对 data/cache/factor_pool.db 无同名同构）
+#   cn        中文名
+#   src       来源（站点项目 + 研报出处）
+#   spec      求值方式，必须是因子引擎已实现的 spec 之一
+#   params    该 spec 的参数（窗口/阈值/字段）
+#   family    因子族（量价/筹码/资金/政策/…）
+#   needs     所需面板字段（缺字段时引擎抛 MissingField，**不静默出 NaN**）
+#   direction +1/-1/null —— ★未跑实测 IC 前必须留 null，消费端不得当已定向因子用
+#   status    candidate（默认，未入池）| needs_extra（数据不足，暂不可算）
+#   note      实现要点 / 口径坑 / 硬缺陷
+#
+# 警告：`direction` 与 `status` 由**实测**决定，禁止凭直觉填写。
+# ============================================================================
+version: 1
+source_site: "https://gitcn.org"
+imported_at: "YYYY-MM-DD"
+
+factors:
+  # ── 示例：均线收敛发散族（开源证券·开源量化评论91）──
+  - name: ma_conv_price
+    cn: "均线收敛_价格"
+    src: "QuantsPlaybook / 20240414 开源证券·开源量化评论(91)"
+    spec: ma_convergence
+    params: {x: close, periods: [5, 10, 20, 60, 120]}
+    family: 量价
+    needs: [close]
+    direction: null
+    status: candidate
+    note: "stack([X,MA5,MA10,MA20,MA60,MA120]) 纵向 std → -ln(1+std)。★库中 pcf 已被市现率占用，故改名。"
+
+  # ── 示例：CGO 处置效应（广发·行为金融因子研究之一）──
+  - name: cgo_20
+    cn: "资本利得突出量_20日"
+    src: "QuantsPlaybook / 20170707 广发证券·处置效应因子"
+    spec: cgo
+    params: {window: 20, turnover_mode: turn}
+    family: 量价
+    needs: [close, turn]
+    direction: null
+    status: candidate
+    note: "w_i∝t_i·Π(1-t_j) 归一 → RP=Σw·均价 → CGO=close/RP-1。turnover_mode=amount 时改用指数衰减权重（见引擎口径声明）。"
+
+  # ── 示例：布尔选股规则连续化（Sequoia-X 高旗形整理）──
+  - name: sqx_htf_score
+    cn: "高旗形整理_连续分"
+    src: "Sequoia-X / HighTightFlagStrategy"
+    spec: sqx_htf
+    params: {mom_win: 40, mom_min: 1.6, tight_win: 10, tight_max: 1.15, level_min: 0.8, vol_win: 20, vol_max: 0.6}
+    family: 量价
+    needs: [high, low, close, volume]
+    direction: null
+    status: candidate
+    note: "原为 4 条件 AND 布尔筛（无法算 IC），此处连续化为满足度分。★原代码阈值写死，未处理 20%/ST5% 涨跌幅制度。"
+
+rejected:
+  - name: example_rejected
+    reason: "与库内 xxx 同口径 → 重复；或数据不可得（说明具体原因）"

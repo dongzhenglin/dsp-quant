@@ -19,8 +19,15 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
 
-BARS_DB = r"data/cache/bars.db"
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+#   原为相对路径 r"data/cache/bars.db"：工作目录非仓库根时会**静默新建空库**并返回 0 行
+#   → 假信号 flag 恒判"无数据"（BLOCK 一票否决形同虚设），同时污染 CWD。
+#   改走 data/cache.py 规范解析器（优先 LWQUANT_CACHE_DIR）——写法同 risk/stock_risk.py:40-44。
+from data.cache import DEFAULT_DB as _DEFAULT_BARS_DB   # noqa: E402
+
+BARS_DB = str(_DEFAULT_BARS_DB)
 
 FLAG_DEFS = {
     "FS-1":  {"name": "坟包假突破", "level": "BLOCK", "rule": "近30日出现 尖顶+连阴+平底 三形态（假突破收割）"},
@@ -35,6 +42,12 @@ FLAG_DEFS = {
     "FS-10": {"name": "破净率阈值过期", "level": "INFO", "rule": "2025后破净率>10% 阈值需重校准（注册制后破净常态化）"},
     "FS-11": {"name": "超跌接飞刀", "level": "WARN", "rule": "MA60 向下 + 近20日跌>15%（80%亏损买入时 MA60 下行）"},
     "FS-12": {"name": "无量突破", "level": "WARN", "rule": "突破日量能<1.5×5日均量（无量突破=诱多）"},
+    # ★2026-10-04 第十二批：热度点名（levistock 开盘红口径）——**反向/回避**类 flag
+    #   实测：当天被点名为「风向标」或正面事件点名 → 之后 20 日跑输，ICIR -0.274/-0.283（t=-5.6/-6.3），
+    #   2024/25/26 分年同号不翻转。★默认关闭（config/negative_list.yaml::enable），
+    #   因为该效应在低换手防守组合上增量≈0；开启后由本模块统一判定，等级可由 block_on_hits 升级 BLOCK。
+    "FS-13": {"name": "热度点名（反向）", "level": "WARN",
+              "rule": "近 N 日被开盘红风向标/正面事件流点名（关注度过高，20 日跑输；见 risk/hot_flag.py）"},
 }
 
 
@@ -43,8 +56,9 @@ def compute_flags(codes: list, date: str = None, con=None) -> dict:
     ★2026-08-10：支持外部连接注入（con）——调用方可传 immutable 只读连接避免 20s 锁等待
     """
     import pandas as pd
-    if con is None:
-        con = sqlite3.connect(BARS_DB)
+    _own_con = con is None
+    if _own_con:
+        con = connect_ro(BARS_DB)
     if date is None:
         date = con.execute("SELECT MAX(date) FROM daily_bar").fetchone()[0]
     out = {}
@@ -88,10 +102,26 @@ def compute_flags(codes: list, date: str = None, con=None) -> dict:
             vr5 = vol.iloc[-1] / vol.iloc[-6:-1].mean() if vol.iloc[-6:-1].mean() > 0 else 0
             if ret1 > 0.03 and vr5 < 1.5:
                 flags.append({"flag": "FS-12", "detail": f"涨 {ret1:.1%} 但量 {vr5:.1f}×5日均"})
-        level = "BLOCK" if any(FLAG_DEFS[f["flag"]]["level"] == "BLOCK" for f in flags) else \
+        # FS-13: 热度点名（★2026-10-04 第十二批，levistock 开盘红口径；默认关闭）
+        #   ★这里是**风控层**接线点：命中即进 risk_dim["fake"]/["fake_level"]，
+        #   由 factors/opportunities/stock_check.py 施加扣分（WARN -3 / BLOCK -20）——
+        #   消费方**不需要改代码**，开关在 config/negative_list.yaml。
+        try:
+            from risk.hot_flag import flag_one as _hot_flag_one
+            _hf = _hot_flag_one(code, date)
+            if _hf:
+                flags.append({"flag": "FS-13", "level": _hf["level"],
+                              "detail": f"近{len(_hf['days'])}日被点名 {_hf['hits']} 次（{'+'.join(_hf['sources'])}）"
+                                        f"，20日跑输 ICIR-0.27；{_hf['why'][:60]}"})
+        except Exception:                                        # noqa: BLE001
+            pass                                                 # flag 层不得因负面清单不可用而整体失败
+        # ★等级判定：允许单条 flag 自带 level（FS-13 由 block_on_hits 动态升级 BLOCK），
+        #   否则回落到 FLAG_DEFS 的静态等级。旧写法只认 FLAG_DEFS ⇒ 动态升级永远不生效。
+        level = "BLOCK" if any((f.get("level") or (FLAG_DEFS.get(f["flag"], {}) or {}).get("level")) == "BLOCK"
+                               for f in flags) else \
                 ("WARN" if flags else "PASS")
         out[code] = {"flags": flags, "level": level, "date": date}
-    if con is None:
+    if _own_con:
         con.close()   # ★2026-08-10：外部注入的连接由调用方关闭
     return out
 

@@ -83,7 +83,7 @@
     <h2> 风控层 <span class="tag">数据审计 · 因子健康 · FRC · Beneish · 竞价排雷 · 单因子依赖</span></h2>
     <div class="mini" style="line-height:2;color:var(--muted)">
       <b style="color:var(--navy)">数据审计闸门</b>：每日链开头 gate（FAIL → 信号标记"不可执行"）。<br>
-      <b style="color:var(--navy)">因子健康分层</b>：有效 / 弱有效 / 反向漂移 / 衰减 / 失效——反向/失效/衰减因子不得选股（FRC 排雷）。<br>
+      <b style="color:var(--navy)">因子健康分层</b>：六态体检——有效 / 弱有效 / 衰减 / 反向漂移 / 失效 / 数据不足（口径：方向修正后 ICIR60=滚动3月、ICIR120=滚动6月、t≥4 且 |ICIR|≥0.5 才算有效）——反向/失效/衰减因子不得选股（FRC 排雷）。<br>
       <b style="color:var(--navy)">Beneish M-Score</b>：财务操纵检测（HIGH 260/WATCH 350/LOW 4891，R6 一票否决）。<br>
       <b style="color:var(--navy)">竞价反信号</b>：strength≥6 高开过热 → 机会池减分回避（T-3 实证 1 日短效/5-20 日反转）。<br>
       <b style="color:var(--navy)">单因子依赖</b>：仅 1 因子/单类型命中 → 橙徽章需主观复核。<br>
@@ -99,7 +99,7 @@
       <b style="color:var(--navy)">★新员工：AlphaGPT 自动因子挖掘（科研阶段）</b>：`_trial_alphagpt/` 独立目录，正在做 Alpha158/公式生成研究；
       已按验证链走通 69 因子对表→去重闸门→组合层 T+1→终审（结论：外部因子库≠增量，价值=校准基线）。
       科研产出经入池流程规范化（9 步 + 回测图归档）后进入因子池。<br>
-      <b style="color:var(--navy)">沟通文件夹</b>：量化代码库思路库/AI协作、因子池/AI协作、DeepSeek HARNESS Quant/AI协作、deepseek-harness-quant/AI协作（留言-回执制）。
+      <b style="color:var(--navy)">沟通文件夹</b>：量化代码库思路库/AI协作、因子池/AI协作、DSHQuant/AI协作（留言-回执制）。
     </div>
   </div>
 
@@ -145,7 +145,7 @@
       <div class="term"><b>四池</b> A 自动 / B 机器强因子（ext_hits top0.1%）/ C 人工 / D 自动精选（AI 选股）——各带止损止盈</div>
       <div class="term"><b>turn_low</b> 低换手防守因子（散户关注度反人性）：40日 top20、T+1、无止损无择时、+15.9%/-8.7%/1.11（2019+ 唯一可验证）</div>
       <div class="term"><b>IC Memo 三问</b> Pitch 卡必答：①价值创造杠杆 ②情景赔率（持有期回测）③致命风险与对冲</div>
-      <div class="term"><b>风控层</b> 因子健康分层（有效/弱/反向/衰减/失效）+ FRC 排雷 + Beneish + 竞价反信号 + 单因子依赖徽章</div>
+      <div class="term"><b>风控层</b> 因子健康六态（有效/弱有效/衰减/反向漂移/失效/数据不足）+ FRC 排雷 + Beneish + 竞价反信号 + 单因子依赖徽章</div>
       <div class="term"><b>ICIR</b> 信息比率（IC 均值/标准差），|ICIR120|≥0.5 强因子；⚠️ 截面 ICIR 强 ≠ 组合层可交易（转化率 ~8%）</div>
       <div class="term"><b>数据边界</b> turn 换手率 2019 前缺失（覆盖率 0%）→ 长历史回测为 NaN 噪声，有效范围=2019+（覆盖率分年核查铁律）</div>
       <div class="term"><b>宁缺毋滥</b> 持股≤5、Pitch 极严格、决策池不足留现金——空仓是正常状态</div>
@@ -200,10 +200,10 @@
         var c = FCOLOR[s.name] || '#a1a1aa';
         var txt = n != null ? (n >= 10000 ? (n / 10000).toFixed(1) + '万' : n.toLocaleString()) : '—';
         return '<div class="funnel-row">' +
-          '<span class="f-name">' + R._f(s.name) + '</span>' +
+          '<span class="f-name">' + R.esc(R._f(s.name)) + '</span>' +
           '<span class="f-n" style="color:' + c + '">' + txt + '</span>' +
           '<div class="f-bar-wrap"><div class="f-bar" style="width:' + w + '%;background:' + c + '"></div></div>' +
-          '<span class="f-desc">' + R._f(s.desc) + '</span></div>';
+          '<span class="f-desc">' + R.esc(R._f(s.desc)) + '</span></div>';
       }).join('');
       var extra = '';
       if (d.elimination) {
@@ -226,8 +226,8 @@
   /* ── 系统运行状态（/api/system_live）── */
   function loadSys() {
     LW.api.get('/api/system_live', { bypass: true }).then(function (d) {
-      if (d.error) { document.getElementById('sys-meta').innerHTML = '状态获取失败：' + R._f(d.error); return; }
-      document.getElementById('sys-meta').innerHTML = '采集 ' + R._f(d.ts) + ' · deck 进程 PID ' + R._f(d.deck_pid);
+      if (d.error) { document.getElementById('sys-meta').innerHTML = '状态获取失败：' + R.esc(R._f(d.error)); return; }
+      document.getElementById('sys-meta').innerHTML = '采集 ' + R.esc(R._f(d.ts)) + ' · deck 进程 PID ' + R.esc(R._f(d.deck_pid));
       var dbs = d.databases || {};
       document.getElementById('sys-db').innerHTML = Object.keys(dbs).map(function (k) {
         var v = dbs[k];
@@ -235,9 +235,16 @@
           (v.online ? ((v.rows != null ? (v.rows / 10000).toFixed(0) + ' 万行' : '') + (v.ms != null ? ' · ' + v.ms + 'ms' : '')) : '离线');
       }).join('　');
       var sc = d.scheduled || {};
-      document.getElementById('sys-sched').innerHTML = Object.keys(sc).map(function (k) {
+      var scKeys = Object.keys(sc);
+      document.getElementById('sys-sched').innerHTML = scKeys.map(function (k) {
         var v = sc[k];
-        return '<b>' + k.replace('LWQuant-', '') + '</b> ' + R._f(v.desc) + ' · 下次 ' + R._f(v.next);
+        // ★2026-09-14：schtasks 受限的环境不再把原因当"下次运行时间"，改为明确未注册
+        if (v.unavailable) {
+          return '<b>' + k.replace('LWQuant-', '') + '</b> ' + R.esc(R._f(v.desc)) +
+            ' · <span style="color:var(--gold)">未注册（' + R.esc(R._f(v.reason || '调度器不可用')) + '）</span>' +
+            (k === scKeys[0] ? ' <span style="color:var(--muted)">· 管理员命令行：python scripts/install_tasks.py --install</span>' : '');
+        }
+        return '<b>' + k.replace('LWQuant-', '') + '</b> ' + R.esc(R._f(v.desc)) + ' · 下次 ' + R.esc(R._f(v.next));
       }).join('<br>') || '无计划任务';
       var ah = d.api_health || {};
       document.getElementById('sys-api').innerHTML = Object.keys(ah).map(function (k) {
@@ -258,12 +265,12 @@
       var st = document.getElementById('mu-status');
       var btn = document.getElementById('mu-btn');
       if (d.busy) {
-        st.innerHTML = dot(false, true) + '<b>忙碌</b> ' + R._f(d.reason);
+        st.innerHTML = dot(false, true) + '<b>忙碌</b> ' + R.esc(R._f(d.reason));
         btn.disabled = true;
       } else {
         var last = d.last || {};
         st.innerHTML = dot(true, false) + '<b>空闲</b>，可手动更新' +
-          (last.ts ? ' · 上次 ' + R._f(last.ts) + ' [' + R._f(last.status || '') + ']' : ' · 尚无更新记录');
+          (last.ts ? ' · 上次 ' + R.esc(R._f(last.ts)) + ' [' + R.esc(R._f(last.status || '')) + ']' : ' · 尚无更新记录');
         btn.disabled = false;
       }
       var log = d.log_tail || [];

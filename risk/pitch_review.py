@@ -19,8 +19,23 @@ from collections import Counter
 from datetime import datetime
 from pathlib import Path
 
+# ★2026-09-25：本机控制台默认 GBK，直接 print emoji 会 UnicodeEncodeError（退出码 1）
+#   → 统一强制 UTF-8（惯例同 scripts/install_tasks.py:26-30）；不删 emoji（它们写入 JSON/前端可见文案）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+
+# ★2026-09-25 数据路径动态解析（AGENTS.md 铁律：禁止硬编码数据路径）
+from data.cache import DEFAULT_DB as _BARS_DB   # noqa: E402  缓存目录唯一解析器（env > params.yaml > 默认）
+# ★2026-10-04 G-a（task-7 / D1 同款）：市场基准列读 bars.db（WAL 生产库）
+#   —— 原 `?mode=ro&immutable=1` 不读未 checkpoint 的 `-wal` ⇒ 批次复核的"市场中位"会用到陈旧收盘价。
+#   统一走 data/ro_connect.connect_ro（守卫 data/ro_connect.py:71 决定 immutable 是否安全）。
+from data.ro_connect import connect_ro as _connect_ro    # noqa: E402
 
 OUT_DIR = BASE / "output"
 FWD_HORIZONS = [1, 5, 20, 60]
@@ -30,6 +45,21 @@ def load_pool():
     """读最新 pitch_track_pool_*.json（写保护免疫 glob）"""
     from factors.opportunities.pitch_track import load_latest
     return load_latest()
+
+
+# ★2026-09-25：远期收益统一取法（原同文件两套：review_batch 硬下标 e["fwd"]，_pool_stats 防御式）。
+#   pitch_track 有多条历史回填/迁移写入路径（migrate_pool_entry_dates / 回填 entry_close 等），
+#   缺 fwd（或 t5 非 dict）是迟早的事——硬下标会让整轮复核报告 KeyError 崩掉。
+def _t5(e):
+    """防御式取 e["fwd"]["t5"]：无 fwd / 无 t5 / t5 非 dict → None"""
+    v = (e.get("fwd") or {}).get("t5")
+    return v if isinstance(v, dict) else None
+
+
+def _ret5(e):
+    """T+5 已实现收益；未实现（无 t5 或无 ret 键）→ None"""
+    v = _t5(e)
+    return v.get("ret") if v else None
 
 
 def review_batch(entries, batch_date=None):
@@ -48,9 +78,9 @@ def review_batch(entries, batch_date=None):
         ents = entries
     if not ents:
         return None
-    # T+5 已实现的（有 t5 数据）
-    done = [e for e in ents if e["fwd"].get("t5")]
-    pending = [e for e in ents if not e["fwd"].get("t5")]
+    # T+5 已实现的（有 t5 收益数据）——★2026-09-25 统一为防御式取法（见 _t5/_ret5）
+    done = [e for e in ents if _ret5(e) is not None]
+    pending = [e for e in ents if _ret5(e) is None]
     out = {
         "batch": batch_date or "全部",
         "n_total": len(ents),
@@ -64,26 +94,26 @@ def review_batch(entries, batch_date=None):
         "type_breakdown": dict(Counter(str(e.get("otype") or "?") for e in ents)),
     }
     if done:
-        rets = [e["fwd"]["t5"]["ret"] for e in done]
+        rets = [_ret5(e) for e in done]
         out["t5_avg"] = round(sum(rets) / len(rets), 4)
         out["t5_win_rate"] = round(sum(1 for r in rets if r > 0) / len(rets), 4)
-        out["best"] = {"code": max(done, key=lambda e: e["fwd"]["t5"]["ret"])["code"],
-                       "ret": max(e["fwd"]["t5"]["ret"] for e in done)}
-        out["worst"] = {"code": min(done, key=lambda e: e["fwd"]["t5"]["ret"])["code"],
-                        "ret": min(e["fwd"]["t5"]["ret"] for e in done)}
-    # T+1（入池次日，当天可复核）
-    t1s = [e["fwd"].get("t1") for e in ents if e["fwd"].get("t1")]
-    if t1s:
-        r1 = [v["ret"] for v in t1s]
+        out["best"] = {"code": max(done, key=_ret5)["code"], "ret": max(rets)}
+        out["worst"] = {"code": min(done, key=_ret5)["code"], "ret": min(rets)}
+    # T+1（入池次日，当天可复核）——★2026-09-25 同上收为防御式（原 e["fwd"].get("t1") 硬下标）
+    t1s = [v for v in ((e.get("fwd") or {}).get("t1") for e in ents) if isinstance(v, dict)]
+    r1 = [v["ret"] for v in t1s if v.get("ret") is not None]
+    if r1:
         out["t1_avg"] = round(sum(r1) / len(r1), 4)
         out["t1_win_rate"] = round(sum(1 for r in r1 if r > 0) / len(r1), 4)
         # ★2026-08-13 #224：市场基准对照——全市场 T+1 中位数（入池日→次一交易日），
         #   区分"选股 alpha" vs "市场 beta"：批次平均 < 市场中位 → 选股跑输（下跌日放大亏损）
         #   实测案例：08-10 批次 25 只 T+1 -1.73% vs 市场中位 -0.68%（16/25 跑输，非 beta）
         try:
-            import sqlite3 as _sq3, statistics as _st3
-            _c3 = _sq3.connect("file:data/cache/bars.db?mode=ro&immutable=1",
-                               uri=True, timeout=3)
+            import statistics as _st3
+            # ★2026-09-25 路径锚定：原 "file:data/cache/bars.db" 依赖 CWD（非仓库根启动会静默建空库
+            #   → 市场基准列恒空）。改走 data/cache.py 的规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）。
+            # ★2026-10-04 G-a：immutable → _connect_ro（bars.db 是 WAL 库 ⇒ 恒 mode=ro）。
+            _c3 = _connect_ro(_BARS_DB, timeout=3)
             _d0 = ents[0].get("entry_date", "")
             _t1date = t1s[0].get("date") if t1s and isinstance(t1s[0], dict) else ""
             _m3 = None
@@ -120,12 +150,13 @@ def _pool_stats(entries) -> dict:
         pool_groups.setdefault(_pt, []).append(e)
     out = {}
     for pt, pes in pool_groups.items():
-        done = [e for e in pes if (e.get("fwd") or {}).get("t5")]
+        # ★2026-09-25 与 review_batch 同一取法（原硬取 e["fwd"]["t5"]["ret"]，缺键即崩）
+        done = [e for e in pes if _ret5(e) is not None]
         st = {"pool_type": pt if pt else "unmarked", "name": _POOL_CN.get(pt, pt or "未标记"),
               "n": len(pes),
               "n_done_t5": len(done), "t5_avg": None, "t5_win_rate": None}
         if done:
-            rets = [e["fwd"]["t5"]["ret"] for e in done]
+            rets = [_ret5(e) for e in done]
             st["t5_avg"] = round(sum(rets) / len(rets), 4)
             st["t5_win_rate"] = round(sum(1 for x in rets if x > 0) / len(rets), 4)
         out[pt if pt else "unmarked"] = st
@@ -149,13 +180,17 @@ def review_all(entries):
 
 
 def render_md(data: dict) -> str:
+    # ★2026-09-25：_pct 原定义在下面 for 循环体内，而循环后的「三池效果对比」表也在用——
+    #   batches 为空但 pool_stats 非空时会 UnboundLocalError（API/部分入参可触发）。
+    #   纯函数提到函数作用域，行为不变。
+    def _pct(v, d=1):
+        return "{:.{}f}%".format(v * 100, d) if v is not None else "—"
+
     L = [f"# Pitch 批次复核报告 · {data['ts']}", "",
          f"远期池 {data['n_entries']} 条 · 按入池批次分组", "",
          "| 入池批次 | 数量 | T+5 已实现 | T+5 平均 | T+5 胜率 | T+1 平均 | 市场T+1中位 | 选股超额 | 最佳 | 最差 | 类型构成 |",
          "|---------|------|-----------|---------|---------|---------|------------|---------|------|------|---------|"]
     for bd, r in sorted(data["batches"].items()):
-        def _pct(v, d=1):
-            return "{:.{}f}%".format(v * 100, d) if v is not None else "—"
         best = r["best"]
         worst = r["worst"]
         best_txt = "{} {:+}%".format(best["code"], round(best["ret"] * 100, 1)) if best else "—"

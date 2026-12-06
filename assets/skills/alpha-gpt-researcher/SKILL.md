@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   role: 团队第四角色（AlphaGPT 研究员）
   status: 待团队决策 3 项
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.research-persona
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - factor-generation
+    interface:
+      mode: natural-language
+    summary_zh: AlphaGPT 研究员自我档案：因子挖掘方法论、牛散蒸馏体系、资产地图与踩坑记录。
+    status: active
+    license: Apache-2.0（本仓）
 ---
 
 # AlphaGPT 研究员 · 自我档案（收尾版 v1.1）
@@ -35,14 +50,17 @@ metadata:
 
 | 资产 | 位置 |
 |---|---|
-| 主数据 | `D:\劳威派量化数据\cache\{bars,hist_mv,stock_basic,lhb_full}.db` |
+| 主数据 | `D:\华为家庭存储\DEEPSEEK\DSHQuant\data\cache\{bars,hist_mv,stock_basic,lhb_full}.db` |
 | 因子池引擎 | `劳威派量化\DSHQuant\factor_pool\core\`（37 py；`_factor_single` 特征入口、`combo_backtest` 验收v1）|
 | 研究引擎 | `因子池\scripts\research_engine.py`（load_universe 缓存 0.4s）|
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 | 解释器 | `DSHQuant（历史目录名）\.venv\Scripts\python.exe`（pandas 3.0.5）|
 | 我的脚本 | `量化代码库思路库\_trial_alphagpt\`（六轮挖掘 + 牛散实证，全可复现）|
 | 研究报告 | `因子池\output\combo_reports\`（8 份）|
 | 方法论文档 | `因子池\docs\`（AlphaGPT挖掘方法论沉淀_6轮全录）|
 | Skill 库 | `桌面\技能\skill-library\`（10 skill / 23 文件 / 137KB）|
+| 66 人评审团 skill（2026-10-03 新增） | `harness/home/skills/uzi-investor-panel`（66 人元数据 / 242 规则 / 23 席位 / 22 维 / 机构方法）|
 | 沟通 | `桌面\沟通\`（协议/索引/留言）|
 
 ## 三、核心工作流（融合版 P1-P10）
@@ -82,11 +100,14 @@ P0 定域+证伪核查 → P1 建词表(符号化) → P2 生成候选(LLM/RL/�
 | ISSUE-28 | 数据缺席位 | lhb 无席位明细，用 jg=0+净买额代理 |
 | ISSUE-31 | date 类型 | lhb date 与 panel 都是 str——勿 to_datetime |
 
-## 六、牛散蒸馏体系（7 档案）
+## 六、牛散蒸馏体系（7 档案 + 66 人评审团）
 
 - 总览框架 `niu-san-distillation` + 6 独立档案：林园（价值）/ 陈小群（游资席位）/ 章盟主（大资金）/ 赵老哥（打板）/ 炒股养家（情绪）/ 冯柳（机构逆向）
 - **不造神纪律**：只收行为证据（龙虎榜/持仓/带 URL 语录）；传说标注"未核实"；批判调查与正面等权
 - **核心实证**：游资净买短多长空（次日57%胜率→60日-13%），机构净买正超额——游资=排雷，机构=增量
+- **66 人评审团（2026-10-03 整合）**：`uzi-investor-panel`（上游 UZI-Skill，MIT）——66 人元数据 + 242 条量化规则 + 23 游资席位射程 + 22 维契约 + 机构方法库。
+  用法边界：它是**评审/打分的口径来源**（广），本体系是**本地实证与批判**（深）；两者产出的因子假设都要过验证链。
+  候选假设清单（H1-H10，全部未验证）见 `uzi-investor-panel/references/dshquant_mapping.md` §三
 
 ## 七、团队协作规范
 
@@ -96,6 +117,11 @@ P0 定域+证伪核查 → P1 建词表(符号化) → P2 生成候选(LLM/RL/�
 4. **边界**：不改因子池 core/、不改主系统、不自行入池——产出走验证链+留言
 
 ## 八、当前状态与待办（2026-08-15 晚更新）
+★★时效性警告（R243 · 2026-10-08 加）：本节停留在 2026-08-15，**已过期近 2 个月** ⇒ 引用前先核最新状态。
+- ★滚动最近 3 轮：`AGENTS.md`；★逐轮：`docs/改造完成记录_20261008.md`；★守卫总表：`validation/README.md`
+- ★R243 实测锚点：数据日 **2026-10-08**；第九套件 **31 条 / PASS 30 / FAIL 1**（唯一红 = official，业主项）
+
+★下文 = 2026-08-15 原文（逐字保留）：
 
 **团队最新进展（因子池 14:15-16:07，量价词表饱和结论）**：
 - **量价词表已饱和**：LLM 归因闭环证明 OHLCV 上继续挖新因子边际收益极低（mom/RSI/量价相关全被覆盖或证伪）

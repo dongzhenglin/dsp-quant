@@ -42,14 +42,17 @@ EPU_FAMILY = {
     "epu_hl_monetary": {"kind": "time_series", "source": "Huang&Luk 2020", "freq": "monthly",
                         "desc": "H&L 货币政策不确定性（2000-2022）"},
     "epu_hl_fiscal":   {"kind": "time_series", "source": "Huang&Luk 2020", "freq": "monthly",
-                        "desc": "H&L 财政政策不确定性（2000-2022）"},
+                        "desc": "H&L 财政政策不确定性（2000-2022；需上游 xlsx，本机未获取）"},
+    "epu_trade":       {"kind": "time_series", "source": "policyuncertainty.com TPU", "freq": "monthly",
+                        "desc": "贸易政策不确定性（TPU，2000-01 起，Davis-Liu-Sheng 官方 xlsx）"},
 }
 
 
 def load_epu_monthly() -> pd.DataFrame:
     """读 epu.db → DataFrame(index=YYYY-MM, cols=epu,epu_hl,epu_fiscal,epu_monetary)"""
     con = sqlite3.connect(str(POLICY_DB))
-    df = pd.read_sql_query("SELECT month, epu, epu_hl, epu_fiscal, epu_monetary FROM epu_monthly", con)
+    df = pd.read_sql_query("SELECT month, epu, epu_hl, epu_fiscal, epu_monetary, epu_trade "
+                           "FROM epu_monthly", con)
     con.close()
     df["month"] = pd.to_datetime(df["month"]).dt.strftime("%Y-%m")
     return df.set_index("month").sort_index()
@@ -73,6 +76,8 @@ def build_epu_factors(start: str = "2015-01", end: str = None) -> pd.DataFrame:
     out["epu_z12"] = z
     out["epu_hl_monetary"] = raw["epu_monetary"].astype(float)
     out["epu_hl_fiscal"] = raw["epu_fiscal"].astype(float)
+    if "epu_trade" in raw.columns:
+        out["epu_trade"] = raw["epu_trade"].astype(float)
     return out
 
 

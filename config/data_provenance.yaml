@@ -1,0 +1,542 @@
+# 数据资产画像登记表（自动生成，请勿手改本文件；改 data/migration/gen_provenance.py 后重新生成）
+#
+# 用途：data/build_asset_inventory.py 读取本表，为 unified.db::asset_inventory 补齐三维度：
+#   1. source  数据来源渠道（哪个上游/哪条通道）
+#   2. tier    资产等级：core 核心 / support 支撑 / derived 派生 / archive 归档 / junk 可清理
+#   3. updater 维护脚本 + freq 更新频率（回答"谁在养它、多久喂一次"）
+#
+# 为什么放配置里（AGENTS.md 铁律）：来源与等级是"会变的东西"，不写死在代码里。
+# 新增/下线一个库 = 改生成器重跑，不改消费代码。
+#
+# ⚠ 只登记**人工确认过**的事实；未登记者在清单里显式标 unknown（不臆测渠道）。
+# ⚠ 本文件由 yaml.safe_dump 生成 —— 手写 YAML 里 `**粗体**` 会被当成别名引用而报错。
+#
+# ★2026-10-04 冗余组登记（审计 LOW-12 / 任务 C7；★已并入生成器，重生成不再丢）：
+#   unified.db 与 factor_pitch_perf.db 的 factor_agg / factor_pitch 是**逐行一致的冗余双写**
+#   （实测 factor_agg=8 / factor_pitch=131，两库相等），权威成员 = factor_pitch_perf.db
+#   （写方 data/publish_factorpool.py），unified.db 是 data/build_unified_db.py:265-268 的迁移副本。
+#   ★两处都要有，缺一不生效：本表的 `redundancy_group`/`authoritative` 字段是"数据字典声明"，
+#     data/build_asset_inventory.py::RG_RULES 的 `rg_factor_perf` 是"盘点器规则"；
+#     `rg_of()` **只读 RG_RULES、不读本表** ⇒ 只写本表会出现"声明了却不显示"（本次就是这样踩到的）。
+#
+# ★2026-10-04 D5/D6 口径登记（审计 db_framework.md §4 D7(c) / §6 H5·H6 / 任务 D 组）：
+#   1) 资金流「比率」列在两个库里**差 100×**：moneyflow_board.db::mf_stock_daily.net_ratio 是
+#      百分数（自算 ×100），moneyflow.db::moneyflow_daily.main_ratio 是小数（新浪 ratioamount）。
+#      实测（只读，2026-10-04）：date=2026-09-30、两表按 code 配对 n=4,772，
+#      median(net_ratio / main_ratio) = 99.999789。消费前必须经 data_contract.ratio_to_fraction()
+#      归一（登记表 RATIO_UNITS）；未登记的列会**抛错**而不是默认成 fraction。
+#   2) bars.db::daily_bar 的 `amount == close × volume` 恒等式**只在 adjust=none 成立**
+#      （实测 none 2020-06-30 = 0.9971 / qfq 2010-06-30 = 3.0196 / hfq 2020-06-30 = 0.7587）；
+#      契约分档见 data_contract.py 的 caliber_by_adjust + amount_identity_holds()。
+#   3) finance_ext.db::holder_num 的报告期由 m_timetag 与 endDate **互补**承载（两列同时非空 = 0 行），
+#      历史库因只取 endDate 而有 191,467 行 period 为空 + 5,558 个 (code,period) 重复组；
+#      写库方 data/migration/m04_finance.py 已修（回退链 + sha1 row_key），详见该文件与 fixes_D.md。
+
+version: 1
+cache:
+  bars.db:
+    source: 腾讯+akshare+baostock
+    tier: core
+    updater: data/fetch_data.py --daily; data/incremental_daily_astock.py
+    freq: 每日
+    note: 日线主库（adjust=qfq 2000起 / none / hfq 三口径）；全系统价格基准
+  bars_incr.db:
+    source: 自建
+    tier: core
+    updater: data/incremental_daily*.py（写）, data/cache.py（读）
+    freq: 每日
+    note: 日线增量库，与主库合并读取（增量优先）—— 不是冗余
+  stock_basic.db:
+    source: baostock+东财
+    tier: core
+    updater: data/migration/p10_stock_basic_sw.py; data/fetch_stock_basic.py
+    freq: 每日 08:00
+    note: 标的清单；含 337 只已退市股与上市/退市日（消除生存偏差）
+  finance.db:
+    source: baostock
+    tier: support
+    updater: data/fetcher_finance.py; data/backfill_finance_ts_em.py
+    freq: 每日
+    note: 财务（亿元）；与 finance_ts/finance_ext 同域不同源
+  finance_ts.db:
+    source: 东财(Tushare 口径)
+    tier: core
+    updater: data/backfill_finance_ts_em.py; data/backfill_finance_ts_sina.py
+    freq: 每日
+    note: 财务三表 PIT（含 ann_date），单位元；基本面因子首选源
+  finance_ext.db:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m04_finance.py（**只用于重建，源已丢失**）; scripts/fix_holder_num_period.py（存量维护）
+    freq: 一次性(静态)
+    note: 8 表（income/balance/cashflow/capital/per_share/pershare_index/holder_num/dividend_factors），单季口径；与 finance_ts 累计口径不同，库内 _units 有记录。★★2026-10-04 第十六批（F 组）三条必读边界：① **迁移源已永久丢失**：`D:\DEEPSEEK\quant_data` 实测为空（8 个源目录全不存在）⇒ `data/migration/m04_finance.py` **不能再用来重建本库**（它 `:97` 会先 unlink 生产库；已加 `:90-96` 前置闸门「源缺失即 SystemExit 且不删库」，回归见 validation/test_holder_num_fix.py F11）。存量维护只能走 UPDATE。② `holder_num` 的 `(code,period)` 回填后**仍有 4,420 组重合**，全部 group_size=2 且组内**恰有一行 holder_num 为 NULL** ⇒ 同一报告期**两个上游版本各一行，业务合法；严禁为消重复而删数据**（apply 前后行数均 197,017）。唯一行标识用 `row_key = sha1(code|endDate|m_timetag)`，约束 `ux_holder_num_rowkey`（非声明 PK，唯一性等价）；**不要**建 `UNIQUE(code,period)`（实测直接 IntegrityError）。消费方按 row_key 去重或对非空值优先聚合。③ `ann_date` 曾有 5,517 行为假值 `'19700101'`（`norm_date` 把 float 当纳秒），已修为 0；原始列 `m_anntime` 未动。而 191,467 行 m_timetag 版的 `ann_date` 仍为 NULL（其 declareDate 为空，**没有来源可填，刻意不猜**）。
+  finance_quality.db:
+    source: baostock+东财双源
+    tier: support
+    updater: data/fetch_quality.py
+    freq: 每日
+    note: 质量指标（ROE/毛利/负债率/现金流）；Beneish 排雷输入
+  valuation.db:
+    source: baostock
+    tier: core
+    updater: data/sync_astock_data.py; data/migration/p12_val_extend.py
+    freq: 每日
+    note: 未复权 close + PE/PB/PS/PCF + 换手 + isST，2016-01 起（已前推 3 年）
+  hist_mv.db:
+    source: 本地派生
+    tier: support
+    updater: data/build_hist_mv.py; data/fetcher_hist_mv.py
+    freq: 按需
+    note: 历史月末流通市值（亿元），本地反推（amount/turn）
+  lhb_full.db:
+    source: 东财
+    tier: support
+    updater: data/fetch_events_akshare.py; data/backfill_lhb_pre2010.py
+    freq: 每日
+    note: 龙虎榜明细（2005 起）；机构席位因子输入
+  gdhs_full.db:
+    source: 东财
+    tier: support
+    updater: data/fetch_events_akshare.py
+    freq: 每日
+    note: 股东户数（2013 起）
+  holders.db:
+    source: 东财 F10
+    tier: support
+    updater: data/sync_astock_data.py
+    freq: 每日
+    note: 十大流通股东明细（含机构类型判别）
+  survey.db:
+    source: 东财
+    tier: support
+    updater: data/sync_astock_data.py
+    freq: 每日
+    note: 机构调研记录（按披露日 PIT）
+  moneyflow.db:
+    source: 新浪
+    tier: core
+    updater: data/migration/p11_moneyflow.py
+    freq: 每日 17:25
+    note: 个股资金流（主力净额/特大单/行业净额），4 年；东财 push2his 被 IP 级风控故改走新浪
+  rzrq_stock.db:
+    source: quant_data迁移
+    tier: core
+    updater: data/migration/m06_base.py; data/migration/m06b_margin_units.py
+    freq: 一次性(静态)
+    note: 逐票两融明细 494 万行（金额已 ×10000 转元）
+  rzrq_full.db:
+    source: 东财
+    tier: support
+    updater: data/build_margin_market.py; data/backfill_margin_recent.py
+    freq: 每日
+    note: 两融市场级（沪/深/北分市场）；与 rzrq_stock 不同粒度
+  index_daily.db:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m06_base.py
+    freq: 一次性(静态)
+    note: 46 个指数日线（2016 起）
+  sector.db:
+    source: quant_data迁移 + 本地派生 + 交易所官方排定表
+    tier: core
+    updater: data/migration/m06_base.py; data/backfill_trading_calendar.py --source bars|official
+    freq: 每日(日历) / 一次性(板块)
+    note: 板块成分 79,228 / 指数权重 2,800 / **交易日历两张表（分工不可互替）**：`trading_calendar` = bars 派生的**已收盘历史日**（**13,070 行 / 19901219~20260930**，只判过去）；`trading_calendar_official` = 交易所**官方排定表**（2026-10-04 落库实测 **92 行 / 20261001~20261231 / 其中交易日 61 天**；全年排定 365 行 / 242 交易日，含未来，只判排定）。★★**严禁把未来排定日写进 `trading_calendar`**：Lead 受控复现 ⇒ 写入 2026Q4 排定日后 `MAX(date)` = **20261231**，且**加 `WHERE is_trading_day=1` 也挡不住**（未来工作日本来就是 1）⇒ 全仓 `as_of` 被污染。两条纪律：① 未来日只进 `trading_calendar_official`（主表 `date>'20260930'` 实测 = 0）；② 所有「取最近已收盘交易日」的查询**必须显式带 `date<=今天(Asia/Shanghai)` 上界**（统一入口 `data/trade_calendar.py::latest_closed_trade_date()`）。判据链 `is_trading_day` = 本地日历 → 官方落库副本 → 联网 → `unknown`，**不再用 `weekday()<5`**（那会把国庆 10-01/10-02 当交易日；实测 2026-10-08 才是复市首日）。★2026-10-04 就地更正：此处旧值写 `交易日历 2,596`，与 `AGENTS.md` 已更正的 13,070 行不符 ⇒ 「账本比事实旧」会让下游按错的范围判断
+  instrument.db:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m06_base.py
+    freq: 一次性(静态)
+    note: 标的详情 5,567 行 × 152 列（估值/财务快照字段）
+  sw_industry.db:
+    source: 申万
+    tier: core
+    updater: data/migration/p10_stock_basic_sw.py --step sw
+    freq: 每日 08:10
+    note: 申万行业变迁史 12,913 行；消除 ind_* 因子的行业前视偏差
+  bond_etf.db:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m07_bond_tick.py
+    freq: 一次性(静态)
+    note: 可转债 316 / ETF PCF 1,604 / 成分 190,366
+  tick.db:
+    source: quant_data迁移 + a-stock-data(腾讯分笔)
+    tier: support
+    updater: data/migration/m07_bond_tick.py（历史单日快照）; data/fetch_tick_astock.py（每日追加关注集）
+    freq: 每日
+    note: 迁移快照 2,236 万行（仅 2026-07-20 单日）；★2026-10-01 起由 data/fetch_tick_astock.py 每日追加（约 0.6 MB/只/日；全市场逐日约 3.4 GB/日 → 只收关注集，--max_mb_per_day 兜底）；历史 tick 无源可补。volume/amount 为当日累计，volume_delta/amount_delta 为每笔增量
+  minute.db:
+    source: 腾讯+mootdx+新浪
+    tier: support
+    updater: data/ingest_minute.py; data/minute_backfill_astock.py
+    freq: 每日 18:20
+    note: 分钟滚动缓存（1m/5m）；与 data/minute/** 同域不同载体
+  limit_pool.db:
+    source: 东财
+    tier: support
+    updater: data/sync_astock_data.py
+    freq: 每日
+    note: 涨停/炸板/跌停/昨涨停四池；源仅最近约 3 周，只能向前累积
+  stock_dividend.db:
+    source: quant_data迁移 + 东财(akshare fhps)
+    tier: support
+    updater: data/fetch_events_akshare.py --which dividend（★2026-10-01 新增）
+    freq: 每日
+    note: dividend 为迁移快照（1990 起，TDX 口径）；dividend_cash 供 div_yield 因子分子。★2026-10-01 实测发现：迁移后**从来没有脚本写过本库**（原 provenance 声称由 fetch_events_akshare 维护是错的，数据一直停在 2026-09-21）→ 已补 fetch_dividend 分支：源=ak.stock_fhps_em(报告期)，date=除权除息日、cash_per_share=现金分红比例/10；**只增不改**，已存在 (code,date) 一律跳过，绝不覆盖迁移快照（div_yield 直接吃这张表）
+  macro.db:
+    source: 东财+人民银行
+    tier: support
+    updater: data/fetch_macro_cache.py; data/extend_macro_series.py
+    freq: 每周
+    note: 国债收益率 2002+ / 宏观序列 / 社融
+  consensus_snap.db:
+    source: 同花顺
+    tier: support
+    updater: data/fetch_consensus_snap.py
+    freq: 每日
+    note: 机构一致预期 EPS
+  factor_pool.db:
+    source: 自建
+    tier: core
+    updater: data/publish_factorpool.py; factors/pool/registry.py
+    freq: 每日
+    note: 因子注册表（351 因子）；因子页/体检/发布的真源
+  factor_pitch_perf.db:
+    source: 自建
+    tier: support
+    updater: data/publish_factorpool.py
+    freq: 每日
+    note: Pitch 归因业绩（表 factor_pitch / factor_agg）。★2026-10-04 登记为 rg_factor_perf 的**权威成员**：写方 data/publish_factorpool.py 直写本库；unified.db 里的同名表是 data/build_unified_db.py:265-268「从本库迁移」的副本（实测两库逐行一致：factor_agg=8 / factor_pitch=131）。
+    redundancy_group: rg_factor_perf
+    authoritative: true
+  execution.db:
+    source: 自建
+    tier: support
+    updater: execution/store.py
+    freq: 实时
+    note: 执行层订单状态机
+  paper.db:
+    source: 自建
+    tier: support
+    updater: execution/paper_broker.py
+    freq: 实时
+    note: 模拟盘账本
+  ff3.db:
+    source: 本地派生
+    tier: support
+    updater: data/build_ff3_factors.py
+    freq: 按需
+    note: Fama-French 三因子（Alpha191 alpha030 输入）
+  unified.db:
+    source: 自建
+    tier: support
+    updater: data/build_unified_db.py; data/build_asset_inventory.py
+    freq: 每日
+    note: 本清单所在库；资产盘点 + 血缘 + 宏观/事件统一入口。★2026-10-04 登记：库内 factor_pitch / factor_agg 属 rg_factor_perf 的**副本**成员（权威 = factor_pitch_perf.db，见该条），由 data/build_unified_db.py:265-268 迁移而来；deck 层读本库（live_db_view / live_factor_ranking），副本与权威逐行一致 ⇒ 读取结果等价。
+    redundancy_group: rg_factor_perf
+    authoritative: false
+  policy/epu.db:
+    source: 公开(FRED/HKBU)
+    tier: support
+    updater: factors/policy/epu_fetcher.py
+    freq: 按需
+    note: 经济政策不确定性指数（子目录）
+  acc3.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  acc4.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  atr.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  e2e.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  featmiss.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  iso.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  logic1.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  logic2.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  logic3.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  logic4.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  ma.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  nopivot.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  pivot.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  plan.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  st.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  st3.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  stops.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  store.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  wapi_all.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  wapi_all_paper.db:
+    source: 自建(测试)
+    tier: junk
+    updater: execution/selftest.py
+    freq: 不再更新
+    note: execution/selftest.py 产生的 0 字节空库，可直接删除
+  etf/*.csv:
+    source: 供应商交付/本地
+    tier: support
+    updater: scripts/build_wufu_cache.py（ETF 池回填）
+    freq: 按需
+    note: ETF 历史日线 CSV（五福轮动代理池，9+ 只）
+  wufu/*:
+    source: 腾讯+新浪
+    tier: support
+    updater: scripts/build_wufu_cache.py
+    freq: 每日 18:15
+    note: 五福轮动缓存（9 只全球 ETF 代理 + 4 指数；逐级降级多源）
+  '*.db-shm':
+    source: 自建(SQLite)
+    tier: junk
+    updater: SQLite 运行时自建
+    freq: 实时
+    note: SQLite WAL 共享内存边车；随主库存在、可安全重建，非独立资产
+  '*.db-wal':
+    source: 自建(SQLite)
+    tier: junk
+    updater: SQLite 运行时自建
+    freq: 实时
+    note: SQLite 预写日志边车；随主库存在、可安全重建，非独立资产
+  '*.bak-*':
+    source: 自建(备份)
+    tier: archive
+    updater: 迁移/改造前手工备份
+    freq: 不再更新
+    note: 改造前安全垫备份；确认新版无误后可清理
+  index_blocks_tdx.json:
+    source: 通达信
+    tier: support
+    updater: data/fetch_astock_skill.py
+    freq: 按需
+    note: 通达信指数/板块成分快照（12.6 MB）
+  sector_pool.json:
+    source: 自建
+    tier: support
+    updater: data/sector_research.py
+    freq: 按需
+    note: 板块研究池缓存（申万一级/二级；行业因子亦读它）
+  ths_sector_pool.json:
+    source: 同花顺
+    tier: support
+    updater: scripts/build_ths_sector_pool.py
+    freq: 每日
+    note: 同花顺行业池（881xxx 行业 90 个 + 884xxx 细分行业 230 个）；「大盘」页与「资金」页的行业真源
+  astock_ca/*:
+    source: 自建(证书)
+    tier: support
+    updater: supplier 交付物随附
+    freq: 按需
+    note: a-stock-data 供应商通道的 CA 证书包
+lake:
+  factors/l1:
+    source: quant_data迁移
+    tier: core
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 110 因子 × 2016-2026（按年 parquet）；已接入因子引擎（精选 74 个）
+  factors/l2:
+    source: quant_data迁移
+    tier: core
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 211 微观结构/订单流因子 × 2023+；已接入引擎
+  features/daily:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 50 列日频特征（逐票）；与 derived/technical_indicators 列级重叠
+  features/daily_prepared:
+    source: quant_data迁移
+    tier: derived
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 52 列；features/daily 的加工版
+  derived/technical_indicators:
+    source: quant_data迁移
+    tier: derived
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 35 列技术指标（ma/rsi/kdj/macd…）；与 features/daily 前 34 列重叠，可重算
+  derived/market_sentiment:
+    source: quant_data迁移
+    tier: derived
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 17 列盘面情绪
+  derived/valuation:
+    source: quant_data迁移
+    tier: support
+    updater: data/migration/m05_lake.py
+    freq: 一次性(静态)
+    note: 估值 2016+；与 valuation.db 口径不同（pe_ttm 差 174%、ps_ttm 差 258%），禁止合并
+minute:
+  download/1m_price_zip:
+    source: 供应商交付
+    tier: archive
+    updater: 手工获取
+    freq: 年更
+    note: 1 分钟历史 zip（2020-2026）；单日仅约 263~300 只（窄样本）
+  download/5m_price_zip:
+    source: 供应商交付
+    tier: archive
+    updater: 手工获取
+    freq: 年更
+    note: 5 分钟历史 zip（2020-2026）；2026 年单日 1,946 只
+  backfill/1m:
+    source: 腾讯+mootdx+quant_data迁移
+    tier: core
+    updater: data/minute_backfill_astock.py; data/migration/m03_minute.py
+    freq: 每日
+    note: 逐日 1m parquet（139 天全市场 + 每日累积）；唯一全市场分钟源
+  backfill/5m:
+    source: 腾讯+mootdx+quant_data迁移
+    tier: core
+    updater: data/minute_backfill_astock.py; data/migration/m03_minute.py
+    freq: 每日
+    note: 逐日 5m parquet；合计==日线（含集合竞价）
+other:
+  factorpool/output:
+    source: 自建
+    tier: support
+    updater: data/publish_factorpool.py; data/build_factor_lifecycle.py
+    freq: 每日
+    note: 因子池交付物（manifest/health/daily_scores/lifecycle）
+  demo:
+    source: 合成演示
+    tier: junk
+    updater: data/demo/build_demo_db.py
+    freq: 手工
+    note: 合成演示数据（随机游走，与真实市场无关）
+  cache_rebuild:
+    source: 本地派生
+    tier: junk
+    updater: 一次性重建实验产物
+    freq: 不再更新
+    note: bars.db 重建实验残留
+  cache_scratch2:
+    source: 本地派生
+    tier: junk
+    updater: 临时实验产物
+    freq: 不再更新
+    note: 临时实验残留
+  migration:
+    source: 本地派生
+    tier: junk
+    updater: data/migration/evidence*（迁移留档）
+    freq: 不再更新
+    note: 迁移校验脚本副本 + 日志；价值是留档，但会污染 data_lineage 血缘，故血缘扫描已排除
+vendor:
+  free-stockdb/data:
+    source: free-stockdb(MIT，第三方公共镜像)
+    tier: support
+    updater: vendor/free-stockdb/数据更新.exe（接入层 data/fetcher_free_stockdb.py）
+    freq: 按需
+    note: 本地 LevelDB 行情库；日·周·月线 2000-01-04→2026-09-30，1/5/15/30/60m 2025-01-02→2026-09-30；只含股票与 ETF（无指数）；补数据前须先删 data/.node_id，否则更新程序不工作；第三方数据禁再分发
+  free-stockdb/data1:
+    source: free-stockdb(MIT，第三方公共镜像)
+    tier: support
+    updater: vendor/free-stockdb/数据更新.exe（sync_url.txt 第二行落到 data1）
+    freq: 按需
+    note: ★2026-10-01 核实：上游 SDK 文档明确 `./data ~ ./dataN` 都是「系统历史数据」目录，data1 属**正常设计**（多行 sync_url → 多存储点），故保留、不清理。95 文件 / 2.67 GB / CURRENT=MANIFEST-004928。若想省这 2.67 GB，可把 sync_url.txt 的第二个镜像行去掉后重跑同步（两个镜像同属一个服务，可能重复）；在证明 data1 内容与 data 冗余之前不建议删除
+  free-stockdb:
+    source: free-stockdb(MIT)
+    tier: support
+    updater: 手工解压 release v0.3.5 more-power（SHA-256 已核对）
+    freq: 版本升级
+    note: 发行包本体：stockdb.exe 只读查询服务（127.0.0.1:7899）/ 数据更新.exe 增量同步器 / pybao Python SDK
+  hithink-finance:
+    source: 同花顺官方(hithink-finance，MIT)
+    tier: support
+    updater: 手工；python 子项目 editable 装入 .venv（marketdb）
+    freq: 版本升级
+    note: 源码副本 commit 3bca7805a412；Agent Skill 已装 harness/home/skills 与 assets/skills；远端取数需统一 API Key，第三方数据禁再分发

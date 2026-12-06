@@ -1,11 +1,33 @@
 ---
 name: backtest-acceptance
-description: 回测验收标准与引擎调用指南（canslim-quant 定稿口径）。T+1/成本/数据边界/口径披露清单 + 如何编写回测程序、调用回测引擎（bt_runner）、把结果放入回测归档（output/backtest_archive/）。当用户要求"回测/验证策略/上传回测/跑回测/把结果放进回测结果"时使用。
+description: 回测验收标准与引擎调用指南（DSHQuant 定稿口径）。T+1/成本/数据边界/口径披露清单 + 如何编写回测程序、调用回测引擎（bt_runner）、把结果放入回测归档（output/backtest_archive/）。当用户要求"回测/验证策略/上传回测/跑回测/把结果放进回测结果"时使用。
 whenToUse: 用户提到回测、策略验证、回测验收、把策略跑一遍、结果放回测结果里、新增策略回测。
 metadata:
   version: v1.0
   created: 2026-08-16
-  scope: canslim-quant（主系统）
+  scope: DSHQuant（主系统）
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '03'
+    subcategory: 03.backtest-acceptance
+    workflow:
+      primary_stage: backtesting
+      workflow_stages:
+      - backtesting
+      - evaluation
+    interface:
+      mode: hybrid
+      entrypoints:
+      - kind: module
+        path: backtest/bt_runner.py
+      - kind: module
+        path: backtest/bt_report.py
+      - kind: doc
+        path: assets/skills/backtest-acceptance/SKILL.md
+    summary_zh: 回测验收定稿口径：T+1 开盘执行、一字板过滤、成本模型、口径披露清单与归档要求。
+    status: active
+    license: Apache-2.0（本仓）
 ---
 
 # 回测验收标准与引擎调用指南（v1.0）
@@ -28,9 +50,10 @@ metadata:
 - ⚠️ 披露项：2019-2023 印花税实为 0.1%（分段费率未实现）——报告必须标注
 
 ### 3. 数据边界（必须披露）
-- [ ] 行情：bars.db qfq 前复权；**2019 年起完整**（换手率 turn 列 2019 前缺失）
-- [ ] **2019 年前换手类因子结论一律作废**（覆盖不足，不可回补）
-- [ ] 市值：hist_mv.db（2020-06 起）｜ 财报：finance_ts.db（PIT：ann_date 对齐）
+- [ ] 行情：`bars.db` **qfq 前复权 2000-01-04 起**（实测 17,351,975 行；另有 `none` 1990-12-19 起、`hfq` 2016-01-04 起）；`daily_bar` 仅 **14 列**、**无 `high_limit`**
+- [ ] **★turn（换手率）旧限制已解除**：旧说法「2019 年前换手类因子结论一律作废」**已于 2026-10-02 实测证伪**（逐年 ≥97.7%、2011-2018 = 99.56%、全库 **99.57%**；本机抽测 2011/2015/2018/2019 = 98.85/98.74/99.81/99.85%）⇒ **不再自动作废**，但仍须**分年度 + 覆盖率分年核查**（`docs/数据说明.md`「★turn 覆盖率实测更正」）
+- [ ] 市值：`hist_mv.db` **月度流通市值 2000-01 起**（828,501 行 / 5,823 只 / **321 个月零缺口**，`code` 带后缀、单位**亿元**）｜ 财报：finance_ts.db（PIT：ann_date 对齐）
+- [ ] ★**边界明细**：`D:\华为家庭存储\DEEPSEEK\DSHQuant\docs\数据边界全量明细.md`（21 条目录）/ `AGENTS.md`「数据边界」段（最硬 13 条）
 
 ### 4. 样本与结论分级
 - [ ] 样本 ≥ 60 个交易日；月频/季度调仓需覆盖 ≥ 1 个完整牛熊（建议 2021-2025 默认窗）
@@ -54,7 +77,7 @@ metadata:
 
 ### 1. 动态回测（推荐：即时跑 + 自动归档）
 ```python
-# 在 canslim-quant 仓库根运行
+# 在 DSHQuant 仓库根运行
 from backtest.bt_runner import run_backtest, list_strategies
 
 print(list_strategies())                       # 策略目录（前端菜单同源）
@@ -77,7 +100,7 @@ print(r["metrics"])                            # 年化/回撤/夏普/索提诺/
 
 ### 3. 独立回测脚本（自定义流程时）
 ```python
-import sys; sys.path.insert(0, r"<canslim-quant 根>")
+import sys; sys.path.insert(0, r"<DSHQuant 根>")
 from data.cache import DailyCache            # 唯一数据读取接口
 from backtest.bt_report import archive, compute_metrics
 
@@ -113,7 +136,7 @@ archive(returns, params={"name": "我的策略", "strategy": "my_custom"},
 ---
 
 ## 参考
-- 引擎：`canslim-quant/backtest/bt_runner.py`、`bt_report.py`（归档/指标）
-- 因子全量回测：`canslim-quant/backtest/backtest_all_factors.py`
-- 数据读取：`canslim-quant/data/cache.py`
+- 引擎：`DSHQuant/backtest/bt_runner.py`、`bt_report.py`（归档/指标）
+- 因子全量回测：`DSHQuant/backtest/backtest_all_factors.py`
+- 数据读取：`DSHQuant/data/cache.py`
 - 前端：`/backtest`（策略目录 API：`/api/live/backtest_strategies`）

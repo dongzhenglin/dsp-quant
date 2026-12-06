@@ -45,15 +45,16 @@ SIGNAL_FAMILY = {
     "o2c_sum_20": "反转动量",      # 日内收益反转（ICIR 0.674，reversal 提纯版）
     "lhb_jg_cnt_20": "资金",       # 龙虎榜机构次数（60日 ICIR 0.900，资金族）
     "ind_rs_20": "反转动量",       # 行业相对强弱反转（20日 ICIR 0.175）
-    "ind_crowd_60": "量价",        # 行业拥挤度（60日 ICIR 0.297 最强行业因子）
+    "ind_crowd_60": "量价",        # 行业拥挤度（★2026 审计：实现已从"个股成交额占比"改为真行业聚合
+                                   #   （申万二级、剔除自身），原注释所引 ICIR 0.297/0.455 对应旧口径 → 需重测）
     # ★2026-08-13 外包 D5/D7 分钟因子（D7 组合验证结论：close_to_high +30.4% 强选股 / open_vol_share +9.4%
     #   稳定正超额；弱 IC 因子（close30/tail60/pm_ret 等）只宜 FRC 排雷——hardcode 族映射先行，
     #   外包 manifest 更新后按 category 自动归类兜底；#251 D15 收官：strong_close_quiet_open 新强因子
     #   ICIR120 +39.81 2026 抗衰减真动量替代 close_to_high / tail_vol_gain 尾盘诱多排雷）
     "open_gap": "情绪",            # 开盘缺口（ICIR60 31.4 缺口动量，年正 71%）
     "close_to_high": "反转动量",   # 收盘相对高点（D7 组合年化 +30.4% 动量族，direction=+1；#251 D15 暂缓——被 strong_close_quiet_open 替代）
-    "open_vol_share": "流动性",     # 开盘量占比（D7 +9.4% 低换手族，direction=-1；★#275 对齐外包规范族名"流动性"）
-    "strong_close_quiet_open": "动量",  # ★#379 已从 EXT 剔除（日频 ICIR 0.23 🟡弱 + 与 open_vol_share 0.801 冗余）；族映射保留供外包 daily_scores 历史列显示
+    "open_vol_share": "量价",     # 开盘量占比（D7 +9.4% 低换手族，direction=-1；★#275 对齐外包规范族名"流动性"）
+    "strong_close_quiet_open": "量价",  # ★#379 已从 EXT 剔除（日频 ICIR 0.23 🟡弱 + 与 open_vol_share 0.801 冗余）；族映射保留供外包 daily_scores 历史列显示
     "tail_vol_gain": "情绪",       # ★#251 D15：尾盘放量拉升=诱多（ICIR -17.4，FRC 排雷）
     "intraday_range": "量价",      # 日内振幅（ICIR -43.8 全库最强——低波族补充，FRC 排雷）
     "am_pm_ratio": "量价",         # 上午/下午量比（ICIR -21，情绪透支——FRC 排雷）
@@ -79,9 +80,21 @@ SIGNAL_FAMILY = {
     # ── 政策信号（EPU/政策事件；因子池接入后自动生效）
     "epu": "政策", "epu_level": "政策", "epu_z12": "政策", "policy": "政策",
     # ── 其他兜底（WorldQuant Alpha/规模/无法归类）
-    "size": "其他", "alpha003": "其他", "alpha004": "其他", "alpha006": "其他",
-    "alpha015": "其他", "alpha044": "其他", "alpha050": "其他", "alpha101": "其他",
-    "res_alpha21": "其他", "rmax": "其他", "non_st": "其他", "inst_hold": "其他",
+    #  WorldQuant Alpha101 复刻（通过验证：alpha015/050/006/003/044） 量价族
+    "alpha003": "量价", "alpha004": "量价", "alpha006": "量价", "alpha015": "量价",
+    "alpha044": "量价", "alpha050": "量价", "alpha101": "量价",
+    #  2026-09-15 因子核实：孤儿名清理
+    "res_alpha21": "反转动量",   # 残差 alpha21（反转动量族）
+    "rmax": "反转动量",          # 外部因子池口径名，与 max_ret20 同信号（最大单日收益）
+    "inst_hold": "资金",         # 机构持仓（与 inst_hold_chg/shebao 同族）
+    # 2026-09-15 另类数据因子（factors/alt_data_factors.py）：股东户数集中=资金，量价背离=量价
+    "gdhs_chg_pct_q": "资金", "gdhs_concentration_2q": "资金",
+    # 2026-09-15 体检补齐：引擎族因子此前落「其他」 归位，避免推荐集去重失真
+    "mom_20": "反转动量", "mom_120": "反转动量", "rps_120": "反转动量",
+    "new_high_250": "量价", "lowvol_60": "量价",
+    "pv_divergence_20": "量价", "updown_vol_ratio_20": "量价",
+    #   non_st 已移除：它是 ST 标志（数据字段，非因子）；size 见下方「其他兜底」（风格暴露，动态名单已排除）
+    "size": "其他",
 }
 
 SIGNAL_FAMILY_CN = {
@@ -111,6 +124,9 @@ def signal_family_of(factor: str) -> str:
     # 直接命中
     if f in SIGNAL_FAMILY:
         return SIGNAL_FAMILY[f]
+    # 国泰君安 Alpha191：id = alpha191_NNN  量价族（研报口径；避免落"其他"）
+    if f.startswith("alpha191_") or f.startswith("gtja191_"):
+        return "量价"
     # 后缀匹配（如 f_score、o2c_sum_20 → o2c）
     for key, fam in SIGNAL_FAMILY.items():
         if f.startswith(key) or key.startswith(f):
@@ -165,6 +181,10 @@ CATEGORY_TO_FAMILY = {
     # ★2026-08-12 C-12h：fundamental_lowfreq 低频质量族（17 因子：sue/f_score/f_score_a/
     #   bp/accruals/asset_growth + 盈余质量 11 个）——之前落"其他"，补质量族
     "fundamental_lowfreq": "质量",
+    # 国泰君安 Alpha191（191 条短周期价量因子）：研报口径全部属"量价"族
+    #   （《基于短周期价量特征的多因子选股体系数量化专题之九十三》）；因子 id = alpha191_NNN
+    "alpha191": "量价",
+    "gtja191": "量价",
 }
 
 

@@ -1,0 +1,46 @@
+# 「数据」页 SQL 查询控制台（库/表范围与限额）—— ★R697 新增 2026-11-27
+#
+# 只读：控制台只执行 SELECT / WITH / EXPLAIN / VALUES / DESCRIBE / 只读 PRAGMA，
+#       任何写语句（INSERT/UPDATE/DELETE/DDL/ATTACH/赋值式 PRAGMA）在执行前就被拒绝。
+# roots：允许被查询的目录（相对仓根；也可写绝对路径）。recursive=true 时递归扫描子目录。
+# exclude：按**文件名**排除（glob，大小写不敏感）—— 备份库/热日志不进清单。
+# limits：max_rows=默认每页、hard_max_rows=服务端硬上限（前端传再大也夹紧）；
+#         query_timeout_ms=单语句超时（progress_handler + interrupt 双保险）；count_timeout_ms=精确行数上限；
+#         count_row_limit=估算行数超过它就不再精确 count(*)（大表点开不卡）；meta_timeout_ms=单表 max(rowid) 估算上限。
+#
+# 改本文件**不需要重启 Deck**：每次请求都重新读它（配置坏则回落内置默认并在接口 cfg_error 出声）。
+version: 1
+
+# 首次打开「SQL 查询」时默认选中的库（没存过选择/该库不存在时回退到清单第一个）
+default_db: data/cache/unified.db
+
+roots:
+  - path: data/cache
+    label: 缓存库（主力）
+    recursive: false
+  - path: data
+    label: 项目数据
+    recursive: false
+  - path: data/demo
+    label: 演示库
+    recursive: false
+
+exclude:
+  - "*_bak*"
+  - "*backup*"
+  - "*-wal"
+  - "*-shm"
+  - "*journal*"
+
+limits:
+  max_rows: 2000
+  hard_max_rows: 5000
+  query_timeout_ms: 5000
+  count_timeout_ms: 1500
+  count_row_limit: 2000000
+  meta_timeout_ms: 400
+  max_sql_len: 20000
+  max_tables: 400
+  max_conditions: 20
+  max_in_values: 200
+  connect_timeout_s: 3.0

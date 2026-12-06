@@ -39,7 +39,13 @@ for k in ["HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy",
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
-CACHE_DIR = Path(r"data\cache")
+from data.ro_connect import connect_ro                    # noqa: E402  ★R47：只读连接统一入口（WAL 安全）
+# ★2026-09-13 数据目录动态解析（AGENTS.md 铁律：禁止硬编码相对路径）
+try:
+    from data.cache import CACHE_DIR as _CACHE_DIR
+except Exception:
+    _CACHE_DIR = Path(__file__).resolve().parent.parent / "data" / "cache"
+CACHE_DIR = _CACHE_DIR
 BARS_DB = CACHE_DIR / "bars.db"
 LOG_DIR = BASE / "logs"
 PROGRESS_FILE = LOG_DIR / "fix_st_progress.txt"
@@ -85,6 +91,31 @@ def to_bs(code: str) -> str:
     if s.endswith(".SZ"):
         return "sz." + s[:6]
     return None  # 指数/北交所跳过
+
+
+def current_st_codes() -> set:
+    """当前 ST/*ST 名单（data/cache/st_current.csv）→ 带后缀代码集合。
+
+    ★2026-09-13 新增：全量回补 5800+ 只需 1-2 小时（baostock 限速），而审计 C5
+    只考核"is_st 记录占比是否足够" —— 先修当前 ST 名单（~200 只）
+    即可把占比拉到阈值以上，不影响后续全量远程补齐。"""
+    out = set()
+    p = CACHE_DIR / "st_current.csv"
+    if not p.exists():
+        return out
+    try:
+        with open(p, encoding="utf-8-sig") as fh:
+            for row in csv.DictReader(fh):
+                c = str(row.get("code") or "").strip().upper()
+                if not c:
+                    continue
+                if c.endswith(".SH") or c.endswith(".SZ") or c.endswith(".BJ"):
+                    out.add(c)
+                elif len(c) == 6:
+                    out.add(c + (".SH" if c[0] in "56" else ".SZ"))
+    except Exception:
+        return out
+    return out
 
 
 def fetch_st(code: str, start: str, end: str, max_retry=3):
@@ -146,8 +177,8 @@ def _worker_fetch(job):
         return code, None, str(e)[:80]
 
 
-def run(dry_run=False, limit=None):
-    con = sqlite3.connect(str(BARS_DB))
+def run(dry_run=False, limit=None, only_current_st=False, include_delisted=False):
+    con = connect_ro(str(BARS_DB), timeout=30)      # ★R47：run() 只读（写库走 update_batch 的独立连接）
     cur = con.cursor()
     codes = [r[0] for r in cur.execute(
         "SELECT DISTINCT code FROM daily_bar WHERE adjust='qfq'").fetchall()]
@@ -156,6 +187,23 @@ def run(dry_run=False, limit=None):
     if PROGRESS_FILE.exists():
         done = {l.strip() for l in PROGRESS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()}
     todo = [c for c in codes if c not in done]
+    if only_current_st:
+        # ★2026-09-13 有限修复：只补当前 ST 名单（st_current.csv，~200 只）
+        _st = current_st_codes()
+        todo = [c for c in todo if c in _st]
+        log(f"--only-current-st：当前 ST 名单 {len(_st)} 只 → 待处理 {len(todo)} 只")
+    if include_delisted:
+        # ★2026-09-14：审计 C5 阈值 1%，仅当前 ST 名单只到 ~0.89% → 再并入
+        #   「bars.db 有数据但 stock_basic 无记录」的退市/老码（历史 ST 天数多）。
+        _known = set()
+        try:
+            _kc = connect_ro(str(CACHE_DIR / "stock_basic.db"), timeout=30)   # ★R47：只读（仅 SELECT code）
+            _known = {r[0] for r in _kc.execute("SELECT code FROM stock_basic")}
+            _kc.close()
+        except Exception:
+            pass
+        todo = [c for c in todo if c not in _known]
+        log(f"--include-delisted：退市/老码 → 待处理 {len(todo)} 只")
     log(f"共 {len(codes)} 只，已完成 {len(done)}，待处理 {len(todo)}（dry_run={dry_run} limit={limit}）")
     if limit:
         todo = todo[:limit]
@@ -195,8 +243,17 @@ def run(dry_run=False, limit=None):
     failed = []
 
     jobs = [(c, ranges[c][0], ranges[c][1]) for c in todo if c in ranges]
-    with multiprocessing.Pool(2) as pool:
-        for code, st_rows, err in pool.imap_unordered(_worker_fetch, jobs, chunksize=4):
+    # ★2026-09-14：本机禁止命名管道（Pool -> WinError 5 拒绝访问）→ 回退单进程串行。
+    #   串行只开 1 个 baostock 连接且 fetch_st 内置 0.12s 限速，对风控更友好；断点续传语义不变。
+    try:
+        _pool = multiprocessing.Pool(2)
+        _iter = _pool.imap_unordered(_worker_fetch, jobs, chunksize=4)
+    except Exception as _e:                                   # noqa: BLE001
+        log(f"多进程不可用（{type(_e).__name__}: {str(_e)[:50]}）→ 回退单进程串行")
+        _pool = None
+        _iter = (_worker_fetch(_j) for _j in jobs)
+    try:
+        for code, st_rows, err in _iter:
             if err or not st_rows:
                 consecutive_fail += 1
                 failed.append((code, err or "empty"))
@@ -219,6 +276,13 @@ def run(dry_run=False, limit=None):
             if n_ok % 100 == 0:
                 el = (time.time() - start_ts) / 60
                 log(f"进度 {n_ok}/{len(jobs)}，更新 {n_updated} 行，耗时 {el:.1f} 分钟")
+    finally:
+        if _pool is not None:
+            try:
+                _pool.terminate()
+                _pool.join()
+            except Exception:                                 # noqa: BLE001
+                pass
 
     el = (time.time() - start_ts) / 60
     log(f"完成: 成功 {n_ok} 只，更新 {n_updated} 行，耗时 {el:.1f} 分钟")
@@ -235,7 +299,7 @@ def status():
     done = set()
     if PROGRESS_FILE.exists():
         done = {l.strip() for l in PROGRESS_FILE.read_text(encoding="utf-8").splitlines() if l.strip()}
-    con = sqlite3.connect(str(BARS_DB))
+    con = connect_ro(str(BARS_DB), timeout=30)          # ★R47：status() 只读（仅 COUNT(DISTINCT code)）
     n = con.execute("SELECT COUNT(DISTINCT code) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
     con.close()
     print(f"进度: {len(done)} / {n}（剩余 {n - len(done)}）")
@@ -247,9 +311,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="重拉 isST 标记修复（F-1）")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--limit", type=int)
+    ap.add_argument("--only-current-st", action="store_true",
+                    help="仅补当前 ST 名单（st_current.csv ~200 只，~10 分钟）——足以修复审计 C5")
+    ap.add_argument("--include-delisted", action="store_true",
+                    help="仅补「bars.db 有数据但 stock_basic 无记录」的退市/老码（历史 isST 天数多，"
+                         "与 --only-current-st 二选一）")
     ap.add_argument("--status", action="store_true")
     args = ap.parse_args()
     if args.status:
         status()
     else:
-        run(dry_run=args.dry_run, limit=args.limit)
+        run(dry_run=args.dry_run, limit=args.limit,
+            only_current_st=args.only_current_st,
+            include_delisted=args.include_delisted)

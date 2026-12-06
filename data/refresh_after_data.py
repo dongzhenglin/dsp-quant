@@ -10,8 +10,40 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 PY = sys.executable
-POOL_PY = r"<home>/.workbuddy/binaries/python/envs/default/Scripts/python.exe"
-POOL_DIR = Path(r"data/factorpool")
+try:                                     # 仓库自带 Python 优先（系统 Python 无 numpy/pandas 时子步骤会全崩产出全空）
+    sys.path.insert(0, str(BASE))
+    from data.py_runtime import repo_python
+    PY = repo_python()
+except Exception:
+    pass
+
+# ★2026-09-13 修复：原硬编码作者机器的外部因子池 python 路径（<home>/.workbuddy/...）
+#   → 在任何其他机器上必失败（且路径含本地用户名不可分享）。
+#   外部因子池（data/factorpool/）未安装时该步骤直接跳过，不影响本仓库主链。
+POOL_DIR = (BASE / "data" / "factorpool").resolve()
+POOL_PY = str(repo_python()) if "repo_python" in dir() else sys.executable
+try:
+    _pool_cfg = (BASE / "config" / "params.yaml")
+    if _pool_cfg.exists():
+        import yaml as _y
+        _pc = ((_y.safe_load(_pool_cfg.read_text(encoding="utf-8")) or {}).get("factor_pool") or {})
+        if _pc.get("python"):
+            POOL_PY = str(_pc["python"])
+        if _pc.get("dir"):
+            POOL_DIR = Path(str(_pc["dir"]))
+            if not POOL_DIR.is_absolute():
+                POOL_DIR = (BASE / POOL_DIR).resolve()
+except Exception:
+    pass
+
+# ★2026-10-06：因子池评分刷新通道（共享）——供应商 scheduler 缺失时回退本地发布器，
+#   不再静默跳过（原来这句「跳过 因子池评分（外部因子池未接入…）」就是用户看到的告警根因）。
+try:
+    from data.factorpool_refresh import plan as _fp_plan, freshness_line as _fp_fresh
+except Exception:
+    sys.path.insert(0, str(BASE))
+    from data.factorpool_refresh import plan as _fp_plan, freshness_line as _fp_fresh
+
 
 def log(msg):
     print(f"[{datetime.now():%H:%M:%S}] {msg}", flush=True)
@@ -34,12 +66,19 @@ def run(name, args, cwd=None, timeout=3600):
 
 def main():
     log("=== 数据落地刷新链启动 ===")
-    # 1) 因子池评分补跑（C5 连续验证第 3 天：bars 已到 08-10 → scheduler 幂等产出）
-    run("因子池评分补跑（scheduler daily）",
-        [POOL_PY, "-X", "utf8", "core/scheduler.py", "daily"], cwd=POOL_DIR, timeout=1800)
+    # 1) 因子池评分补跑（★2026-10-06：供应商通道缺失时回退本地发布器，不再静默跳过）
+    _fp = _fp_plan(PY, pool_py=POOL_PY)
+    if _fp["cmd"]:
+        run(_fp["label"], _fp["cmd"], cwd=_fp["cwd"], timeout=_fp["timeout"])
+        log("  " + _fp_fresh())
+    else:
+        log("跳过 因子池评分（供应商通道与本地发布器都缺失）")
     # 2) 机会池全类型扫描（08-10）
-    run("机会池扫描（全 7 类）",
-        [PY, "-X", "utf8", str(BASE / "factors/opportunities/scan.py")], timeout=3600)
+    # ★2026-09-13 修复：必须带 --pitch！原命令不带 → opp_pool.pitch=[]
+    #   → 后续 pitch_v2 直接报“无含 pitch 候选的 opp_pool”整步失败
+    #   （与 daily_pipeline / dev_auto / manual_update_worker 的口径不一致）。
+    run("机会池扫描（全 7 类 + Pitch 候选）",
+        [PY, "-X", "utf8", str(BASE / "factors/opportunities/scan.py"), "--pitch"], timeout=3600)
     # 3) Pitch v2（审批清单刷新）
     run("Pitch v2",
         [PY, "-X", "utf8", str(BASE / "factors/opportunities/pitch_v2.py")], timeout=3600)

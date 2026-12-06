@@ -41,18 +41,35 @@ BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
 from data.fetcher_tushare import _pro, _call
-from data.cache import DailyCache
+from data.cache import DailyCache, CACHE_DIR
+from data.ro_connect import connect_ro  # noqa: E402  ★只读连接统一入口（含 -wal/文件头守卫）
 
-BARS_DB = r"data\cache\bars.db"
+BARS_DB = (CACHE_DIR / "bars.db").as_posix()
+
+#: `latest_trade_date` 查交易日历的回看天数（自然日）。★R20：取代原先硬编码的 `20260701`。
+#  取 90 天：足够跨过任何长假（最长春节/国庆档期），且 `trade_cal` 只回交易日 ⇒ 成本不变。
+_CAL_LOOKBACK_DAYS = 90
 
 
 def latest_trade_date(pro=None) -> str:
     """服务器最新交易日（YYYYMMDD）；服务器盘后数据未出时返回空
     ★2026-08-14 修复：用单只股票轻量探测（ts_code 1 行，~0.5s）替代全市场 daily 查询——
-      原全市场查询在 代理服务器 间歇超时下被误判为"盘后数据未出"→ 整链跳过 → 走 baostock 慢兜底。"""
+      原全市场查询在 代理服务器 间歇超时下被误判为"盘后数据未出"→ 整链跳过 → 走 baostock 慢兜底。
+
+    ·★2026-10-07 R20 修复：**起止区间改为动态**。原为
+      `start_date="20260701"` **硬编码**（写死在那次修复的时间点）+ `end_date=今天`。
+      后果随时间是**双向**的：
+        · 今天一旦进入 2028-01（回看窗口整体越过 20260701 之后），`trade_cal` 只回**空** ⇒
+          本函数返回 `""` ⇒ 调用方一律判为「盘后数据未出」⇒ **整链跳过**；
+        · 2027 年更早：`end_date=今天` 已超出日历覆盖 ⇒ 返回的是**窗口内的旧日期**
+          ⇒ 系统在一个**悄悄变旧**的"最新交易日"上滚动，而不报任何错。
+      两种形态都**指向上游"没出数"，不指向"我把窗口写死了"**。
+      现改为「今天往前 `_CAL_LOOKBACK_DAYS` 天」的滚动窗口：始终覆盖最近交易日，
+      且不依赖任何一个写死的日期。"""
     pro = pro or _pro()
     try:
-        df = _call(pro.trade_cal, exchange="SSE", start_date="20260701",
+        _start = time.strftime("%Y%m%d", time.localtime(time.time() - _CAL_LOOKBACK_DAYS * 86400))
+        df = _call(pro.trade_cal, exchange="SSE", start_date=_start,
                    end_date=time.strftime("%Y%m%d"), is_open="1")
         if df is None or df.empty:
             return ""
@@ -82,7 +99,7 @@ def fetch_day(pro, trade_date: str):
     # 先取 prev（本地快，供 adj_factor 基准 + 并行拉取用）
     try:
         import sqlite3 as _s
-        con = _s.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+        con = connect_ro(BARS_DB, timeout=3)
         prev = con.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()[0]
         con.close()
     except Exception:
@@ -159,13 +176,13 @@ def fetch_day(pro, trade_date: str):
         _prev_st = {}
         try:
             import sqlite3 as _s2
-            _cs = [_s2.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)]
+            _cs = [connect_ro(BARS_DB, timeout=3)]
             try:
                 from data.cache import CACHE_DIR as _CD
                 from pathlib import Path as _P2
                 for _p in sorted(_P2(_CD).glob("bars_incr_*.db"))[-3:]:
                     try:
-                        _cs.append(_s2.connect(f"file:{_p}?mode=ro&immutable=1", uri=True, timeout=3))
+                        _cs.append(connect_ro(_p, timeout=3))
                     except Exception:
                         pass
             except Exception:
@@ -233,7 +250,14 @@ def main():
     ap.add_argument("--basic", action="store_true", help="附带拉 daily_basic 估值快照")
     args = ap.parse_args()
 
-    pro = _pro()
+    try:
+        pro = _pro()
+    except RuntimeError as _e:
+        # 未配置 token（用户私有配置，最小 params.yaml 里没有）→ 按任务清单约定「自动跳过，不断链」
+        if "未配置" in str(_e):
+            print(f"[tushare] {_e} → 跳过")
+            return 0
+        raise
     date = args.date
     if not date:
         date = latest_trade_date(pro)
@@ -245,7 +269,7 @@ def main():
     # 幂等：bars 已覆盖该日 → 跳过（★#143 双库合并探测——主库写保护后增量库含新数据）
     # ★2026-08-12 协同修复：MAX(date) 只有 183 只占位也判"已有" → 加覆盖率门槛（<4000 只视为残缺需重拉）
     try:
-        con = sqlite3.connect(f"file:{BARS_DB}?mode=ro&immutable=1", uri=True, timeout=3)
+        con = connect_ro(BARS_DB, timeout=3)
         cur = con.execute("SELECT MAX(date) FROM daily_bar WHERE adjust='qfq'").fetchone()
         has = cur[0] if cur else None
         if has:

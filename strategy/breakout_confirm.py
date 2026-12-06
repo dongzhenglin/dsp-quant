@@ -54,8 +54,13 @@ def momentum_crowded_series(close: pd.Series, market_median_mom: pd.Series) -> p
     20 日涨幅 > 全市场 20 日涨幅 95 分位（用市场滚动分位近似）"""
     mom20 = close / close.shift(20) - 1
     if market_median_mom is not None:
-        crowded = mom20 > market_median_mom.shift(1).rolling(60).quantile(0.95) * 0 + mom20.rolling(60).quantile(0.95)
-        return crowded.fillna(False)
+        # ★2026 审计修复：原式为
+        #   `mom20 > market_median_mom.shift(1).rolling(60).quantile(0.95) * 0 + mom20.rolling(60).quantile(0.95)`
+        #   —— `X * 0 + Y` 恒等于 Y（且 NaN*0 再引入 NaN）→ 入参 market_median_mom **被完全忽略**，
+        #   docstring 承诺的"全市场 20 日涨幅 95 分位"近似从未实现，退化为个股自身 60 日滚动分位。
+        #   现按 docstring 意图接上：阈值 = 市场 20 日涨幅的 60 日滚动 95 分位（shift(1) 避前视）。
+        thr = market_median_mom.astype(float).shift(1).rolling(60).quantile(CROWDED_MOM_PCT)
+        return (mom20 > thr).fillna(False)
     # 无市场基准时：用自身 60 日滚动分位近似（前 5% 涨幅为过热）
     mom_hist_p95 = mom20.expanding().quantile(CROWDED_MOM_PCT)
     crowded = (mom20 > mom_hist_p95) & (mom_hist_p95.notna())
@@ -84,6 +89,10 @@ if __name__ == "__main__":
     surge = vol_surge_series(df)
     crowded = turnover_crowded_series(df)
     brk = breakout_filter(df)
+    # ★动量拥挤（market_median_mom 分支，2026 审计修复后首次真正生效）——
+    #   基准用 df 自身收盘的 20 日涨幅作为「全市场」代理（函数全库无调用方，此处仅演示口径已接上）
+    mom_crowded = momentum_crowded_series(df["close"].astype(float), df["close"].astype(float))
+    print(f"  动量拥挤天数（个股 vs 市场滚动95分位）: {mom_crowded.sum()}/{len(df)} ({mom_crowded.mean():.1%})")
     print(f"  放量确认天数: {surge.sum()}/{len(df)} ({surge.mean():.1%})")
     print(f"  换手拥挤天数: {crowded.sum()}/{len(df)} ({crowded.mean():.1%})")
     print(f"  突破确认通过天数: {brk.sum()}/{len(df)} ({brk.mean():.1%})")

@@ -223,7 +223,7 @@ def score_card(ic_res, layer, turnover, decay, pool, temporal, direction) -> dic
             s += 6
         n += 20
     # 换手（10 分，越低越好）
-    if not np.isnan(turnover) and turnover is not None:
+    if turnover is not None and not np.isnan(turnover):
         s += max(0, 1 - turnover / 0.5) * 10
         n += 10
     # 时序稳定（10 分）
@@ -334,7 +334,8 @@ def write_eval_report(results: dict):
             f"| {name} | **{sc['score']}** | {sc['verdict']} | {sc['weight_suggestion']} | "
             f"{ic['rank_ic_mean'] if ic else '-'} | {ic['icir'] if ic else '-'} | "
             f"{ic['ic_win_rate'] if ic else '-'} | {layer.get('monotonicity', '-')} | "
-            f"{layer.get('ls_t', '-')} | {round(r['turnover'],3) if not np.isnan(r['turnover']) else '-'} | "
+            f"{layer.get('ls_t', '-')} | "
+            f"{round(r['turnover'],3) if r['turnover'] is not None and not np.isnan(r['turnover']) else '-'} | "
             f"{r['decay'].get('half_life_days', '-')} |")
     lines += [
         "",

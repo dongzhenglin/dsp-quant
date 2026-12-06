@@ -54,12 +54,13 @@ def _ensure_login():
 
 
 def _rate_limit():
-    global _LAST_CALL
-    now = time.time()
-    wait = _MIN_INTERVAL - (now - _LAST_CALL)
-    if wait > 0:
-        time.sleep(wait)
-    _LAST_CALL = time.time()
+    """★2026-10-03：限速已统一到 `data/throttle.py`（跨进程共享账本）。
+
+    保留本函数名是为了兼容既有调用点/导入；真正的节流由 `with slot("baostock")`
+    在 `fetch_daily` 的查询处完成。这里刻意**不再**自己 sleep —— 两套独立计时器
+    会互相不知道对方，正是「各守一次间隔却合计超速」的成因。
+    """
+    return None
 
 
 def _adjust_flag(adjust: str) -> str:
@@ -90,15 +91,25 @@ def fetch_daily(code: str, start_date: str = "2010-01-01", end_date: str = None,
 
     for attempt in range(max_retry):
         try:
-            _rate_limit()
-            rs = bs.query_history_k_data_plus(
-                bs_code, _FIELDS, start_date=start_date, end_date=end_date,
-                frequency="d", adjustflag=flag)
-            if rs.error_code != "0":
-                raise RuntimeError(f"Baostock 查询失败: {rs.error_code} {rs.error_msg}")
-            rows = []
-            while rs.error_code == "0" and rs.next():
-                rows.append(rs.get_row_data())
+            # ★2026-10-03：限速/冷却统一走 throttle（跨进程共享账本）。
+            #   baostock 被账号级黑名单过两次（error_code=10001011），根因是
+            #   「单位时间查询条数」而不是登录次数 —— 原实现每进程各守 0.12s，
+            #   多进程并行时就合计超速了。throttle 用跨进程锁串起来。
+            from data.throttle import slot, note_refusal, note_success
+            with slot("baostock"):
+                rs = bs.query_history_k_data_plus(
+                    bs_code, _FIELDS, start_date=start_date, end_date=end_date,
+                    frequency="d", adjustflag=flag)
+                if rs.error_code != "0":
+                    # 业务码优先：黑名单/限流要触发共享冷却，且不要连续重试
+                    note_refusal("baostock",
+                                 reason=f"error_code={rs.error_code} {rs.error_msg}"[:180],
+                                 business_code=str(rs.error_code))
+                    raise RuntimeError(f"Baostock 查询失败: {rs.error_code} {rs.error_msg}")
+                note_success("baostock")
+                rows = []
+                while rs.error_code == "0" and rs.next():
+                    rows.append(rs.get_row_data())
             if not rows:
                 return pd.DataFrame()
             df = pd.DataFrame(rows, columns=[f.lower().replace("pctchg", "pct_chg").replace("isst", "is_st")
@@ -108,9 +119,25 @@ def fetch_daily(code: str, start_date: str = "2010-01-01", end_date: str = None,
                         "volume", "amount", "turn", "pct_chg"):
                 df[col] = pd.to_numeric(df[col], errors="coerce")
             if "is_st" in df:
-                # 2026-08-07 审计修复（F-1）：baostock isST 返回 '0'/'1' 字符串，
-                # 旧 map({"True":1,"False":0}) 全 miss → fillna(0) → 全 0 → filter_st 失效
-                df["is_st"] = df["is_st"].map({"1": 1, "0": 0}).fillna(0).astype(int)
+                # ★2026-10-04 B6 修复（MEDIUM·禁止 fillna(0)）：旧实现（2026-08-07 F-1 修的那次）
+                #   `map({"1":1,"0":0}).fillna(0).astype(int)` 只换了 key，**保留了零填充**。
+                #   注释自己写明了同一个坑（"旧 map 全 miss → fillna(0) → 全 0 → filter_st 失效"）——
+                #   只要上游返回值形态再变一次（'True'/'False'、'Y'/'N'、空串、缺列），
+                #   就会重演"静默把未知判成非 ST"。现改为：
+                #     ① 用 `data.cache.is_st_value`（与写入层**同一套**识别表，避免两处口径漂移）
+                #        —— 它把 None/NaN/空串判为 None（未知），非空不可识别则抛 ValueError；
+                #     ② 若**全部非空值都识别不了** → 显式抛错（这是上游形态变了，必须显性失败，
+                #        而不是"全 0"静默失效）；`all()` 只在失败路径才求值，不增加正常路径开销；
+                #     ③ 合法值保持 int，缺失留 **NaN**（pandas 侧），由 `cache.is_st_value()`
+                #        归一成 SQL NULL ⇒ "未知" ≠ "非 ST"（生产 bars.db 该列实测可空）。
+                from data.cache import is_st_value as _is_st_value
+                _raw = df["is_st"]
+                _m = _raw.map(_is_st_value)
+                if _raw.notna().any() and _m.notna().sum() == 0:
+                    raise ValueError(
+                        "is_st 返回值形态无法识别（样本 %r）→ 拒绝静默全判非 ST"
+                        % (list(_raw.dropna().unique()[:3]),))
+                df["is_st"] = _m
             df["date"] = df["date"].astype(str)
             return df
         except Exception as e:

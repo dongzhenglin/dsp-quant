@@ -18,7 +18,8 @@
   .pt-table th { text-align:left; padding:6px 8px; color:var(--muted); font-weight:600; border-bottom:1px solid #2a2a30; white-space:nowrap; }
   .pt-table td { padding:6px 8px; border-bottom:1px solid rgba(255,255,255,.05); font-variant-numeric:tabular-nums; white-space:nowrap; }
   .pt-table tr:hover td { background:rgba(94,106,210,.06); }
-  .pos { color:#4ade80; } .neg { color:#eb5757; }
+  /* ★2026-11-29 涨红跌绿（A股惯例）：原 pos=绿、neg=红 反了；买卖动作色不动（非涨跌） */
+  .pos { color:var(--red); } .neg { color:var(--green); }
   .niu-card { padding:12px 14px; border-radius:var(--r-md); background:#131316; border:1px solid #2a2a30; margin-top:8px; }
   .niu-card .hd { display:flex; align-items:center; gap:10px; }
   .niu-card .nm { font-weight:700; color:#f4f4f5; font-size:14px; }
@@ -27,6 +28,9 @@
   .niu-dec b { color:#d4d4d8; }
   .act-buy { color:#4ade80; font-weight:700; } .act-sell { color:#eb5757; font-weight:700; }
   .act-hold { color:#f2c94c; font-weight:700; } .act-watch { color:#a1a1aa; }
+  /* ★2026-10-06 退役语义：组合已卖出、条目仅存证的「退役」徽章（不新增列、不重排） */
+  .stale-badge { font-size:10px; color:#a1a1aa; border:1px solid #3a3a44; border-radius:4px; padding:0 5px; margin-left:6px; }
+  tr.stale-row td { opacity:.55; }
   /* ★2026-08-16 远期池明细（从持仓页移入）：分池 Tab 选择 + 单池明细 */
   .fwd-tabs { display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 6px; }
   .fwd-tab { padding:6px 14px; border:1px solid #2a2a30; border-radius:8px; background:#131316; color:#a1a1aa; font-size:12px; cursor:pointer; transition:border-color .15s,color .15s; }
@@ -61,10 +65,27 @@
 </div>
 
 <script src="/v2/core/api.js"></script>
+<!-- ★2026-09-13 修复：本页用 R._f/R.color/R.otypeCN 但**未加载 render.js 也未定义 R**
+     → 远期池明细分池 Tab 直接报 ReferenceError: R is not defined（整块不渲染）。 -->
+<script src="/v2/core/render.js"></script>
 <script src="/v2/components/sidebar.js"></script>
 <script src="/v2/components/icons.js"></script>
 <script>
 (function () {
+  /* ★2026-09-13 修复：全站统一渲染引擎别名 R（其他页面均 `var R = LW.render;`）。
+     本页漏了这一行，导致远期池明细全块 ReferenceError。
+     下方防御：render.js 意外未加载时退化为最小实现，不再白屏（仅保底，正常路径走 LW.render）。 */
+  var R = (window.LW && LW.render) || null;
+  if (!R) {
+    if (window.console && console.warn) console.warn('[pitchtrack] LW.render 未加载 → 降级渲染（请检查 /v2/core/render.js）');
+    R = {
+      _f: function (v, d) { return (v === null || v === undefined || v === '' || (typeof v === 'number' && isNaN(v))) ? (d !== undefined ? d : '—') : v; },
+      color: function (v) { return v > 0 ? 'var(--red)' : (v < 0 ? 'var(--green)' : 'var(--muted)'); },
+      pct: function (v, n) { return (v == null || isNaN(v)) ? '—' : (v * 100).toFixed(n == null ? 1 : n) + '%'; },
+      otypeCN: function (k) { return k; },
+      loadEnums: function () { return Promise.resolve({}); }
+    };
+  }
   /* ★2026-08-16 修复：侧栏渲染调用缺失导致点进远期页菜单消失——与全站统一 */
   LW.sidebar.render('sidebar', { active: 'pitchtrack' });
   function esc(s) {
@@ -80,7 +101,9 @@
 
   /* ★2026-08-16 远期池明细（从持仓页移入）：分池统计对比 + 池 Tab 选择 + 单池明细 + 止损逻辑 */
   function loadForward() {
-    LW.api.get('/api/pitch_track').then(function (d) {
+    // ★2026-09-13：并行等待「池数据 + enums 中文名」再渲染（原先 enums 异步未完成时首屏类型列是英文 key）
+    Promise.all([LW.api.get('/api/pitch_track'), R.loadEnums()]).then(function (res) {
+      var d = res[0];
       var es = (d.entries || []).filter(function (e) { return e.pool_type; });   // 过滤 pool_type=null 旧批次
       var box = document.getElementById('fwd-box');
       function ret(v) { return (v != null && !isNaN(v)) ? '<b style="color:' + R.color(v) + '">' + (v * 100).toFixed(1) + '%</b>' : '<span style="opacity:.35">—</span>'; }
@@ -99,7 +122,7 @@
       ];
       var compareRows = poolDefs.map(function (p) {
         var s = poolStat(es.filter(function (e) { return e.pool_type === p.key; }));
-        return '<tr><td style="font-weight:600">' + p.label + '</td><td class="td-num">' + s.n + '</td>' +
+        return '<tr><td style="font-weight:600">' + R.esc(p.label) + '</td><td class="td-num">' + s.n + '</td>' +
           '<td class="td-num">' + ret(s.t1) + '</td><td class="td-num">' + wp(s.t1w) + '</td>' +
           '<td class="td-num">' + ret(s.t5) + '</td><td class="td-num">' + wp(s.t5w) + '</td>' +
           '<td class="td-num">' + ret(s.t20) + '</td><td class="td-num">' + ret(s.t60) + '</td></tr>';
@@ -128,11 +151,13 @@
       function detailRows(list) {
         return list.map(function (o) {
           var f = o.fwd || {};
-          var typeTxt = R.otypeCN && R.otypeCN[o.otype] ? R.otypeCN[o.otype] : o.otype;
+          // ★2026-09-13 修复：R.otypeCN 是函数（读 /api/live/enums），原写法 R.otypeCN[o.otype] 恒 undefined
+          //   → 分池明细“类型”列一直显示英文 key（quality_gap）。先用后端下发的 otype_name 兜底。
+          var typeTxt = o.otype_name || R.otypeCN(o.otype) || o.otype;
           var niuTxt = o.pool_type === 'niu_select' ? (o.persona_name ? ' · ' + o.persona_name : '') : '';
-          return '<tr><td><b>' + R._f(o.code) + '</b> ' + R._f(o.name).slice(0, 6) + niuTxt + '</td>' +
-            '<td><span class="vtag" style="background:rgba(94,106,210,.12);color:#8b5cf6">' + R._f(typeTxt) + '</span></td>' +
-            '<td class="td-num">' + R._f(o.entry_date) + '</td>' +
+          return '<tr><td><b>' + R.esc(R._f(o.code)) + '</b> ' + R.esc(R._f(o.name).slice(0, 6)) + niuTxt + '</td>' +
+            '<td><span class="vtag" style="background:rgba(94,106,210,.12);color:#8b5cf6">' + R.esc(R._f(typeTxt)) + '</span></td>' +
+            '<td class="td-num">' + R.esc(R._f(o.entry_date)) + '</td>' +
             '<td class="td-num">' + ret(f.t1 && f.t1.ret) + '</td><td class="td-num">' + ret(f.t5 && f.t5.ret) + '</td>' +
             '<td class="td-num">' + ret(f.t20 && f.t20.ret) + '</td><td class="td-num">' + ret(f.t60 && f.t60.ret) + '</td>' +
             '<td>' + stopTxt(o.stop_plan, o.otype) + '</td></tr>';
@@ -146,7 +171,7 @@
         var items = [{ key: 'all', label: '全部' }].concat(poolDefs);
         document.getElementById('fwd-tabs').innerHTML = items.map(function (p) {
           var n = p.key === 'all' ? es.length : es.filter(function (e) { return e.pool_type === p.key; }).length;
-          return '<button class="fwd-tab' + (curPool === p.key ? ' active' : '') + '" data-pool="' + p.key + '">' + p.label + ' ' + n + '</button>';
+          return '<button class="fwd-tab' + (curPool === p.key ? ' active' : '') + '" data-pool="' + R.esc(p.key) + '">' + R.esc(p.label) + ' ' + n + '</button>';
         }).join('');
       }
       function renderDetail() {
@@ -170,7 +195,6 @@
       renderDetail();
     }).catch(function (e) { document.getElementById('fwd-box').innerHTML = '<div class="mini" style="color:var(--red)"> ' + e + '</div>'; });
   }
-  try { R.loadEnums(); } catch (e) {}
   loadForward();
   setInterval(loadForward, 60000);
 
@@ -181,6 +205,10 @@
     var pools = d.pools || {};
     var niu = d.niu_personas || {};
     var order = POOL_ORDER.filter(function (k) { return pools[k]; });
+    /* ★2026-10-06：牛散池 KPI 与其它 4 池同口径渲染（后端 /api/pitch_track_pools 现已恒返回
+       POOL_NAMES 注册的 5 池键，n=0 是真实值）。原实现 `if (niuPool.n)` ⇒ 无样本时整块 KPI 消失，
+       看起来像"接口没有这个池"，与 A/B/C/D 四池的恒显示行为不一致。 */
+    var niuPool = pools.niu_select || {};
     // KPI
     var kpi = [
       { k: '池内总数', v: d.n_entries || 0, s: 'ts ' + esc(d.ts || '') },
@@ -188,9 +216,8 @@
       { k: 'B 机器强因子', v: (pools.machine_top01 || {}).n || 0, s: 'T5 ' + pct((pools.machine_top01 || {}).t5 && (pools.machine_top01 || {}).t5.avg_ret) },
       { k: 'C 人工选择', v: (pools.human_select || {}).n || 0, s: 'T5 ' + pct((pools.human_select || {}).t5 && (pools.human_select || {}).t5.avg_ret) },
       { k: 'D AI 精选', v: (pools.ai_select || {}).n || 0, s: 'T5 ' + pct((pools.ai_select || {}).t5 && (pools.ai_select || {}).t5.avg_ret) },
+      { k: '★ 牛散主观', v: niuPool.n || 0, s: 'T5 ' + pct(niuPool.t5 && niuPool.t5.avg_ret) },
     ];
-    var niuPool = pools.niu_select || {};
-    if (niuPool.n) kpi.push({ k: '牛散主观', v: niuPool.n, s: 'T5 ' + pct(niuPool.t5 && niuPool.t5.avg_ret) });
     document.getElementById('pt-kpis').innerHTML = kpi.map(function (k) {
       return '<div class="pt-kpi"><div class="k">' + k.k + '</div><div class="v">' + k.v + '</div><div class="s">' + k.s + '</div></div>';
     }).join('');
@@ -237,8 +264,24 @@
         '<table class="pt-table"><thead><tr><th>决策者</th><th>决策日</th><th>动作</th><th>代码/名称</th><th>优先级</th><th>理由</th><th>最新收益</th></tr></thead><tbody>';
       html += niuEntries.map(function (e) {
         var lat = e.fwd && e.fwd.latest;
-        return '<tr><td>' + esc(e.persona_name || e.persona || '') + '</td><td>' + esc(e.entry_date || '') + '</td>' +
-          '<td><span class="' + actCls(e.niu_action) + '">' + (ACT[e.niu_action] || esc(e.niu_action)) + '</span></td>' +
+        /* ★2026-10-06 G：轮次留痕的**最小展示**（不新增列、不重排页面）：
+           决策者单元格后缀 R<轮次>；若该条被更高轮覆盖过（round_history 非空）再加 ↺<覆盖次数>。
+           ★向后兼容：旧条目**没有** round 字段 ⇒ 两个后缀都不渲染（不显示 0/NaN）。 */
+        var rnd = (typeof e.round === 'number' && e.round > 0)
+          ? ' <span class="mini" style="color:var(--muted)">R' + e.round + '</span>' : '';
+        var nSup = (e.round_history && e.round_history.length) ? e.round_history.length : 0;
+        var sup = nSup ? ' <span class="mini" style="color:var(--muted)" title="被更高轮覆盖 ' + nSup
+          + ' 次（详见池内 round_history）">↺' + nSup + '</span>' : '';
+        /* ★2026-10-06 退役语义（最小改动，**不新增列、不重排**）：条目带 stale=true 时
+           ① 该行整体淡化（tr.stale-row）② 动作单元格后缀「退役」徽章，title 说明原因与日期。
+           判据见 factors/opportunities/pitch_track.py::retire_stale()：组合已卖出（decided=sell）
+           + 不在最新组合 + 条目早于组合变更日 ⇒ 该类条目不进 /api/pitch_track_pools 统计，但仍在此列示（存证）。 */
+        var st = (e.stale === true)
+          ? { row: ' class="stale-row"', badge: ' <span class="stale-badge" title="组合已卖出（' +
+              esc(e.retired_at || '') + '，' + esc(e.stale_reason || '') + '）⇒ 不进池统计，仅存证">退役</span>' }
+          : { row: '', badge: '' };
+        return '<tr' + st.row + '><td>' + esc(e.persona_name || e.persona || '') + rnd + sup + '</td><td>' + esc(e.entry_date || '') + '</td>' +
+          '<td><span class="' + actCls(e.niu_action) + '">' + (ACT[e.niu_action] || esc(e.niu_action)) + '</span>' + st.badge + '</td>' +
           '<td>' + esc(e.code) + ' ' + esc(e.name) + '</td>' +
           '<td>' + esc(e.niu_priority || '') + '</td><td>' + esc(e.niu_reason || '') + '</td>' +
           '<td>' + (lat ? '<b class="' + cls(lat.ret) + '">' + pct(lat.ret) + '</b> (' + esc(lat.date) + ')' : '跟踪中') + '</td></tr>';

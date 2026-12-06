@@ -1,0 +1,268 @@
+# ============================================================================
+# 外部策略/因子导入目录（来源：gitcn.org 收录项目 → 券商金工研报复现库）
+# ============================================================================
+# 用途：factors/ext_gitcn_factors.py 读取本文件（只读），按 spec 类型在日线 OHLCV 面板上求值。
+#   ★ 新增/修改/停用因子 = 改本文件，不改代码（遵守 AGENTS.md「全部模块动态化」铁律）。
+#
+# 溯源（可复核）：
+#   来源站点   https://gitcn.org（GitHub 项目导航站）
+#   收录项目   hugo2046/QuantsPlaybook（量化研究-券商金工研报复现，6377★，Jupyter Notebook）
+#              sngyai/Sequoia-X（A股自动选股，7716★，Python）
+#   抓取方式   codeload.github.com 源码包（本机 raw.githubusercontent.com DNS 不可达）
+#
+# ★ 学术诚实条款（务必先读）：
+#   1. 本文件只登记**公式与出处**；`direction` 一律为 None(未知)，需由实测 IC 判定后才可填。
+#      在实测结论落库前，任何消费端**不得**把这些因子当作已定向因子使用。
+#   2. `src_claim` 字段记录**来源项目自述**的绩效，属未经本机复核的第三方数字，仅作线索，
+#      **禁止**引用为 DSHQuant 实证结论。
+#   3. 数据依赖逐条声明；缺字段的因子标 `needs_extra`，不会静默算出错误值。
+#
+# schema:
+#   name      因子名（全局唯一；已核对 factor_pool.db 无同名同构）
+#   cn        中文名
+#   src       来源（项目 + 研报）
+#   spec      求值方式（见 factors/ext_gitcn_factors.py 的 SPEC 实现）
+#   params    该 spec 的参数
+#   family    因子族
+#   needs     所需面板字段
+#   direction null=待实测
+#   status    candidate（默认，须走 9 步入池流程才能进决策链）
+#   note      实现要点/坑
+# ============================================================================
+version: 1
+source_site: "https://gitcn.org"
+imported_at: "2026-10-02"
+
+factors:
+
+  # ── Top-1 均线收敛发散族（开源证券 开源量化评论 91：形态识别，均线的收敛与发散） ──
+  # 公式：stack([X_t, MA5, MA10, MA20, MA60, MA120]) 的纵向标准差 → -ln(1+std)
+  - name: ma_conv_price
+    cn: "均线收敛_价格"
+    src: "QuantsPlaybook / 20240414 开源证券·开源量化评论(91)"
+    spec: ma_convergence
+    params: {x: close, periods: [5, 10, 20, 60, 120]}
+    family: 量价
+    needs: [close]
+    direction: 1
+    evidence: "IC5=+0.0445 ICIR5=+0.282 IC20=+0.0628 ICIR20=+0.290 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=+7.68% 夏普=+0.62 回撤=16.2% 超额=+4.42% -> **有效**"
+    orthogonality: "★正交性最高 −0.99（alpha191_160/174/189 波动率族）→ **实质重复，非新 alpha**，其超额来自库内已有波动率暴露 → **不应作为新增因子入池**；分年度 3/5（2024 单年依赖）"
+    note: "原名 PCF；★库中 pcf 已被'市现率'占用，故改名避免冲突。6 条序列=原序列+5/10/20/60/120 日均线。"
+
+  - name: ma_conv_vol
+    cn: "均线收敛_成交量"
+    src: "QuantsPlaybook / 20240414 开源证券·开源量化评论(91)"
+    spec: ma_convergence
+    params: {x: volume, periods: [5, 10, 20, 60, 120]}
+    family: 量价
+    needs: [volume]
+    direction: 1
+    evidence: "IC5=+0.0685 ICIR5=+0.495 IC20=+0.0925 ICIR20=+0.516 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=-14.05% 夏普=-0.49 回撤=64.1% 超额=-17.32% -> **无效**"
+    note: "原名 VCF。"
+
+  - name: ma_conv_amt
+    cn: "均线收敛_成交额"
+    src: "QuantsPlaybook / 20240414 开源证券·开源量化评论(91)"
+    spec: ma_convergence
+    params: {x: amount, periods: [5, 10, 20, 60, 120]}
+    family: 量价
+    needs: [amount]
+    direction: 1
+    evidence: "IC5=+0.0786 ICIR5=+0.490 IC20=+0.1113 ICIR20=+0.572 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=+7.34% 夏普=+0.44 回撤=23.3% 超额=+4.08% -> **观察**"
+    orthogonality: "★正交性最高 −0.87（alpha191_095/070/150）→ **与库内因子高度冗余**；组合层 +4.08% 主要来自库内已有暴露 → **不建议新增**；容量 中位 360.0 亿"
+    note: "原名 ACF。★刻意保留量纲（未除以价格）→ 等价'选成交额小/低关注'，天然带规模暴露，入池前须与规模因子正交化。"
+
+  - name: ma_conv_turn
+    cn: "均线收敛_换手率"
+    src: "QuantsPlaybook / 20240414 开源证券·开源量化评论(91)"
+    spec: ma_convergence
+    params: {x: turn, periods: [5, 10, 20, 60, 120]}
+    family: 量价
+    needs: [turn]
+    direction: null
+    status: needs_extra
+    note: "原名 TRCF。★依赖 turn（换手率）：本机可用面板 hithink 无 turn 列；bars.db 的 turn 2011-2018 缺失。待 bars.db 可读后再启用。"
+
+  # ── Top-3 CGO 处置效应（广发 20170707 行为金融因子研究之一：资本利得突出量） ──
+  - name: cgo_20
+    cn: "资本利得突出量_20日"
+    src: "QuantsPlaybook / 20170707 广发证券·处置效应因子"
+    spec: cgo
+    params: {window: 20, turnover_mode: amount}
+    family: 量价
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回：IC5=+0.0188 系在**实现未通过独立比对**的版本上测得。独立复核（task-4）指出加权口径偏差；Lead 三轮修正后自建逐窗参考实现仍存在 0.04% 量级 RP 偏差（疑为'逐日均价'vs'窗口 VWAP'的口径分歧），**未收敛到逐格一致**。按学术诚实条款撤下方向与 IC。"
+    status: needs_extra
+    note: "w_i = t_i*Π_{j>i}(1-t_j) 归一化；RP=Σw·avg。★口径存在两处待裁定：(1) amount 不是比率，不能直接代入研报原式（本实现用指数核，需裁定）；(2) avg 取'逐日 amount/volume'还是'窗口 Σamount/Σvolume'未定。**在口径裁定 + 逐窗参考实现逐格一致前，本因子不得被下游消费**。"
+
+  - name: cgo_100
+    cn: "资本利得突出量_100日"
+    src: "QuantsPlaybook / 20170707 广发证券·处置效应因子"
+    spec: cgo
+    params: {window: 100, turnover_mode: amount}
+    family: 量价
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回：与 cgo_20 同源同口径，同样未收敛（原测得 IC 近零，不足以支撑结论）。"
+    status: needs_extra
+    note: "同上，窗口 100。**与 cgo_20 共用未收敛的加权口径，同批冻结**。"
+
+  # ── Top-5 换手率衰减筹码矩（广发 多因子Alpha系列27：基于筹码分布的选股策略） ──
+  - name: chip_arc_60
+    cn: "筹码矩_平均盈利状态"
+    src: "QuantsPlaybook / 广发证券·多因子Alpha系列(27)"
+    spec: chip_moment
+    params: {window: 60, moment: 1}
+    family: 筹码
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回：IC5=+0.0357 系在**实现未通过独立比对**的版本上测得（同上，加权口径未收敛）。独立复核给出文档口径下 IC5=-0.0494（与本实现反号）→ 方向不可信，撤下。"
+    status: needs_extra
+    note: "ARC=Σw·rc，rc=1-close_i/close_N，w 为活动度衰减权重（与 CGO 同源）。与库内 chip_*(成本分布) 同源不同构。**与 cgo_* 共用未收敛的加权口径，同批冻结**。"
+
+  - name: chip_vrc_60
+    cn: "筹码矩_分散度"
+    src: "QuantsPlaybook / 广发证券·多因子Alpha系列(27)"
+    spec: chip_moment
+    params: {window: 60, moment: 2}
+    family: 筹码
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回（同上，加权口径未收敛）。"
+    status: needs_extra
+    note: "VRC=N/(N-1)*Σw(rc-ARC)^2。**与 cgo_* 共用未收敛的加权口径，同批冻结**。"
+
+  - name: chip_src_60
+    cn: "筹码矩_偏度"
+    src: "QuantsPlaybook / 广发证券·多因子Alpha系列(27)"
+    spec: chip_moment
+    params: {window: 60, moment: 3}
+    family: 筹码
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回（同批加权口径未收敛）。"
+    status: needs_extra
+    note: "SRC=N/(N-1)*Σw(rc-ARC)^3/VRC^1.5。**与 cgo_* 共用未收敛的加权口径，同批冻结**。"
+
+  - name: chip_krc_60
+    cn: "筹码矩_峰度"
+    src: "QuantsPlaybook / 广发证券·多因子Alpha系列(27)"
+    spec: chip_moment
+    params: {window: 60, moment: 4}
+    family: 筹码
+    needs: [close, amount]
+    direction: null
+    evidence: "★已撤回（同批加权口径未收敛）。"
+    status: needs_extra
+    note: "KRC=N/(N-1)*Σw(rc-ARC)^4/VRC^2。**与 cgo_* 共用未收敛的加权口径，同批冻结**。"
+
+  # ── Top-4 STR/STV 凸显性（招商 20221214 / 方正 20221213 / 广发 STV） ──
+  - name: salience_str_20
+    cn: "凸显性_收益"
+    src: "QuantsPlaybook / 20221214 招商证券·青出于蓝系列(4)"
+    spec: salience
+    params: {window: 20, delta: 0.7, mode: ret, theta: 0.1}
+    family: 量价
+    needs: [ret]
+    direction: -1
+    evidence: "IC5=-0.0547 ICIR5=-0.575 IC20=-0.0635 ICIR20=-0.564 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=-10.87% 夏普=-0.24 回撤=65.5% 超额=-14.14% -> **无效**"
+    note: "σ=|r-r̄|/(|r|+|r̄|+θ)；k=σ截面降序名次；ω=δ^k/mean(δ^k)；STR=cov_20(ω,r)。★实测为**反向**（凸显度越高未来越弱）→ 方向 -1。"
+
+  # ── Top-6 球队硬币族（方正 20220611 多因子选股系列之四） ──
+  - name: coin_overnight_dist
+    cn: "球队硬币_隔夜距离"
+    src: "QuantsPlaybook / 20220611 方正证券·球队硬币因子"
+    spec: coin_team
+    params: {window: 20, component: overnight_distance}
+    family: 量价
+    needs: [open, close]
+    direction: -1
+    evidence: "IC5=-0.0427 ICIR5=-0.506 IC20=-0.0512 ICIR20=-0.587 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=-5.88% 夏普=-0.15 回撤=57.8% 超额=-9.14% -> **无效**"
+    note: "overnight=open/preclose-1；因子=|overnight-截面均值|。库中 o2c=close/open-1 只是另一分量。"
+
+  - name: coin_interday_revise
+    cn: "球队硬币_日间修正"
+    src: "QuantsPlaybook / 20220611 方正证券·球队硬币因子"
+    spec: coin_team
+    params: {window: 20, component: interday_revise}
+    family: 量价
+    needs: [open, close]
+    direction: -1
+    evidence: "IC5=-0.0725 ICIR5=-0.625 IC20=-0.0961 ICIR20=-0.724 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收。★本批 15 个因子中 |IC| 最强（ICIR5 -0.625），值得优先走完整流程"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=+3.27% 夏普=+0.26 回撤=56.4% 超额=+0.01% -> **观察**"
+    orthogonality: "★正交性最高 0.65（alpha191_042）；分年度 4/5 但 2024 单年 −33.19%；组合层超额仅 +0.01% → **不建议**"
+    note: "revise=0.5*(波动率条件符号翻转 + 换手条件符号翻转)；interday=close/preclose-1。★实测 |IC| 本批最强。"
+
+  # ── Sequoia-X 布尔选股规则 → 连续化截面因子（来源网站收录的 A股选股项目） ──
+  - name: sqx_htf_score
+    cn: "高旗形整理_连续分"
+    src: "Sequoia-X / HighTightFlagStrategy"
+    spec: sqx_htf
+    params: {mom_win: 40, mom_min: 1.6, tight_win: 10, tight_max: 1.15, level_min: 0.8, vol_win: 20, vol_max: 0.6}
+    family: 量价
+    needs: [high, low, close, volume]
+    direction: 1
+    evidence: "IC5=+0.0343 ICIR5=+0.314 IC20=+0.0313 ICIR20=+0.313 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收。★这是 Sequoia-X 七策略中事实核查判定**唯一**满足「公式明确+数据可得+库内无同式+不在已证伪清单」的一条，实测 IC 为正"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=+10.70% 夏普=+0.54 回撤=34.3% 超额=+7.44% -> **有效**"
+    orthogonality: "★正交性 0.48（与库内 65 个 active 最高仅 alpha191_048=0.48）→ **正交，建议推进入池**；分年度超额>0 4/5（2022 熊市 +12.56%）；容量 中位 504.7 亿/最小 46.3 亿 → 单票约 4,633 万元"
+    note: "原为布尔选股（4 条件 AND，阈值写死）。此处连续化为满足条件数与裕度的组合分，便于截面排序与 IC 检验。★原代码不处理 20%/ST 5% 涨停口径。"
+
+  - name: sqx_shakeout_flag
+    cn: "涨停洗盘_标记"
+    src: "Sequoia-X / LimitUpShakeoutStrategy"
+    spec: sqx_shakeout
+    params: {limit_thr: 0.095, vol_mult: 2.0}
+    family: 量价
+    needs: [open, close, low, volume]
+    direction: -1
+    evidence: "IC5=-0.0109 ICIR5=-0.160 IC20=-0.0193 ICIR20=-0.197 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★信号极弱（|IC5|≈0.011）且零覆盖率极低（事件稀疏，std=0.019），**不建议进池**，仅作事实登记"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=-5.51% 夏普=-0.06 回撤=60.9% 超额=-8.78% -> **无效**"
+    note: "昨日涨停且今日放量收阴不破昨收。★阈值写死 9.5%：创业板/科创板 20%、ST 5% 不适用，属该策略硬缺陷，已登记不改。★事实核查判定与已证伪项「涨停次日高开诱多(FS-14)」「尾盘诱多(FS-3)」重叠 → 建议弃用。"
+
+  - name: sqx_uptrend_ld_flag
+    cn: "上升趋势跌停_标记"
+    src: "Sequoia-X / UptrendLimitDownStrategy"
+    spec: sqx_uptrend_ld
+    params: {ma_fast: 20, ma_slow: 60, limit_thr: 0.095, vol_mult: 2.0}
+    family: 量价
+    needs: [close, volume]
+    direction: -1
+    evidence: "IC5=-0.0265 ICIR5=-0.403 IC20=-0.0289 ICIR20=-0.368 | 本机实测 2026-10-02：bars.db qfq 400只 2018-01-02..2026-09-30，T+1开盘执行口径 RankIC；★候选筛选验证，非九步流程最终验收"
+    status: candidate
+    verdict: "回测验收(2026-10-02, backtest-acceptance 口径: T+1开盘/一字板过滤/成本0.026%+0.05%+0.1%摊入/月频top5/300只/2021-2025): 年化=-5.51% 夏普=-0.06 回撤=60.9% 超额=-8.78% -> **无效**"
+    note: "昨日MA20>MA60 且今日跌停且放量2倍（博错杀）。★与库内已证伪项'涨停次日高开诱多'方向相反，实测 IC 为负（博反包不成立）→ 方向 -1，建议降级为负向筛除条件而非买入信号。"
+
+# ============================================================================
+# 已评估但**未导入**（诚实清单，避免后人重复劳动）
+# ============================================================================
+rejected:
+  - name: sqx_ma_cross
+    reason: "Sequoia-X MaVolume(5/20金叉+放量) 与 DSHQuant 已证伪项「MA20 择时」同源 → 丢弃"
+  - name: sqx_rps120 / sqx_rps_breakout
+    reason: "Sequoia-X RpsBreakout 与库内已有 rps_120 同口径（120日涨幅截面分位）→ 重复，不入库"
+  - name: illiq
+    reason: "QuantsPlaybook ILLIQ = mean20(|ret|/amount) 与库内 amihud / micro_liquidity_amihud_20 定义相同 → 重复"
+  - name: trend_mom_ma
+    reason: "QuantsPlaybook MA_N/close 与库内 near_ma250 / below_ma120（note 原文 close/MA250-1）互为单调变换 → 重复"
+  - name: f_score_9
+    reason: "Piotroski FScore(9项) 与库内 f_score(已实现 7/9 项) 高度重叠 → 不新增"
+  - name: apm / smart_money_q / w_factor / cpv
+    reason: "依赖 30 分钟 / 1 分钟 / 逐笔笔数数据；本机 minute_5m 仅 107 个交易日、minute_1m 26 天、tick 2 天 → 数据不可得"
+  - name: net_centrality_scc_tcc
+    reason: "股票网络中心度需 N×N(≈5000×5000) 逐日相关矩阵，本机算力/内存瓶颈；且网络类结构因子与现有 style_* 族关系待评估 → 暂缓，非否决"
+  - name: upper_lower_shadow
+    reason: "QuantsPlaybook 上下影线因子素材缺失（与'再论动量因子'扁平化同名冲突，内容被覆盖）→ 未找到实现，需重新抓取"

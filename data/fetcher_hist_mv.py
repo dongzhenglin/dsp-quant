@@ -28,11 +28,13 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+from data.ro_connect import connect_ro                    # noqa: E402  ★R47：只读连接统一入口（WAL 安全）
 import pandas as pd
 
-from data.fetcher_tushare import _pro, _rate_limit
+from data.fetcher_tushare import _pro, _rate_limit, token_configured
 
-HIST_DB = Path(r"data\cache\hist_mv.db")
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+HIST_DB = CACHE_DIR / "hist_mv.db"
 # ★分表（2026-08-07）：hist_mv = 反推版（build_hist_mv.py，主用，PIT 验收已用）
 #                    hist_mv_ts = Tushare 精确版（本脚本，长期慢慢补齐，完成后交叉验证）
 TS_TABLE = "hist_mv_ts"
@@ -54,7 +56,9 @@ def _conn():
 def month_ends(pro, start, end):
     """每月末交易日列表（★用本地 bars.db 计算，不占用 Tushare trade_cal 限频额度）
     start/end 形如 '2020-01-01'；返回 ['YYYYMMDD', ...]"""
-    bcon = sqlite3.connect(r"data\cache\bars.db")
+    # ★R47：只读（仅 SELECT 月末交易日）⇒ 统一只读入口；★附带修掉一个隐患：
+    #   原写法在 bars.db 缺失时会**创建一个空库**（随后才报 no such table）—— 现在直接报"库不存在"。
+    bcon = connect_ro(CACHE_DIR / "bars.db", timeout=30)
     rows = bcon.execute(
         "SELECT substr(date,1,7) ym, MAX(date) md FROM daily_bar "
         "WHERE code NOT LIKE 'SH.%' AND code NOT LIKE 'sh.%' AND substr(date,1,7) >= ? "
@@ -77,6 +81,11 @@ def main():
                     help="只拉 1 个待拉月份后退出（dev_auto 调度每轮调一次，天然完成 72 个月）")
     args = ap.parse_args()
 
+    # ★2026-11-18 R365：未配置 Tushare token 时不再抛异常（dev_auto 会把它记成
+    #   「Tushare 市值增量: 无输出」）——本地 hist_mv 是主用口径，精确版只是可选补强。
+    if not token_configured():
+        print("未启用（未配置 Tushare token；本地 hist_mv 已用于 PIT，精确版为可选）", flush=True)
+        return 0
     pro = _pro()
     con = _conn()
     # 已拉取月份（断点续拉，读 TS_TABLE）

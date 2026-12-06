@@ -23,7 +23,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-BASE = Path(__file__).resolve().parent.parent.parent   # factors/opportunities/ → deepseek-harness-quant
+BASE = Path(__file__).resolve().parent.parent.parent   # factors/opportunities/ → DSHQuant
 sys_path_ok = True
 import sys
 if str(BASE) not in sys.path:

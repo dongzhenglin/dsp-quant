@@ -19,6 +19,14 @@
 
 用法：python validation/traffic_light_backtest.py
 """
+# ⚠️ 本脚本校验的是**已退役的旧信号**（12 月高点回撤 + 12 月动量，DD_WIN/PANIC_DD/GREEDY_DD），
+#    不是当前上线的「均线金叉6/12」。因此它的【最新信号】与门户「择时趋势」面板**必然不同**
+#    （本脚本 2026-09 报 greedy，面板定档报 观望 —— 面板以完整月 MA6/MA12 为准）。
+#    当前信号的定档口径/回测见 data/traffic_light.py（--asof 可复核任意截止日）。
+#    保留本文件仅为留存旧方案的对照结论。
+#    ★2026 审计口径修正（R4）：原实现把「当月月末状态 × 当月收益」（无 shift(1)，前视），
+#      修正为「上月状态 × 当月收益」后旧结论被推翻 —— 年化 12.8%→6.1%、回撤 -31.7%→-60.3%、
+#      夏普 0.44→0.38，已**跑输**满仓基准（7.4%），即旧方案的"规避有效"来自前视偏差。
 import sys
 from pathlib import Path
 
@@ -141,11 +149,13 @@ def main():
         m0 = mom.get(st, float("nan"))
         print(f"  {str(st)[:7]:<9}{str(en)[:7]:<9}{dur:>6}   {d0:>6.1f}% / {m0:>6.1f}%")
 
-    # 绩效
+    # 绩效（★T+1 对齐：状态由当月月末收盘判定 → 只能作用于**次月**收益；
+    #   shift(1) 后的仓位 = 每个月实际持有的仓位，首个样本月无前值按满仓 1.0）
     mret = monthly.pct_change().dropna()
     pos_map = {"greedy": 1.0, "wait": 0.5, "panic": 0.0}
     pos = pd.Series({mo: pos_map[states[mo]] for mo in mret.index})
-    strat = (mret * pos).dropna()
+    pos_lag = pos.shift(1).fillna(1.0)
+    strat = (mret * pos_lag).dropna()
     bench = mret.loc[strat.index]
 
     a_s, d_s, sh_s, nav_s = perf(strat)
@@ -154,14 +164,14 @@ def main():
     print(f"  红绿灯状态机: 年化 {a_s*100:+6.1f}%  回撤 {d_s*100:6.1f}%  夏普 {sh_s:5.2f}  净值 {nav_s:6.2f}")
     print(f"  满仓基准:     年化 {a_b*100:+6.1f}%  回撤 {d_b*100:6.1f}%  夏普 {sh_b:5.2f}  净值 {nav_b:6.2f}")
 
-    # 风险周期规避
+    # 风险周期规避（同一 T+1 口径：用"上月信号决定的当月实际仓位"，与上方绩效段一致）
     print("\n【风险周期规避】")
     for st, en in episodes:
         seg = mret.loc[(mret.index >= st) & (mret.index <= en)]
         if len(seg) == 0:
             continue
         bench_ret = (1 + seg).prod() - 1
-        pseg = pd.Series({mo: pos_map[states[mo]] for mo in seg.index})
+        pseg = pos_lag.reindex(seg.index)
         strat_ret = (1 + seg * pseg).prod() - 1
         print(f"  {str(st)[:7]}~{str(en)[:7]}: 沪深300 {bench_ret*100:+6.1f}%  →  状态机 {strat_ret*100:+6.1f}%  (规避 {(bench_ret-strat_ret)*100:+.1f}pp)")
 

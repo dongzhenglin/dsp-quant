@@ -31,7 +31,9 @@ sys.path.insert(0, str(BASE))
 import numpy as np
 import pandas as pd
 
-CACHE = Path(r"data/cache")
+from data.cache import CACHE_DIR
+
+CACHE = CACHE_DIR   # 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库），不再依赖 CWD
 OUT = BASE / "output" / "factor_combo_report.json"
 
 TECH_FACTORS = ["lowvol_60", "mom_120", "mom_20", "near_high_250", "new_high_250"]
@@ -55,13 +57,48 @@ def load_daily():
 
 
 def load_fund(end="2026-08-07"):
-    """基本面（PIT 报告期对齐季度末）：roe/nyoy（小数）+ 加速度"""
+    """基本面（PIT 报告期对齐季度末）：roe/nyoy（**比率**）+ 加速度
+
+    ★K1 口径归一（唯一真源 data.finance_units，勿自创）：finance_report 是**同一行内两种口径**：
+      · `roe` = **百分数**（全表 n=293,945 p50≈2.88；tdx-gpcw 与 akshare_ths 两源一致）→ as_ratio ÷100；
+      · `sq_net_yoy` = **比率**（★2026-09-17 裁决，**不得** ÷100，也不得用 as_ratio）——
+        依据：`stored ÷ (sq_net_profit/sq_net_profit.shift(4)−1)` 逐源复算 median(比值)=**1.000**；
+        561k 行中 r≈100（"被误当百分数"）出现 **0 次**；tdx-gpcw 剔除「去年同期为负」子集后与复算
+        吻合 **99.98%** ⇒ tdx 的 8.3479 就是真 **+835%**。归一动作只有：越界脏值（|v|>1000）→ NaN。
+      ⚠ 更正：本文件 2026-09-25（任务 K）曾记「sq_net_yoy 按 source 口径不同（tdx-gpcw 百分数）」并据此
+        要求"必须带 source"，该判断**是错的**（同列两源同为比率）；根因已在 data/finance_units.py
+        （2026-09-17）修正（删除 ts_mask 按源分流、绝不 ÷100）。本处仅更正注释，逻辑未动；
+        SELECT 里的 `source` 已**不再是正确性所需**（仅供溯源/诊断），SQL 不动。
+      原实现在此处另有两处问题（详见 K 报告）：
+        · 单位：原 `SELECT roe, sq_net_yoy` 无归一 → roe 的百分数差异在下游截面 z-score 里被整体抵消
+          （尺度不变、排序不变）；真正受影响的是 roe 的**分段**归一（|v|>1.5 才 ÷100，非线性）；
+        · 更严重的是 K4：`composite` 里 `dropna(axis=1)` 使"8 因子合成"退化为**单因子**（已修）。
+
+    ★O3 缺陷**已修复**（2026-09-25，任务 P1，经主控授权）：
+      原实现在 SELECT 之后**立即把列名改成 `nyoy`**，而 `normalize_finance_frame` 的同比列清单是
+      `("sq_net_yoy","sq_rev_yoy","net_yoy","rev_yoy")` —— **`nyoy` 不在其中** → 同比列**从未被归一**：
+      `nyoy` 有 **5,513 行 |v|>1000**（max 3.6e10、p99 2.9e7）、`accel=diff(nyoy)` 有 7,708 行 |v|>1000
+      原样进入截面 z-score/分层。（这也解释了为何 `data/finance_units.py` 于 2026-09-25 13:26 修根因后
+      本脚本输出**逐位不变**——同比列根本没进过归一函数；而 `diag_base_pool.py` 的同比列名是 `sq_net_yoy`，故其计数随根因修复而变。）
+      **修法**：改成"**先归一、后改名**"（见下方代码与行内注释）。修复后 `nyoy`/`accel` 的越界脏值
+      均为 0 行（实测），且**结论方向反转**：`fund_only` 由 −0.17pp/月（胜率 46.2%）变为
+      **+0.40pp/月（胜率 67.9%）**，`all` 的 Q5-Q1 0.57→0.77、Top超额 0.07→0.17pp/月，
+      `tech_only` 不变（一致性检验通过）⇒ **`output/factor_combo_report.json` 的旧结论
+      「基本面 3 因子无增量」已作废**，须以修复后的报告为准。
+    """
     con = sqlite3.connect(str(CACHE / "finance.db"))
     rows = con.execute(
-        "SELECT code, period, roe, sq_net_yoy FROM finance_report "
+        "SELECT code, period, roe, sq_net_yoy, source FROM finance_report "
         "WHERE period>='2020-03-31'").fetchall()
     con.close()
-    f = pd.DataFrame(rows, columns=["code", "period", "roe", "nyoy"])
+    # ★P1 修复（2026-09-25）：归一**必须**在改名之前 —— `normalize_finance_frame` 按**列名清单**
+    #   ("sq_net_yoy","sq_rev_yoy","net_yoy","rev_yoy") 匹配，若先把列改成 `nyoy` 之类，会被**静默跳过**
+    #   （O3 缺陷即此：同比列从未归一，5,513 行 |v|>1000 脏值原样进入 z-score）。
+    #   ⇒ 同类列一律「**先归一、后改名**」，任何人勿把 rename 提到归一之前。
+    f = pd.DataFrame(rows, columns=["code", "period", "roe", "sq_net_yoy", "source"])
+    from data.finance_units import normalize_finance_frame
+    f = normalize_finance_frame(f)      # roe 百分数→比率；sq_net_yoy 本就是比率，仅剔除越界脏值→NaN
+    f = f.rename(columns={"sq_net_yoy": "nyoy"})   # 归一完成后再改成下游消费名（顺序不可颠倒）
     f["code"] = f["code"].str.upper()
     f["code"] = f["code"].apply(lambda c: c if "." in c else c + (".SH" if c[:2] in ("60", "68") else ".SZ"))
     f["accel"] = f.groupby("code")["nyoy"].diff()      # 加速度 = 同比变化
@@ -119,7 +156,14 @@ def composite(panels, factors=ALL_FACTORS):
             mu, sd = s.mean(), s.std()
             if pd.notna(mu) and sd and sd > 0:
                 z[f] = (s - mu) / sd
-        z = z.dropna(axis=1)
+        # ★K4 修复（2026-09-25）：原为 `z.dropna(axis=1)`（= how="any"，**只要有一格缺失就整列丢弃**）。
+        #   后果：①几乎每个因子都有个别缺失行（基本面因子尤甚）→ 8 因子只剩**唯一恒非空**的
+        #   `new_high_250`（它由 NaN 比较生成 0/1，永不缺失）→ "8因子合成" 实际是**单因子**合成，
+        #   因此 `all` 与 `tech_only` 的 layer_avg 完全相同（历史报告 output/factor_combo_report.json 可查）；
+        #   ②FUND 三因子全被丢 → `fund_only` 无任何月份 → n_months=0、各层 None（静默空结果）。
+        #   与本行下面的 `z.mean(axis=1)`（默认 skipna → 本就为"部分可得"设计）自相矛盾。
+        #   正解 = 只丢**整列全空**的因子（how="all"），缺失格由 mean 逐行跳过。
+        z = z.dropna(axis=1, how="all")
         if z.empty:
             continue
         out[m] = z.mean(axis=1)

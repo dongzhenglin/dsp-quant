@@ -33,8 +33,12 @@ from pathlib import Path
 
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
+from data.ro_connect import connect_ro   # 只读连接统一入口（连接台账 C1）
 
-BARS_DB = r"data\cache\bars.db"
+# ★2026 审计修复：数据库路径走 data.cache 规范解析器（env LWQUANT_CACHE_DIR > params.yaml > 仓库）
+from data.cache import CACHE_DIR as _CACHE_DIR
+
+BARS_DB = _CACHE_DIR / "bars.db"
 
 import numpy as np
 import pandas as pd
@@ -181,23 +185,38 @@ def run(start: str = "2020-01") -> dict:
         config_rets.append((ym, mret * pos))
 
         # ---------- 优选轨 ----------
-        # 到期剔除
-        holdings = {c: h for c, h in holdings.items() if h.get("due", "") > ym}
+        # 到期剔除（★2026 审计 E1 修复：`>` → `>=`，即**计入到期月**，持仓期才是满 HOLD_MONTHS 个月）
+        # 依据（三处一致，非凭感觉）：
+        #   ① 本文件 docstring：「等权持有 6 个月滚动换仓」+ `HOLD_MONTHS = 6  # 优选轨持仓期`；
+        #   ② 入轨时序：持仓在**本月 pitch_rets 记录之后**才写入（见本函数末尾 `holdings[c["code"]] = …`）
+        #      → 首个收益月是 t+1，故「满 6 个月」= 收益覆盖 t+1…t+6，而 `due = _add_months(t, 6)` 正是 t+6 月；
+        #      原 `due > ym` 在 ym == due 时先剔除 → 实际只有 t+1…t+5 = **5 个月**（少 1 个月）。
+        #   ③ 同族实现（同一 caliber，factors/opportunities/backtest_winrate.py::_holding_stats）：
+        #      `target = _add_months(dates[buy_i], months)`，卖出条件 `dates[buy_i+1:] > target`
+        #      → 持有**穿过** target 月之后才卖，即「持有 N 个月」含到期月。
+        holdings = {c: h for c, h in holdings.items() if h.get("due", "") >= ym}
         if holdings:
-            # 用入轨 base 价（T+1 开盘）计算当前持仓月收益
+            # ★2026 审计修复：改为**环比**（上月收盘 → 本月收盘）再逐月复利。
+            #   原实现每期都算「入轨价 → 当月收盘」的**累计收益**，却被 _month_nav 按月连乘
+            #   → 持有 6 个月把同一条累计曲线复利 6 次，净值严重虚高；而配置轨 mret*pos 是
+            #   真实月收益 → 两轨口径不同、模块唯一目的（Pitch vs 等权对比）不成立。
+            #   现口径：首次（入轨首月）= T+1 开盘入轨价 → 当月收盘；此后 = 上月收盘 → 本月收盘。
             r2 = []
             for c, h in holdings.items():
-                base = h.get("base")
                 g = by_code.get(c)
-                if g is None or base is None:
+                if g is None:
                     continue
                 gd = g[g["date"] <= t]
                 if gd.empty:
                     continue
                 last = float(gd["close"].iloc[-1])
-                r_one = last / base - 1
+                prev = h.get("last_close") or h.get("base")     # 上月标记（首月用入轨价）
+                if prev is None or not prev > 0:
+                    continue
+                r_one = last / prev - 1
                 if -2.0 < r_one < 2.0:          # 异常收益（脏数据/复权异常）剔除
                     r2.append(r_one)
+                    h["last_close"] = last      # 仅接受干净观测才推进标记（脏价不成为下月基期）
             pitch_rets.append((ym, float(np.mean(r2)) if r2 else 0.0))
         else:
             pitch_rets.append((ym, 0.0))
@@ -249,7 +268,11 @@ def run(start: str = "2020-01") -> dict:
             "pitch": {"curve": _month_nav(pitch_rets), "stats": _stats(pitch_rets, _month_nav(pitch_rets))},
         },
         "meta": {
-            "note": "配置轨=全市场等权×择时仓位；优选轨=Pitch Top{TOP_N} 等权持有{HOLD_MONTHS}月滚动，T+1 开盘买入，PIT 对齐",
+            # ★2026 审计 E2 修复：原为普通字符串 → `{TOP_N}` / `{HOLD_MONTHS}` 以**字面花括号**
+            #   直接暴露给前端（meta.note 被 Deck 透传）。改为 f-string 写入真实数值。
+            "note": (f"配置轨=全市场等权×择时仓位；优选轨=Pitch Top{TOP_N} 等权持有{HOLD_MONTHS}月滚动，"
+                     f"T+1 开盘买入，PIT 对齐"),
+            "note_params": {"top_n": TOP_N, "hold_months": HOLD_MONTHS},   # 供前端核对真实参数
             "start": start,
             "n_months": len(month_ends),
             "regime_source": "output/dynamic_regime.json",
@@ -258,11 +281,16 @@ def run(start: str = "2020-01") -> dict:
             "portfolio_positions": portfolio_positions,
             "portfolio_note": "当前真实持仓快照（logs/portfolio.json，T-2 联动）：Deck 审批 buy 自动入持仓，实时段可据此跟踪实际组合",
             "caveats": [
-                "优选轨未计交易成本/冲击成本（月换仓≈1/3 持仓），结果偏乐观",
+                f"优选轨未计交易成本/冲击成本（月换仓≈1/{HOLD_MONTHS} 持仓），结果偏乐观",
+                "★优选轨月收益为**环比口径**（首月：T+1 开盘入轨价→当月收盘；此后：上月收盘→本月收盘，"
+                "逐月复利）——与配置轨（全市场等权月收益）同口径可比；旧版曾把「入轨价→当月收盘」的累计"
+                "收益按月复利，净值虚高（2026 审计修复）",
+                f"★持仓期满 HOLD_MONTHS={HOLD_MONTHS} 个月（含到期月）：入轨月不计收益，收益覆盖 t+1…t+{HOLD_MONTHS}；"
+                "旧版 `due > ym` 少计 1 个月（2026 审计 E1 修复）",
                 "简化评分使 revalue（业绩爆发）类霸榜 → 优选轨≈业绩动量组合",
                 "2020-2023 结构性行情下业绩爆发股动量延续性强，历史收益不代表未来",
                 "退市股覆盖 93.2%（数据审计），幸存者偏差残留约 7%",
-                "单只月收益 |r|≥2 已剔除（脏数据防御）",
+                "单只月收益 |r|≥2 已剔除（脏数据防御；被剔除的脏价不作为下月基期）",
             ],
         },
     }
@@ -280,8 +308,12 @@ def run(start: str = "2020-01") -> dict:
 
 def _load_winrates() -> dict:
     """机会回测胜率（外包 #2 产出）→ {otype: 6月持有胜率}，无则用硬编码"""
-    hard = {"reversal": 0.62, "value": 0.65, "breakout": 0.58,
-            "revalue": 0.60, "event": 0.55, "quality_gap": 0.63}
+    # ★2026-09-13：改读 registry 唯一真源（同 scan / api）
+    try:
+        from factors.opportunities.registry import DEFAULT_WINRATES as hard
+    except Exception:
+        hard = {"reversal": 0.39, "value": 0.625, "breakout": 0.455,
+                "revalue": 0.536, "event": 0.515, "quality_gap": 0.704}
     p = BASE / "logs" / "opportunity_winrates.json"
     if not p.exists():
         return hard
@@ -308,7 +340,7 @@ def live_track() -> dict:
     if not pos:
         return {"error": "当前无持仓（holding 为空）", "positions": []}
 
-    con = sqlite3.connect(BARS_DB)
+    con = connect_ro(BARS_DB)
     out_pos = []
     for p in pos:
         code = p["code"]
@@ -352,7 +384,16 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--start", type=str, default="2020-01")
     ap.add_argument("--live", action="store_true", help="实时段：真实持仓估值（portfolio.json → sim_tracks_live.json）")
+    # ★2026-11-17：日链一直传 `--skip-if-fresh`（每天 soft 失败一次：unrecognized arguments）。
+    #   语义按字面实现：`logs/sim_tracks.json` 是**今天**写的 ⇒ 直接跳过（幂等、省 1 分钟）。
+    ap.add_argument("--skip-if-fresh", action="store_true",
+                    help="今日产物已最新则跳过（管道去重用；跳过时打印 skipped 并 rc=0）")
     args = ap.parse_args()
+    if args.skip_if_fresh and OUT.exists():
+        from datetime import date as _date, datetime as _dt
+        if _dt.fromtimestamp(OUT.stat().st_mtime).date() == _date.today():
+            print(f"[skip] 产物已最新：{OUT}（今日已生成，--skip-if-fresh 跳过）")
+            sys.exit(0)
     if args.live:
         r = live_track()
         if "error" in r:

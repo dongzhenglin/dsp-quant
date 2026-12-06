@@ -31,9 +31,10 @@ warnings.filterwarnings("ignore")
 
 import pandas as pd
 
-from data.finance_calc import parse_num
+from data.finance_calc import parse_num, parse_amount, to_yi, expected_period
 
-FIN_DB = r"data\cache\finance.db"
+from data.cache import CACHE_DIR  # noqa: E402  数据库路径统一走 data.cache 规范解析器（保留 LWQUANT_CACHE_DIR 覆盖）
+FIN_DB = CACHE_DIR / "finance.db"
 LOG_FILE = BASE / "logs" / "finance_load.log"
 PROGRESS_FILE = BASE / "logs" / "finance_progress.txt"
 FAILED_FILE = BASE / "logs" / "finance_failed_codes.json"
@@ -92,16 +93,14 @@ def parse_finance(code6: str, df: pd.DataFrame) -> list:
         period = str(r[c_period])[:10]
         if not period or len(period) != 10:
             continue
-        net = parse_num(r.get(c_net))
-        rev = parse_num(r.get(c_rev)) if c_rev else None
+        net = to_yi(*parse_amount(r.get(c_net)))
+        rev = to_yi(*parse_amount(r.get(c_rev))) if c_rev else None
         eps = parse_num(r.get(c_eps)) if c_eps else None
         roe = parse_num(r.get(c_roe)) if c_roe else None
         if net is None:
             continue
-        # ★单位归一：akshare 返回"元"时转亿（>1e7 视为元；字符串"145.23亿"已被 parse_num 转亿）
-        net = net / 1e8 if abs(net) > 1e7 else net
-        if rev is not None:
-            rev = rev / 1e8 if abs(rev) > 1e7 else rev
+        # ★R672：单位归一已收敛到 `finance_calc.to_yi(*parse_amount(x))`（有单位后缀 ⇒ 一律 ÷1e8；
+        #   旧实现用 `abs(v) > 1e7` 判"是不是元"，把 [1e4,1e7) 的元当成亿 ⇒ 小公司营收被放大 1e8 倍）。
         cum_net[period] = net
         if rev is not None:
             cum_rev[period] = rev
@@ -164,7 +163,7 @@ def parse_finance(code6: str, df: pd.DataFrame) -> list:
 def load_codes(limit=None):
     """从行情缓存取股票代码列表"""
     import sqlite3 as s3
-    con = s3.connect(r"data\cache\bars.db")
+    con = s3.connect(CACHE_DIR / "bars.db")
     codes = [r[0] for r in con.execute(
         "SELECT DISTINCT code FROM daily_bar WHERE code NOT LIKE 'sh.%' AND code NOT LIKE 'sz.%'")]
     con.close()
@@ -174,12 +173,48 @@ def load_codes(limit=None):
     return codes
 
 
+def behind_codes(codes, have, expected):
+    """★R354 纯函数：增量选票 —— 返回 (待拉 codes, 跳过数)。
+
+    判据：库里该票的 max(period) >= 期望期 ⇒ 已到最新报告期，跳过（重拉只是重复覆盖）。
+    本仓口径：`finance_report` 每票逐期累计入库，历史已齐（实测 5,898 只里只有 177 只落后），
+    每天全量重拉 40 分钟的逐票 HTTP 是纯浪费 —— R354 起默认增量，`--full` 保留全量。
+    """
+    todo, skipped = [], 0
+    for c in codes:
+        if (have.get(c) or "") >= expected:
+            skipped += 1
+        else:
+            todo.append(c)
+    return todo, skipped
+
+
+def db_max_periods():
+    """{code: 库内最大 period}（只读；库/表不存在返回空 dict）。"""
+    if not FIN_DB.exists():
+        return {}
+    con = sqlite3.connect(str(FIN_DB))
+    try:
+        return dict(con.execute(
+            "SELECT code, MAX(period) FROM finance_report GROUP BY code").fetchall())
+    except sqlite3.Error:
+        return {}
+    finally:
+        con.close()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--limit", type=int, default=None, help="只处理前 N 只")
     ap.add_argument("--start", type=int, default=0, help="从第 N 只开始")
     ap.add_argument("--status", action="store_true")
     ap.add_argument("--retry-failed", action="store_true", help="只补拉上次失败的代码（读 logs/finance_failed_codes.json）")
+    # ★R354：默认增量（只补落后于期望期的票）；--full 全量重拉
+    ap.add_argument("--full", action="store_true",
+                    help="全量重拉（默认增量：跳过库内已到期望期（上一完整季度）的票）")
+    # ★R672：定向重拉指定代码（用于修已知脏值；逗号分隔，带/不带后缀都接受）
+    ap.add_argument("--codes", default=None,
+                    help="只处理这些代码（逗号分隔，如 002776,000587）—— 用于定向修脏值")
     args = ap.parse_args()
 
     if args.status:
@@ -190,7 +225,10 @@ def main():
         return 0
 
     # ★#394 失败代码落盘 + --retry-failed 定向补拉（免费接口限流常致大量失败，补拉避开全量重跑）
-    if args.retry_failed:
+    if args.codes:
+        codes = [c.strip().split(".")[0] for c in str(args.codes).split(",") if c.strip()]
+        log(f"定向重拉：{len(codes)} 只（--codes）")
+    elif args.retry_failed:
         if not FAILED_FILE.exists():
             log("无失败清单文件，无需补拉")
             return 0
@@ -202,6 +240,12 @@ def main():
         log(f"定向补拉：{len(codes)} 只上次失败的代码")
     else:
         codes = load_codes(args.limit)
+        # ★R354 增量：库内已到期望期的票直接跳过（--full 关闭）
+        if not args.full:
+            expected = expected_period()
+            codes, n_skip = behind_codes(codes, db_max_periods(), expected)
+            log(f"增量模式：库内已到期望期 {expected} 的 {n_skip} 只跳过 ⇒ 本次待拉 {len(codes)} 只"
+                f"（--full 可全量重拉）")
     total = len(codes)
     if args.start > 0:
         codes = codes[args.start:]

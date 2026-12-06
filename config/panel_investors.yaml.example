@@ -1,0 +1,72 @@
+# 大佬评审团（66 位投资人）· 页面与数据源配置 —— 模板文件
+#
+# ★本文件为**可编辑模板**：仓库/发布包里的同名 `panel_investors.yaml` 是本地配置；
+#   若该文件不存在，接口会自动回退读取本 `.yaml.example`，因此**缺配置也能跑**。
+#   自定义方式：复制本文件为 `config/panel_investors.yaml` 再改（不会被升级包覆盖）。
+#
+# 用途：
+#   · 控制台「大佬」页（/panel）+ API：/api/panel/investors、/api/panel/rules、/api/panel/seats
+#   · 侧边栏菜单项（page.menu）由 /api/ui/menu 汇总下发
+#
+# 动态化铁律：**名单/分组/开关/顺序/文案全在本文件与技能数据文件里，代码零硬编码**。
+#   · 成员名单本体来自 assets.investors_file（随包发布的技能数据文件，66 条）
+#   · 本文件只写「页面配置 + 分组显示 + 差异覆盖」
+#   · 修改后刷新页面即生效（接口缓存 60s）
+#
+# 数据文件位置约定（相对「运行库技能根」，即 DSH_HOME/skills 或随包 harness/home/skills）：
+#   <运行库技能根>/uzi-investor-panel/references/{investors_66,rules_by_investor,seats_23}.yaml
+version: 1
+
+meta:
+  title: 大佬评审团
+  subtitle: 66 位投资大佬的评审口径 · 22 维数据 × 242 条量化规则 × 23 种机构分析方法
+  source: github.com/wbh604/UZI-Skill @ 650788c（MIT · Copyright (c) 2026 Float Future）
+  disclaimer: 评审口径为公开方法论研究，不构成投资建议；角色点评为语言风格模仿，非本人观点。
+
+page:
+  # 侧边栏菜单项（group: main=主菜单 / more=「更多」分组）
+  menu:
+    id: panel
+    label: 大佬
+    icon: users
+    url: /panel
+    group: more
+    order: 24
+  show_fields: true        # 卡片显示该投资人的「字段白名单」（只看哪几维数据）
+  show_rule_count: true    # 卡片显示规则条数
+  show_seats: true         # 页面底部展示 23 个游资席位（含射程条件与反向指标）
+  show_search: true        # 顶部按姓名/流派/拼音首字母筛选
+  # ★2026-10-06 控制页（/control）会话面板配置 —— 原写死在 control.html 的 JS 里（KEEP_EXCLUDE_TITLES）。
+  #   为什么放这里：现有只读接口中**唯一原样透传嵌套配置**的是 `/api/panel/investors` 的 `page` 字段
+  #   （deck_server.py::_panel_build 返回 `"page": page`）；`/api/ui/menu` 只白名单透出
+  #   id/label/icon/url/order，自定义键到不了前端 ⇒ 复用本通道，前端不读本地文件。
+  #   语义（★不再静默隐藏）：命中 muted_titles 的会话**照常显示**，只就地标注 muted_note + 不作自动选中项。
+  #   留空即「一条都不标注」（本文件为模板，按需自填自己的会话标题）。
+  control_sessions:
+    muted_titles: []
+    muted_note: 与量化链路无关的历史会话（配置：config/panel_investors.yaml::page.control_sessions）
+
+assets:
+  skill_dir: uzi-investor-panel
+  investors_file: references/investors_66.yaml
+  rules_file: references/rules_by_investor.yaml
+  seats_file: references/seats_23.yaml
+
+# 分组显示名与配色（缺省值在 deck_server.py 内；此处可覆盖/改名/调色）
+groups:
+  A: {name: 经典价值派, color: "#6ea8fe"}
+  B: {name: 成长投资派, color: "#4ade80"}
+  C: {name: 宏观对冲派, color: "#fbbf24"}
+  D: {name: 技术趋势派, color: "#38bdf8"}
+  E: {name: 中国价投派, color: "#f472b6"}
+  F: {name: A股游资派,   color: "#f87171"}
+  G: {name: 量化系统派,  color: "#a78bfa"}
+  H: {name: 科技领袖派,  color: "#22d3ee"}
+  I: {name: AI卡位猎手,  color: "#fb923c"}
+
+# 成员覆盖（可选，只写差异）：
+#   enabled: false → 页面与接口都不再返回该人（配置保留，便于恢复）
+#   order: 数字    → 组内排序（越小越靠前，缺省按数据文件顺序）
+#   tag: 文案      → 卡片右上角角标
+#   note: 文案     → 卡片附注（如「反向指标」「上游未审计」）
+overrides: {}

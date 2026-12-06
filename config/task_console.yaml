@@ -1,0 +1,332 @@
+# config/task_console.yaml — 「任务」页（数据页 Tab，位于「数据湖概览」之后）的数据通道
+# ★2026-10-09 新增（用户需求：「在"数据湖概览"后面增加一页"任务"，列出所有定时任务的
+#   名称 / 定时启动时间 / 本日完成进度(%) / 手动触发」）。
+#
+# 本文件只放「会变的东西」（AGENTS.md 铁律 2）：接口路径、台账口径、进度口径、手动触发开关、
+# 展示元数据（列/表头/文案）、结果码文案。
+#   · 任务清单的唯一真源仍是 config/tasks.yaml（经 data/sched_tasks.py 读取）——**不在此重复登记**；
+#   · 排期（到点时刻）的唯一算法是 data/task_schedule.py（逐字复刻 scripts/pipeline_watcher.py::_due_key）；
+#   · 运行台账的读写唯一入口是 data/task_runs.py；执行包装器是 data/task_run.py。
+#
+# 配套模板：config/task_console.yaml.example（守卫 validation/test_task_console_config.py 逐键对拍）。
+version: 1
+
+# ── 接口 ──────────────────────────────────────────────────────────────────
+api:
+  path: /api/live/task_console       # GET  只读：清单 + 启动时间 + 本日进度 + 最近一次
+  trigger_path: /api/task_trigger    # POST {name} 手动触发（错过启动时间时补跑）
+  # ★2026-11-18 R361：任务详情（单任务：步骤时间线 + 日志尾）。只读，弹窗用。
+  detail_path: /api/live/task_detail
+
+# ── 运行台账 ──────────────────────────────────────────────────────────────
+# ★为什么要自建台账：Windows 任务计划的「历史记录」在本机是**关闭**的
+#   （Microsoft-Windows-TaskScheduler/Operational enabled:false，2026-10-09 实测），
+#   而免管理员的 scripts/pipeline_watcher.py 对已注册任务只会写一行 skip
+#   ⇒ 不落台账就无法回答「本日跑了几次 / 完成多少」。
+ledger:
+  file: logs/task_runs.jsonl         # 追加式 JSONL（每行一条事件，phase=start|end）
+  rotate_bytes: 8388608              # 超过 8MB 轮转成 task_runs.1.jsonl（只留一代）
+  tail_bytes: 524288                 # 读取时只回看尾部 512KB（今日记录必在其中）
+  max_today_runs: 500                # 单任务今日最多落账条数（防 minute 类任务刷爆日志）
+
+# ── 进度口径 ──────────────────────────────────────────────────────────────
+progress:
+  metric: passed_slots               # 进度 = 已完成次数 / **已到点**的排期次数（未到点不算没做完）
+  fresh_run_sec: 7200                # 「最近一次」超过 2h 未更新 ⇒ 页面标黄
+  grace_sec: 900                     # 到点后 15 分钟内不计"错过"（给调度器留抖动余量）
+  # 「本日错过 N 个时点」的两种说法（★2026-10-10 业主报障：DailyPipeline 明明 23:26 跑过、
+  #   00:26 又跑成功，页面却写「本日错过 1 个时点」⇒ 把"跑过但没成功"说成"没跑"，误导）。
+  #   选择规则：今日台账有失败运行（failed>0）⇒ failed_text；今日台账零运行 ⇒ no_run_text。
+  missed_no_run_text: "本日到点没跑（{n} 个时点）"
+  missed_failed_text: "本日跑过但没成功（{n} 个时点）"
+  # ★2026-10-13 R344 业主报障的**第三种**说法：今日的失败**全部**是"被系统外部收回"
+  #   （机器睡眠/关机/注销 ⇒ 系统以 0x40010004 收回进程，见 last_result.interrupt）时，
+  #   说"跑过但没成功"会诱导业主去查任务 bug；这类中断不是任务失败，得说清是谁打断的。
+  missed_interrupted_text: "本日 {n} 个时点被系统中断（机器睡眠/关机），不是任务失败，可补跑"
+
+# ── 手动触发 ──────────────────────────────────────────────────────────────
+manual:
+  enabled: true
+  allowlist: []                      # 空 = 允许全部任务；非空则只允许列出的任务名
+  timeout_sec: 21600                 # 单次运行上限（6h，与 watcher 一致）
+
+# ── 网络类瞬时失败自动重试（★2026-10-14 R345）──────────────────────────────
+# 病史：2026-10-13 18:05/18:10 两个计划任务（LWQuant-IndexValuation / LWQuant-AdataHotRank）以
+#   rc=1 结束，台账 tail 逐字是 `[失败] 取数异常 URLError: <urlopen error [WinError 10054]
+#   远程主机强迫关闭了一个现有的连接。>` —— 上游把连接掐了，一次就判死整轮；同一批脚本 19:13
+#   手动补跑立刻 rc=0。这类失败**与参数错/逻辑错无关**，重试一次就能过。
+#   实现见 data/task_run.py::_should_retry()：只认下面这些 marker（**绝不**对业务错误重试），
+#   重试次数/间隔由这里下发；每次重试都往日志与控制台打一行说明（不许悄悄重试）。
+retry:
+  enabled: true
+  max: 1                             # 首次失败后再跑几次（1 = 最多两轮）
+  delay_sec: 20                      # 两次之间的等待（秒）
+  markers:                           # 命中任一即视为"网络类瞬时失败"（大小写敏感）
+    - "URLError"
+    - "WinError 10054"               # 远程主机强迫关闭了一个现有的连接
+    - "WinError 10053"               # 主机中的软件中止了一个已建立的连接
+    - "ConnectionResetError"
+    - "RemoteDisconnected"
+    - "ConnectionError"
+    - "TimeoutError"
+    - "timed out"
+    - "远程主机强迫关闭"
+
+# ── 任务控制台：窗口 + 实时进度（★2026-10-23 R360）────────────────────────
+# 病史：计划任务以 `InteractiveToken`（`Hidden=false`）拉起 `.cmd` ⇒ 每个任务都会在业主桌面弹
+#   一个 cmd 窗口；而包装器旧实现用 `capture_output=True` 把子进程输出**全截在内存里**、退出才
+#   一次性吐出来 ⇒ 窗口在整个运行期间**一片空白**（`LWQuant-DailyPipeline` 实测跑 48 分钟，
+#   窗口就空白 48 分钟，退出瞬间吐完又立刻关闭）。业主原话：
+#     「任务自动弹出cmd只显示任务框，但不显示对应的内容，请修复优化，以便了解进行了什么任务，
+#       下载了什么数据，到什么进度了」。
+# 现在（四条一起才叫修好）：① 子进程输出**逐行即时上屏** + 抬头/结尾横幅（任务名/脚本/参数/
+#   日志/进度）；② 窗口标题实时显示「任务名 · 已用时 · 第几步」，任务栏被遮住也能认出是谁；
+#   ③ 运行中进度落盘 `logs/task_live/<任务名>.json` ⇒「任务」页逐行显示「运行中 3m12s · 第 7 步：…」
+#   （窗口被隐藏时，这是业主看到进度的主通道）；④ 每 3/5/30 分钟一次、秒级跑完的巡检
+#   **默认隐藏窗口**，不再"闪一下黑框"。
+# 注意：隐藏窗口只影响"看不看得见"，台账/日志/页面进度一概照旧（不会少记一次运行）。
+console:
+  mode: auto                     # show=全部显示 / hide=全部隐藏 / auto=按 schedule.kind 决定
+  auto_hide_kinds: ["minute"]    # auto 模式下隐藏窗口的排期类型（每 N 分钟一次的巡检）
+  show_tasks: []                 # 白名单：这些任务永远显示窗口（优先于 hide_tasks/mode/auto）
+  hide_tasks: []                 # 黑名单：这些任务永远隐藏窗口
+  title_prefix: LWQuant          # 窗口标题前缀
+  live_dir: logs/task_live       # 运行中进度落盘目录（「任务」页读取；回答"此刻到哪一步了"）
+  live_sec: 3                    # 进度落盘间隔（秒）
+  live_steps_max: 60             # 进度文件里保留的「步骤时间线」条数（详情弹窗逐行显示）
+  heartbeat_sec: 5              # 长时间无输出时往窗口打一行心跳（0=关闭；★R364：60s→10s→5s（2026-11-21 业主：弹窗要有内容）），
+                                # 实测 StockBasic 196s/MinuteBackfill 41s 零输出，窗口在前 60s 只有任务框）
+  banner: true                   # 抬头/结尾横幅（窗口与日志里都有）
+  step_start_markers: ["▶"]      # 输出里"进入下一步"的标记（日链每步都打「▶ 步骤名」）
+  step_done_markers: ["✓", "✗", "⊘"]   # "这一步结束"的标记（据此算完成/失败步数）
+  live_run_text: "运行中 {elapsed} · 第 {n} 步：{step}"
+  live_nostep_text: "运行中 {elapsed} · 最近：{last}"
+
+# ── 任务详情弹窗（★2026-11-18 R361）────────────────────────────────────────
+# 业主诉求原话：「……并在对话框中显示每一步的执行情况」。
+# 数据源 = `GET /api/live/task_detail?name=<任务名>`（只读）：运行中进度（含步骤时间线）
+#   + 最近一次运行 + 本次日志尾。页面零硬编码：标题/副标题/标签/刷新间隔/日志行数全在这里。
+detail:
+  title: 任务详情
+  subtitle: 每一步执行情况 · 最近输出 · 本次日志
+  refresh_sec: 3                    # 弹窗打开时的刷新间隔（秒）
+  log_lines: 80                     # 「最近输出」读日志尾多少行
+  labels:
+    steps: 执行步骤
+    output: 最近输出
+    log: 日志文件
+    empty: 本次运行还没有输出步骤（脚本未打印「▶」标记时以下面的「最近输出」为准）
+    running: 运行中
+    done: 已完成
+    failed: 已失败
+    pending: 等待中
+    no_run: 尚未运行过
+    ended: 最近一次运行已结束
+
+# ── 展示元数据（页面零硬编码：列、表头、文案都由这里下发）────────────────
+display:
+  title: 任务
+  subtitle: 定时任务 · 定时启动时间 · 本日完成进度 · 手动触发
+  refresh_sec: 30                    # 页面自动刷新间隔（秒）
+  columns: [name, schedule, progress, last, actions]
+  labels:
+    name: 任务名称
+    schedule: 定时启动时间
+    progress: 本日完成进度
+    last: 最近一次
+    actions: 手动触发
+  empty_text: 暂无任务
+  # 「已禁用」行/胶囊的说明文案（页面零硬编码：由接口 disabled_hint 下发）
+  # ★2026-10-09 业主反馈「任务里有一处『已禁用』」：被 dev_auto 熔断自动禁用（或人为禁用）的计划任务
+  #   不会按计划执行 ⇒ 它的「本日完成进度/已错过」都没有意义，页面必须说清楚并给出恢复办法。
+  disabled_hint: >-
+    计划任务在系统里被禁用 ⇒ 不会按计划执行（进度与「已错过」对它不适用，手动触发也一并禁用）。
+    恢复需管理员权限：在仓库根双击「一键修复_计划任务与巡检.cmd」（弹 UAC 点「是」，会重新注册并启用全部计划任务），
+    或在「任务计划程序」里右键该任务 →「启用」。
+  # ★2026-10-10 业主报障「LWQuant-DevDriver 已禁用」：上面这段是**通用**说明，说不出"这个任务
+  #   为什么被禁用"，也点不到具体命令 ⇒ 接口逐行下发 disabled_reason（为什么）+ disabled_fix（怎么恢复）。
+  #   真源是 dev_auto.py 熔断时写的状态文件（新版带 task 字段；旧版没写 ⇒ 用 breaker_task 兜底归属）。
+  breaker_state: logs/breaker_state.json
+  breaker_task: LWQuant-DevDriver
+  disabled_reason_text: "熔断暂停（{at} 触发：{reason}）—— 自动巡检已停，不会继续跑下一轮"
+  disabled_fix_text: '恢复：先启用计划任务（需管理员）schtasks /Change /TN "{name}" /Enable，再运行 python dev_auto.py --reset 清掉熔断标记（清标记无需管理员）。也可以在仓库根双击「一键修复_计划任务与巡检.cmd」一并完成。'
+  notes:
+    - 任务清单来自 config/tasks.yaml（唯一真源），进度来自运行台账 logs/task_runs.jsonl。
+    - 本日完成进度 = 已完成次数 / 已到点的排期次数；未到点的排期不计入分母。
+    - 台账自 2026-10-09 建立；此前的历史只能靠计划任务「上次运行时间」，最多计 1 次。
+    - 错过启动时间或想立即重跑，用「手动触发」；运行中按钮显示「运行中」并禁用。
+    - 「已错过 N 个」旁的「补跑」按钮 = 一键开启本日全部可补跑的已错过任务（已在跑/已禁用/不可手动的自动跳过）。
+    - 状态为「已禁用」的任务不参与进度与错过统计，也不会被「补跑」拉起（见该行提示）。
+    - 「已禁用」行会逐行说明原因（熔断暂停 / 人为禁用）与恢复命令：熔断只暂停循环、不再自动禁用计划任务。
+
+# ── 结果码文案（★与 validation/test_task_last_result.py::CLASS_OK 对拍）──
+result_labels:
+  "0": 成功
+  "267009": 正在运行
+  "267011": 尚未运行
+  "1073807364": 任务被终止
+  "-1073741510": 进程被终止
+  "-2147020576": 启动请求被拒（实例已在运行或重复触发；R658 实测，不等于任务失败）
+  # ★2026-10-14 R345：脚本自报的"整轮取数全失败"（现由 data/fetch_tick_astock.py 返回）。
+  #   为什么另立一码而不是继续 rc=0：2026-10-13/14 实测该脚本 10 只全部 `[FAIL] ModuleNotFoundError`
+  #   却无条件 `return 0`，台账与计划任务都记成功 ⇒ 取数链坏了整整一夜没人发现。
+  #   与 validation/test_task_last_result.py::CLASS_OK 的关系：它是**任务自身的失败**，**不**并入
+  #   CLASS_OK（那里只放"未运行/被外部终止/环境类"），因此它新鲜出现时 B1 会按设计报红要求解释。
+  "4": 取数全部失败
+  # ★2026-10-15 R346：资金流取数（`data/migration/p11_moneyflow.py`）的两个**自报码** ——
+  #   该脚本此前既无全局时限也无连续失败熔断，10-14 实测在日链里静默烧满 5400s 才被外层硬砍
+  #   （日志中间一行进度都没有）。现：到达 `--max-seconds` ⇒ 6；连续失败达 `--fail-limit` ⇒ 7。
+  #   同 "4" 的口径：属**任务自身未完成/失败**，不并入 CLASS_OK；新鲜出现时 B1 按设计报红。
+  "6": 本轮未完成（到时限/源不可用，下轮继续）
+  "7": 资金流取数连续失败（网络）
+
+# ── 「最近一次」列文案（★2026-10-09 业主报障「LWQuant-AstockSync/Moneyflow 显示 rc=1 · manual」）──
+#   原样透出 `rc=1 · manual` 对业主没有任何信息量：既不知道是"失败"还是"正在跑"，
+#   也不知道失败在哪（实测那两个任务的真因是 moneyflow.db 并发写 ⇒ `database is locked`）。
+#   现由接口把它们翻成中文短语 + **从台账 tail 里抽出的失败原因**，页面零硬编码。
+last_result:
+  # 触发来源（台账 source / 计划任务兜底）→ 中文
+  source_labels:
+    manual: 手动
+    scheduled: 计划
+    watcher: 兜底
+    ledger: 台账
+    # ★2026-10-16 R352：`scripts/daily_retry.py` 以 `--source retry` 起的那一轮（日链的"下轮"）
+    retry: 补跑
+  ok_text: 成功
+  fail_text: 失败
+  never_text: 尚未运行
+  # 失败原因词典：tail **从上往下**命中第一条即用（大小写敏感，按 Tail 原文匹配）；
+  # 都不命中 ⇒ 再看结构化日志（run_record），仍不命中 ⇒ 回落 tail 末行（绝不编造原因）。
+  # ★顺序（2026-10-10）：run_record 是**最具体**的匹配（专挑 data/daily_pipeline.py::write_run_record
+  #   打的那一行），所以它优先于词典；词典命中时不再叠加，避免一句话里塞两种口径。
+  fail_reasons:
+    - ["database is locked", "数据库被占用（另一个任务正在写同一张表）"]
+    - ["database table is locked", "数据库表被占用"]
+    - ["database disk image is malformed", "数据库文件损坏"]
+    - ["TimeoutExpired", "运行超时被杀"]
+    - ["ModuleNotFoundError", "依赖缺失（模块未安装）"]
+    - ["UnicodeEncodeError", "输出编码错误（控制台编码写不了该字符）"]
+    - ["UnicodeDecodeError", "输入解码错误"]
+    - ["RemoteDisconnected", "上游连接被断开"]
+    - ["ConnectionResetError", "上游连接被重置"]
+    - ["URLError", "网络不可达"]
+    - ["FileNotFoundError", "文件不存在"]
+    - ["PermissionError", "权限不足"]
+    - ["KeyboardInterrupt", "被中断"]
+  # ── 结构化日志解析（★2026-10-10 业主报障「原样输出：… 运行记录: status=failed reason=4 个步骤失败 f」）──
+  #   唯一生产者是 data/daily_pipeline.py::write_run_record()，行格式固定：
+  #     `[YYYY-MM-DD HH:MM:SS] 运行记录: status=<ok|failed>  reason=<N> 个步骤失败  failed_steps=A, B, C`
+  #   命中 ⇒ 把"失败在哪"直接说出来（步骤名最多 max_names 个，多了折成 more_text），
+  #   并按行首时间戳给出日志文件名（`logs/daily_pipeline_<YYYYMMDD>.log`）。
+  run_record:
+    marker: "运行记录: status="
+    status_failed: "failed"
+    steps_key: "failed_steps="
+    failed_text: "跑批有 {n} 个步骤失败：{names}"
+    more_text: "{head} 等 {n} 个"
+    log_hint: "（明细见 logs/daily_pipeline_{date}.log）"
+    max_names: 4
+  # 词典与结构化都不命中时的回落（绝不编造）：标签 + tail 末行（剥掉行首时间戳、截断 fallback_max 字）
+  fallback_label: "日志末行："
+  fallback_max: 60
+  # ★2026-10-14 R345：rc=0 的**第二档**语义 —— 进程退出码为 0，但输出里明说"有东西没做成"。
+  #   病史：LWQuant-TickCollect 10 只全部 `[FAIL]` 却 rc=0，页面那一行只写「成功（rc=0）」，
+  #   失败信息虽然落在台账 tail 里，却因为"成功不渲染原因"的旧规则（R338）根本不上屏。
+  #   判据从严：只在 `last_ok` 为真（rc=0）时数 tail 里的 fail_marker 行数，够 min_fail 才降档；
+  #   绝不触碰非零码（那些有自己的失败文案链）。
+  degraded:
+    enabled: true
+    fail_marker: "[FAIL]"            # 子脚本逐只/逐步骤打出的失败标记行
+    min_fail: 1                      # 至少几条才算"部分失败"
+    label: "成功（部分失败）"         # 替换「最近一次」的结果简称（页面渲染成琥珀色 .tk-warn）
+    reason: "进程退出码为 0，但输出里有 {n} 处失败（最后一条：{sample}）"
+    sample_max: 100                  # {sample} 的截断长度（引原文，不改写）
+  # ★2026-10-14 R345：计划任务拉起的运行**没有 stdout 落盘文件**（只有页面手动触发才有
+  #   `logs/task_manual_*.log`，见 deck/live_api.py::start_task）⇒ 台账 tail 只剩几行无关输出，
+  #   业主原样看到的就是「日志末行：Deck 守护: [18:00:03] Deck 守护: 健康」。
+  #   现由 data/task_run.py 给**每条运行**落一份 `logs/task_<source>_<name>_<ts>.log`，台账 end
+  #   事件带 `log` 字段；下面这组键决定"回落时怎么去日志文件里找真正的错误行"。
+  log_scan:
+    enabled: true
+    max_bytes: 65536                 # 只读日志文件尾部这么多字节（日志可能很大）
+    lines: 400                       # 在尾部窗口里倒着最多看这么多行
+    markers: ["Traceback", "Error", "Exception", "[FAIL]", "[失败]", "[ERROR]", "error:", "失败"]
+    hint: "（明细见 {log}）"          # 找到/找不到都把日志路径附在原因后面，业主能自己去翻
+  # ★2026-10-13 R344 业主报障（LWQuant-DevDriver 行原样：
+  #   `2026-10-13 18:22:15 任务被终止（rc=1073807364） · 计划 · ⚠ 已超过刷新窗口
+  #    日志末行：Deck 守护: [18:00:03] Deck 守护: 健康
+  #    本日跑过但没成功（1 个时点）`）：
+  #   实测根因 = 机器在 18:22:20 被某**用户模式程序**调用 SetSuspendState 请求睡眠（Kernel-Power 187
+  #   → 42「系统正在进入睡眠状态」，原因: Application API），停摆 43 分钟（18:22 → 19:05:33 恢复，
+  #   RTC 冻结 ⇒ Kernel-General 到 19:05:31 才把系统时间 "从 10:22:24Z 改为 11:05:31Z" 校正过来），
+  #   期间 **LWQuant-DevDriver / LWQuant-MinuteBackfill / LWQuant-StockBasic 三个进程被系统以
+  #   0x40010004(DBG_TERMINATE_PROCESS) 收回**（同一秒三条 end，rc 全 = 1073807364）。
+  #   ⇒ 这类 rc 是**外部中断**（机器睡眠/关机/注销、计划任务被手动停止），**不是任务自身失败**：
+  #     ① 「最近一次」必须说清"被谁收回"，而不是回落到零信息量的日志末行（计划任务拉起的运行没有
+  #        包装器 stdout 落盘文件，那条 tail 只剩 DeckGuard 的几行）；
+  #     ② 今日失败**全部**属外部中断时，「已错过」用 progress.missed_interrupted_text 说"被系统中断"。
+  #   复算：validation/test_task_console_config.py（D19–D23）+ 系统事件日志命令见
+  #   docs/数据边界全量明细.md 第 76 条。
+  interrupt:
+    # 外部中断类结果码（与 result_labels 的文案正交：这里判**语义**，那里给"最近一次"的简称）
+    codes: [1073807364, 267014, -1073741510]
+    reason_text: "进程被系统强制终止（rc={rc}）—— 机器睡眠/关机/注销时，系统会直接收回进程（计划任务被别人停止也一样）；这不是任务自身的失败，可手动补跑。"
+    # 电源事件证据（由下面的 power_events 探针取；取不到就只留上面的基础文案，绝不硬凑因果）
+    power_hint: "{events}"
+    power_pair: "本机 {sleep} 进入睡眠 → {wake} 恢复（停摆 {mins} 分钟），同期运行被系统收回"
+    power_sleep_only: "本机 {sleep} 进入睡眠（其后无恢复记录），同期运行被系统收回"
+    power_request: "{ts} 有程序请求睡眠，"
+    # 本日被系统收回过几次（即便随后补跑成功、"进度 100%" 也不能把中断这件事抹掉）
+    today_text: "本日 {n} 次运行被系统中断（机器睡眠/关机），不是任务失败"
+
+# ── 电源/外部中断取证（★2026-10-13 R344）────────────────────────────────────
+# 为什么需要：「系统为什么把我杀了」这件事**只在系统事件日志里**（本机实测：SetSuspendState 请求
+#   → 睡眠 → 43 分钟后唤醒 + 校时）。没有这份证据，页面只能说"被系统终止"却答不出"你怎么知道是系统"
+#   —— 业主看到的就是那句毫无信息量的「日志末行：Deck 守护: 健康」。
+# 只读探针：Get-WinEvent -LogName System（免管理员），把事件翻成时间线拼在 interrupt.reason_text 后面。
+# 成本与风控：**只在**"最近一次结果属外部中断"时才跑；结果带内存缓存（页面 30s 刷新不会反复起
+#   powershell）；无权限/超时/取不到 ⇒ 静默放弃证据（绝不影响接口 ok，绝不编造因果）。
+power_events:
+  enabled: true
+  refresh_sec: 600                   # 成功结果的缓存时间（秒）
+  fail_refresh_sec: 60               # 失败（无权限/超时）的短缓存，避免每次刷新都起 powershell
+  lookback_min: 720                  # 只问最近这么久的事件（★覆盖通宵：睡眠中断的取证窗口要够长）（Get-WinEvent StartTime）
+  window_min: 60                     # 与"这次运行结束时刻"的匹配窗口（± 分钟）
+  timeout_sec: 20                    # 探针硬超时（超时即放弃证据）
+  query_ids: [42, 107, 109, 187]     # 电源事件 ID：42 进入睡眠 / 107·109 从睡眠恢复 / 187 有程序请求睡眠
+  kinds:                             # ID → 语义（代码据此认事件；换机器/系统版本只改这里）
+    "42": sleep
+    "107": wake
+    "109": wake
+    "187": request
+  # 「电源疑难解答」的事件时刻 = **真正的唤醒时刻**（实测：Id=107 会带着被冻住的钟给出偏早的
+  # 假时刻 ⇒ 停摆时长会被算成 0 分钟；加上这一路才得到真值 "停摆 43 分钟"）
+  wake_providers:
+    - Microsoft-Windows-Power-Troubleshooter
+
+# ── 「本夜补跑」角标（★2026-10-17 R353，业主原文：「页面目前靠「· 补跑」标签体现"被补跑修好"，
+#   尚未加「本夜已补跑 N 次」角标」）────────────────────────────────────────────
+# 唯一数据源 = `scripts/daily_retry.py` **每次运行都写**的 `logs/daily_retry_state.json`（R353 起
+#   "无需补跑"也落状态 —— 否则最常见的结局恰恰看不见）。接口只做「读状态 + 套模板」，页面零硬编码。
+#   `outcome` → 模板：done（本夜无需补跑）/ wait（日链在跑、本班让位）/ repaired（补跑后已修好）/
+#   pending（还没修好，下一班再试）/ capped（达上限，已停止重试等人工）；缺文件 ⇒ no_state_text。
+retry_badge:
+  enabled: true
+  state_path: "logs/daily_retry_state.json"      # 与 scripts/daily_retry.py 的默认 --state 同源
+  task: "LWQuant-DailyPipeline"                  # 角标说的是这条日链"今夜有没有被补跑修好"
+  attach_tasks: ["LWQuant-DailyPipeline", "LWQuant-DailyRetry"]   # 这两行额外挂一行小字
+  done_text: "本夜补跑 0 次（日链最近一轮已完整成功，无需补跑）"
+  repaired_text: "本夜已补跑 {n} 次 · 已修复成功"
+  pending_text: "本夜已补跑 {n}/{max} 次 · 仍未完整成功，下一班 60 分钟后会再试"
+  capped_text: "本夜已补跑 {n}/{max} 次仍不完整 ⇒ 已停止重试，需要人工（{why}）"
+  wait_text: "本夜已补跑 {n}/{max} 次 · 日链正在运行，本班让位"
+  no_state_text: "本夜补跑器尚未评估（22:35 起每 60 分钟一班，最长 8 小时）"
+  row_text: "本夜已补跑 {n} 次"                   # 逐行小字（n=0 时不显示）
+  levels:                                        # 角标配色（页面类名 tk-badge + ok|warn|bad|dim）
+    done: ok
+    repaired: ok
+    pending: warn
+    wait: warn
+    capped: bad
+    no_state: dim

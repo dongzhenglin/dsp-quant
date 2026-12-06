@@ -1,0 +1,36 @@
+# config/monitor.yaml — 盘中监控与预警参数（★2026-10-03 新增 monitor/ 层）
+#
+# 读取方：monitor/plan.py::load_cfg()（缺文件 → 代码内置缺省，不崩溃）
+# 用途：
+#   plan.*    每日操作计划的 T+1 情景区间推导（monitor/plan.py --from-decisions）
+#   alert.*   盘中触发的去重冷却（monitor/plan_monitor.py）
+#   changes.* 全市场异动抓取的关注集与类型（monitor/changes.py）
+#
+# ★凡"会变的阈值"都放这里（AGENTS.md 架构铁律 2）；代码只读不写死。
+version: 1
+
+plan:
+  # 由 Pitch 卡片生成 T+1 预案时使用的推导参数
+  default_stop_loss_pct: 8.0     # 默认止损幅度（%）——卡片 stop_plan 有明确规则时以规则文本为准，数值仍用此缺省
+  default_buy_fraction: "1/3"    # 首笔仓位（文字描述，落进情景的 position 字段）
+  gap_low_pct: -2.0              # 低开线（%）：开盘 ≤ 收盘×(1+该值) 视为低开
+  gap_high_pct: 2.0              # 高开线（%）：开盘 > 收盘×(1+该值) 视为高开
+  target1_pct: 10.0              # 第一目标（%）基准
+  target2_pct: 20.0              # 第二目标（%）基准
+  notify_channels: []            # 生成计划的默认推送通道；空 = 用 config/notify.yaml 的 default_channels
+  from_decisions_top_n: 5        # --from-decisions 默认取最新 Pitch 卡片的前 N 张
+
+alert:
+  stoploss_cooldown_min: 30      # 止损预警去重窗口（分钟），同 go-stock app_monitor_plan.go:105-116
+  target_cooldown_hours: 24      # 目标达成预警去重窗口（小时），同 go-stock :146-174
+  trigger_rearm: true            # 情景触发用「离开区间后重进才算新触发」（go-stock 的 priceAtAlertReset 语义）
+
+changes:
+  # 东财 push2ex 异动类型（go-stock stock_changes_api.go:59-82 的 22 种中，取与买卖决策相关的 14 种）
+  #   8201 火箭发射 / 8202 快速反弹 / 8193 大笔买入 / 4 封涨停板 / 16 打开涨停板
+  #   8194 大笔卖出 / 8203 高台跳水 / 8204 加速下跌 / 8 封跌停板
+  #   8213 60日新高 / 8214 60日新低 / 8215 60日大幅上涨 / 8216 60日大幅下跌 / 64 有大买盘 / 128 有大卖盘
+  poll_types: [8201, 8202, 8193, 4, 16, 8194, 8203, 8204, 8213, 8214, 8215, 8216, 64, 128]
+  focus: ["holdings", "candidates", "plans"]   # 关注集来源：持仓 / 最新 Pitch 候选 / 当日操作计划
+  push_limit: 20                 # 单轮最多推送几条（防刷屏）
+  keep_days: 30                  # 异动事件保留天数（超期清理）

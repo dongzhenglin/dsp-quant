@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Deepseek HARNESS Quant · 通达信</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="/v2/assets/ui_common.css">
+<link rel="stylesheet" href="/v2/assets/anim_common.css">
+<link rel="stylesheet" href="/v2/assets/app.css">
+<style>
+  .tdx-cmd { display:flex; gap:10px; align-items:flex-start; padding:10px 12px; border:1px solid #2a2a30; border-radius:8px; margin:8px 0; background:#17171c; }
+  .tdx-cmd code { flex:1; font:12.5px/1.6 Consolas,monospace; color:#d4d4d8; white-space:pre-wrap; word-break:break-all; }
+  .tdx-cmd .cpy { flex:0 0 auto; }
+  .tdx-note { color:#a1a1aa; font-size:12.5px; line-height:1.8; }
+  .tdx-badge { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:#1f2a44; color:#93b4ff; margin-left:6px; }
+  .tdx-kv { display:grid; grid-template-columns:repeat(auto-fill,minmax(260px,1fr)); gap:10px; margin-top:8px; }
+  .tdx-kv a { display:block; background:#131318; border:1px solid #26262c; border-radius:8px; padding:10px 12px;
+              font-size:12.5px; color:#c9c9d1; text-decoration:none; transition:transform .15s, border-color .15s, background .15s; }
+  .tdx-kv a:hover { border-color:#3f6cff; background:#151a26; transform:translateY(-1px); }
+  .tdx-kv a .go { float:right; color:#93b4ff; font-size:12px; }
+  .tdx-kv b { color:#f4f4f5; }
+  .h-pill { display:inline-block; font-size:12px; font-weight:700; padding:3px 12px; border-radius:99px; }
+  .h-ok { background:#123523; color:#4fd493; }
+  .h-bad { background:#3a1717; color:#ff8b8b; }
+  .h-none { background:#2a2a30; color:#a1a1aa; }
+  .h-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; margin-top:10px; }
+  .h-grid div { background:#131318; border:1px solid #26262c; border-radius:8px; padding:10px 12px; font-size:12.5px; color:#c9c9d1; }
+  .h-grid b { color:#f4f4f5; font-size:15px; font-family:Consolas,monospace; }
+  .h-grid small { display:block; color:#8b8b96; font-size:11.5px; margin-top:2px; }
+  .h-meta { color:#8b8b96; font-size:12px; margin-top:10px; line-height:1.9; word-break:break-all; }
+</style>
+</head>
+<body>
+<div id="sidebar"></div>
+<div class="v2-wrap">
+  <div class="v2-h"><span class="bar"></span><h1>通达信桥接</h1>
+    <span class="sub">TdxQuant 公式 / 板块 / 自选 / 外部数据 / 交易 · 只读</span>
+    <button id="refresh" class="v2-btn" style="margin-left:auto">刷新</button>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 4px"><h1 style="font-size:15px">最近一次体检</h1>
+      <span class="sub">计划任务 LWQuant-TdxBridgeHealth · 每日 08:55</span>
+      <span id="health-pill" class="h-pill h-none" style="margin-left:auto">加载中</span></div>
+    <div id="health-body" class="tdx-note">读取中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 6px"><h1 style="font-size:15px">命令组</h1>
+      <span class="sub">来自 config/ui_run_cmds.yaml 的 <code>tdx:</code> 段（只读；交易命令不在此列）</span></div>
+    <div id="cmds" class="tdx-note">加载中…</div>
+  </div>
+
+  <div class="v2-card anim-fade-in-up" style="margin-top:14px">
+    <div class="v2-h" style="margin:0 0 6px"><h1 style="font-size:15px">能力速查</h1><span class="sub">点击卡片跳转到对应页</span></div>
+    <div class="tdx-kv">
+      <a href="/market"><span class="go">→</span><b>行情 / K 线</b><br>bars · quote · snapshot<span class="tdx-badge">1d/1w/1m/5m/15m/30m/1h</span></a>
+      <a href="/factory"><span class="go">→</span><b>公式引擎</b><br>formula-list / formula-run<span class="tdx-badge">229 指标 + 108 选股</span></a>
+      <a href="/pitch"><span class="go">→</span><b>板块 / 自选</b><br>block-list · block-write · watchlist<span class="tdx-badge">备份+原子写+回读</span></a>
+      <a href="/factors"><span class="go">→</span><b>外部数据</b><br>signals<span class="tdx-badge">GBK · EXTERNSTR/EXTERNVALUE</span></a>
+      <a href="/execution"><span class="go">→</span><b>账户 / 交易</b><br>account · trade-prepare/commit/cancel<span class="tdx-badge">信用账户自动探测</span></a>
+      <a href="/control"><span class="go">→</span><b>窗口</b><br>screenshot · window<span class="tdx-badge">PrintWindow</span></a>
+      <a href="/data"><span class="go">→</span><b>东财补充</b><br>em-snapshot<span class="tdx-badge">clist→估值表→新浪</span></a>
+      <a href="/help"><span class="go">→</span><b>说明</b><br>接口与口径<span class="tdx-badge">帮助页</span></a>
+    </div>
+  </div>
+</div>
+
+<script src="/v2/core/api.js"></script>
+<script src="/v2/core/render.js"></script>
+<script src="/v2/components/icons.js"></script>
+<script src="/v2/components/sidebar.js"></script>
+<script>
+(function () {
+  var pill = document.getElementById('health-pill');
+  var body = document.getElementById('health-body');
+  var box = document.getElementById('cmds');
+  try { LW.sidebar.render('sidebar', {active: 'tdx'}); } catch (e) { console.warn('sidebar render failed', e); }
+
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>]/g, function (c) { return {'&':'&amp;','<':'&lt;','>':'&gt;'}[c]; }); }
+
+  function copy(text, btn) {
+    var done = function () { var o = btn.textContent; btn.textContent = '已复制'; setTimeout(function () { btn.textContent = o; }, 1200); };
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, done);
+    } else {
+      var ta = document.createElement('textarea'); ta.value = text; document.body.appendChild(ta); ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      document.body.removeChild(ta); done();
+    }
+  }
+
+  function renderHealth(d) {
+    if (!d || d.ok === false) { pill.className = 'h-pill h-bad'; pill.textContent = '接口异常'; body.textContent = (d && d.error) || '体检数据不可用'; return; }
+    var h = d.health || null;
+    var last = d.last || null;
+    if (!last) {
+      pill.className = 'h-pill h-none'; pill.textContent = '尚无记录';
+      body.innerHTML = esc(d.note || '任务还没跑过');
+      return;
+    }
+    var healthy = !!d.healthy;
+    pill.className = 'h-pill ' + (healthy ? 'h-ok' : 'h-bad');
+    pill.textContent = healthy ? '正常' : '异常';
+    var cells = '';
+    if (h) {
+      cells += '<div><b>' + esc(h.clientPid == null ? '—' : h.clientPid) + '</b><small>客户端进程 pid</small></div>';
+      cells += '<div><b>' + (h.tqOk ? 'ok' : 'fail') + '</b><small>TdxQuant ' + esc(h.tqVersion || '') + '</small></div>';
+      cells += '<div><b>' + esc(h.indicator) + ' / ' + esc(h.picker) + '</b><small>指标 / 条件选股公式</small></div>';
+      cells += '<div><b>' + esc(h.sectors) + '</b><small>板块数</small></div>';
+      cells += '<div><b>' + esc(h.blocknewFiles == null ? '—' : h.blocknewFiles) + '</b><small>blocknew .blk 文件</small></div>';
+      cells += '<div><b>' + esc(h.signalsBytes == null ? '—' : h.signalsBytes) + '</b><small>signals 字节</small></div>';
+    }
+    body.innerHTML = '<div class="h-grid">' + cells + '</div>' +
+      '<div class="h-meta">上次运行 ' + esc(last.ts) + ' · rc=' + esc(last.rc) + ' · ' + esc(last.dur_s) + 's · ' + esc(last.source) +
+      '<br>日志：' + esc(last.log) + (h && h.tdxHome ? '<br>安装目录：' + esc(h.tdxHome) : '') + '</div>';
+  }
+
+  function renderCmds(d) {
+    var list = (d && d.run_cmds) || [];
+    if (!list.length) { box.innerHTML = '暂无命令（检查 config/ui_run_cmds.yaml 的 tdx: 段）'; return; }
+    box.innerHTML = '';
+    list.forEach(function (line) {
+      var row = document.createElement('div'); row.className = 'tdx-cmd';
+      var code = document.createElement('code'); code.textContent = line;
+      var btn = document.createElement('button'); btn.className = 'v2-btn v2-btn-ghost cpy'; btn.textContent = '复制';
+      btn.addEventListener('click', function () { copy(line, btn); });
+      row.appendChild(code); row.appendChild(btn); box.appendChild(row);
+    });
+    if (d.note) {
+      var note = document.createElement('div'); note.className = 'tdx-note'; note.style.marginTop = '10px';
+      note.textContent = '说明：' + d.note + '（来源 ' + (d.source || 'config/ui_run_cmds.yaml') + '）';
+      box.appendChild(note);
+    }
+  }
+
+  function load() {
+    pill.className = 'h-pill h-none'; pill.textContent = '刷新中';
+    fetch('/api/live/tdx_health', {cache: 'no-store'})
+      .then(function (r) { return r.json(); })
+      .then(renderHealth)
+      .catch(function (e) { pill.className = 'h-pill h-bad'; pill.textContent = '接口异常'; body.textContent = '体检接口不可用：' + e; });
+    fetch('/api/live/tdx_cmds', {cache: 'no-store'})
+      .then(function (r) { return r.json(); })
+      .then(renderCmds)
+      .catch(function (e) { box.textContent = '接口不可用：' + e; });
+  }
+  document.getElementById('refresh').addEventListener('click', load);
+  load();
+})();
+</script>
+</body>
+</html>

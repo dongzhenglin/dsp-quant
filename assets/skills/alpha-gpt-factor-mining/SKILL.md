@@ -6,6 +6,31 @@ metadata:
   source_repo: https://github.com/imbue-bit/AlphaGPT
   source_license: 见仓库 LICENSE
   local_reference: _AlphaGPT_ref/
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '02'
+    subcategory: 02.factor-generation
+    workflow:
+      primary_stage: factor-generation
+      workflow_stages:
+      - factor-generation
+      - backtesting
+      - evaluation
+    interface:
+      mode: hybrid
+      entrypoints:
+      - kind: script
+        path: factors/factory/cli.py
+        args: selftest
+      - kind: script
+        path: factors/factory/cli.py
+        args: run --help
+      - kind: doc
+        path: docs/因子工厂_AlphaGPT_20261004.md
+    summary_zh: AlphaGPT 蒸馏的自动因子公式挖掘：公式语言 + StackVM 求值 + 组合层验证，产出可入池候选。
+    status: active
+    license: Apache-2.0（本仓）/ 方法论来源 imbue-bit/AlphaGPT（见其 LICENSE）
 ---
 
 # AlphaGPT 自动因子挖掘（蒸馏版）
@@ -143,6 +168,8 @@ reward = clamp(sortino, -3, 5)
 2. **统一用逆波兰式**（特征压栈、算子弹 arity 个）；"可读前缀式"只用于展示（to_prefix 还原），LLM 生成时禁止混用（trial 中 19 条全判非法的实证）。
 3. **解释器**：用 `DSHQuant（历史目录名）\.venv\Scripts\python.exe`（pandas 3.0.5）；系统默认 python 无数据包。
 4. **特征获取**：不要用 `FACTOR_REGISTRY[n].compute()`（126 个因子 compute_fn 全为 None）——统一用 `core.panel_v1._factor_single(panel, None, None, name)`；面板用 `research_engine.load_universe()`（parquet 缓存 0.4s，列 = open/high/low/close/volume/amount/turn/pct_chg/is_st，无 preclose，收益用 pct_chg/100）。
+
+    ★**2026-10-04 核实**：实测 `research_engine` 模块**在仓内不存在**（`research_engine*` 无匹配）；现可用的面板入口：`data\bulk_loader.py`、`data\bulk_loader_akshare.py`、`data\bulk_loader_astock.py`
 5. **pandas 3.x 时序算子**：`df.shift(d)`、`df.rolling(w, min_periods=1).mean()`——`rolling(axis=)` 已移除，会抛 TypeError。
 6. **特征通道**：保留原始值 + rank 双通道，时序算子（MA/STD/DECAY）用原始值通道，避免 rank(0-1) 后窗口方差退化。
 7. **execute 三态返回**：合法 / 语法非法 / 实现异常（带异常信息）——禁止 `except: return None` 静默吞异常（会把实现 bug 误报成"公式非法"，trial 中 6 条公式被误杀的实证）。

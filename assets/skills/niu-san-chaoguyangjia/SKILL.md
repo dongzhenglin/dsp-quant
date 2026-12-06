@@ -7,6 +7,21 @@ metadata:
   created: 2026-08-15
   source: 调研报告（含金融界龙虎榜佐证）
   license_note: 仅研究方法论，不构成投资建议
+  dshQuant:
+    schema_version: 1.0.0
+    project_type: skill
+    category: '06'
+    subcategory: 06.investor-distillation
+    workflow:
+      primary_stage: research
+      workflow_stages:
+      - research
+      - knowledge
+    interface:
+      mode: natural-language
+    summary_zh: 炒股养家深度档案：操作手法、公开言论与可转因子假设，含批判/风险视角（不构成投资建议）。
+    status: active
+    license: Apache-2.0（本仓）；内容基于公开资料
 ---
 
 # 牛散档案：炒股养家 · 情绪周期派
@@ -55,3 +70,4 @@ metadata:
 ## 参考
 - 总览框架：`niu-san-distillation`
 - **完整调研**：`niu-san-distillation/references/牛散调研报告_章盟主赵老哥炒股养家冯柳_20260815.md`（§三 炒股养家）
+- **UZI 视角切片（66 人评审团）**：`references/UZI档案_炒股养家_20261003.md`——上游射程=「当前情绪周期合适」（3 条规则），并标注次日胜率 ~70%（**本库未复现**）

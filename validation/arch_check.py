@@ -19,6 +19,14 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE))
 
+# ★本机控制台默认 GBK：结论行直接 print ✅/❌ 会 UnicodeEncodeError 而中断，
+#   导致架构检查永远打不出汇总与退出码（同 install_tasks.py 的处理）。
+for _s in (sys.stdout, sys.stderr):
+    try:
+        _s.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
 import yaml
 
 PASS, WARN, FAIL = [], [], []
@@ -73,7 +81,9 @@ check("三层风控 circuit=15%", ddl.get("circuit_breaker") == 0.15, str(ddl.ge
 
 # ---------- 3. 路径有效性 ----------
 print("=== 3. 路径检查 ===")
-cache_dir = Path(str(cfg["data"]["cache_dir"]))
+# ★统一缓存目录解析（env LWQUANT_CACHE_DIR > params.yaml data.cache_dir > <repo>/data/cache）：
+#   直接 cfg["data"]["cache_dir"] 在「最小配置」params.yaml（无该键）下会 KeyError。
+from data.cache import CACHE_DIR as cache_dir      # noqa: E402
 check("cache_dir 存在", cache_dir.exists(), str(cache_dir))
 check("bars.db 存在", (cache_dir / "bars.db").exists(), "数据主体在 D 盘")
 check("params.yaml 存在", (BASE / "config" / "params.yaml").exists())

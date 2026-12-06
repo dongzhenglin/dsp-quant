@@ -21,6 +21,7 @@ sys.path.insert(0, str(BASE))
 
 import pandas as pd
 
+from data.cache import CACHE_DIR
 from strategy.ranking_v2 import rank
 from strategy.pool_layers import build_layers
 
@@ -30,7 +31,7 @@ OUT = BASE / "output" / "pool_layers_test.json"
 def quarter_ends(start="2020-03-01", end="2025-12-31"):
     """季度末交易日列表（用 bars.db 月末真实交易日）"""
     import sqlite3
-    con = sqlite3.connect(r"data/cache/bars.db")
+    con = sqlite3.connect(str(CACHE_DIR / "bars.db"))
     rows = con.execute(
         "SELECT substr(date,1,7) ym, MAX(date) md FROM daily_bar "
         "WHERE code='SH.000300' AND date>=? AND date<=? GROUP BY ym ORDER BY ym",
@@ -47,7 +48,7 @@ def quarter_ends(start="2020-03-01", end="2025-12-31"):
 def next_q_returns(codes, qd, next_qd):
     """从 qd 到 next_qd 的收益（qfq close 比值，%）；缺失返回 NaN"""
     import sqlite3
-    con = sqlite3.connect(r"data/cache/bars.db")
+    con = sqlite3.connect(str(CACHE_DIR / "bars.db"))
     ret = {}
     ph = ",".join("?" * len(codes))
     if not codes:
@@ -96,8 +97,11 @@ def main():
             "n_watch_ret": len(r_watch), "n_dec_ret": len(r_dec),
         })
         tag = "✓" if (rows[-1]["dec_excess"] or 0) > 0 else "✗"
-        print(f"  {qd}→{nqd}: watch {rows[-1]['n_watch']}只 {rows[-1]['watch_ret']:+.1f}% | "
-              f"dec {rows[-1]['n_dec']}只 {rows[-1]['dec_ret']:+.1f}% | 超额 {rows[-1]['dec_excess']:+.1f}pp {tag}",
+        _wr = f"{rows[-1]['watch_ret']:+.1f}" if rows[-1]["watch_ret"] is not None else "n/a"
+        _dr = f"{rows[-1]['dec_ret']:+.1f}" if rows[-1]["dec_ret"] is not None else "n/a"
+        _ex = f"{rows[-1]['dec_excess']:+.1f}" if rows[-1]["dec_excess"] is not None else "n/a"
+        print(f"  {qd}→{nqd}: watch {rows[-1]['n_watch']}只 {_wr}% | "
+              f"dec {rows[-1]['n_dec']}只 {_dr}% | 超额 {_ex}pp {tag}",
               flush=True)
 
     df = pd.DataFrame(rows)

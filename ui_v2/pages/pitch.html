@@ -18,6 +18,10 @@
   [style*="color:#5e6ad2"] { color:#aab6fa !important; }
   /* 深色底上的暗灰说明文字统一提亮一档 */
   .opp-row .nm, [style*="color:#a1a1aa"] { color:#c4c4cd !important; }
+  /* ★2026-10-06 P-F-19 窄屏：择时 Tab 的两组两栏卡片（类型适配+风格状态 / 日历窗口+温度构成）
+     原为行内 grid-template-columns:1fr 1fr，窄屏下把容器最小宽度顶到 611px → 整页缩放；改类名以便媒体查询降单栏 */
+  .tt-2col { display:grid; grid-template-columns:1fr 1fr; gap:14px; align-items:start; margin-top:14px; }
+  @media (max-width:900px) { .tt-2col { grid-template-columns:1fr; } }
 </style>
 </head>
 <body style="background:var(--bg);margin:0">
@@ -61,6 +65,7 @@
 <script src="/v2/core/render.js"></script>
 <script src="/v2/components/icons.js"></script>
 <script src="/v2/components/search.js"></script>
+<script src="/stock_link.js"></script>
 <script src="/v2/components/sidebar.js"></script>
 <script src="/v2/components/tabs.js"></script>
 <script src="/v2/components/decide.js"></script>
@@ -106,37 +111,46 @@
       var short = (rs[1] && rs[1].entries) || [];
       var tm = (rs[2] && rs[2].timing) || {};
       var level = tm.level || '';
-      var isDefensive = String(level).indexOf('适合') < 0 && String(level).indexOf('上行') < 0;
+      /* ★2026-10-06 P-F-2 修复（HIGH）：原判据 String(level).indexOf('适合') < 0 对 '不适合买入'
+         成立（子串命中，indexOf===1）⇒ 防守档被误判为"非防守"，仍生成买入指令——与页面文案
+         和后端 deck_server.py::_l0_gate 的硬门控方向相反。择时档位词表见
+         factors/policy/timing_system.py:554-558（适合买入 / 谨慎买入 / 不适合买入）。 */
+      var lvStr = String(level);
+      var isSuitable = lvStr.indexOf('适合') >= 0 && lvStr.indexOf('不适合') < 0;
+      var isDefensive = !isSuitable && lvStr.indexOf('上行') < 0;
       // 聚合（长线优先，去重）——与各 Tab 卡片同一批候选
       var seen = {}, cands = [];
-      long.forEach(function (o) { if (!seen[o.code]) { seen[o.code] = 1; cands.push({ code: o.code, name: o.name, otype: o.otype_name || o.otype, score: o.score, isShort: false }); } });
-      short.forEach(function (o) { if (!seen[o.code]) { seen[o.code] = 1; cands.push({ code: o.code, name: o.name, otype: o.otype_name || o.otype, score: o.score, isShort: true }); } });
+      // ★2026-10-06 P-F-4：聚合时带上本卡片的**数据日**（长线 pitch_date / 短线 add_date），
+      //   审批状态按「决策日 >= 数据日」判定，避免历史买入把今天的卡片永久锁成"已买入"。
+      long.forEach(function (o) { if (!seen[o.code]) { seen[o.code] = 1; cands.push({ code: o.code, name: o.name, otype: o.otype_name || o.otype, score: o.score, isShort: false, day: o.pitch_date || '' }); } });
+      short.forEach(function (o) { if (!seen[o.code]) { seen[o.code] = 1; cands.push({ code: o.code, name: o.name, otype: o.otype_name || o.otype, score: o.score, isShort: true, day: o.add_date || '' }); } });
       var tag = document.getElementById('buy-order-tag');
       if (tag) tag.textContent = 'Pitch 长+' + (short.length ? '短' : '') + '候选 ' + cands.length + ' 只 · 与下方卡片同源 · T+1 次日开盘执行';
       var body = document.getElementById('buy-order-body');
       if (isDefensive || !cands.length) {
         box.style.display = '';
         body.innerHTML = '<div class="mini" style="line-height:1.9">' +
-          (isDefensive ? '<b style="color:var(--gold)">当前择时 ' + R._f(level) + '（' + R._f(tm.score, '—') + ' 分）→ 防守档，不生成买入指令</b> —— 仓位由择时总闸控制，Pitch 卡片仅供观察。'
+          (isDefensive ? '<b style="color:var(--gold)">当前择时 ' + R.esc(R._f(level)) + '（' + R.esc(R._f(tm.score, '—')) + ' 分）→ 防守档，不生成买入指令</b> —— 仓位由择时总闸控制，Pitch 卡片仅供观察。'
             : '暂无 Pitch 候选（收盘后 17:35/18:30 自动生成）') + '</div>';
         return;
       }
       function rowHtml(x) {
-        var done = LW.decide._done[x.code];
+        // ★2026-10-06 P-F-4：isDone(code, day) 取代裸 _done[code]（按决策日判定，跨日不串档）
+        var done = LW.decide.isDone(x.code, x.day);
         var st = done === 'buy' ? '<span class="st-done st-buy">已买入</span>' :
                 done === 'drop' ? '<span class="st-done st-drop">已放弃</span>' :
                 '<span class="mini" style="color:#ffd76a;font-weight:700;text-shadow:0 0 10px rgba(242,201,76,.35)">待审批</span>';
         var scoreTxt = x.score != null ? (+x.score).toFixed(1) : '—';
         return '<div class="sq-factor" style="background:#1a1a20;border:1px solid rgba(255,255,255,.1)">' +
-          '<span style="font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:700;color:#ffffff;min-width:86px">' + x.code + '</span>' +
-          '<b style="font-size:13px;min-width:64px;color:#f4f4f5">' + R._f(x.name, '—') + '</b>' +
-          '<span class="tag-ot" style="background:rgba(139,156,246,.18);color:#aab6fa">' + (x.isShort ? '短线 · ' : '') + R._f(x.otype, '—') + '</span>' +
+          '<span class="code-link" data-code="' + R.esc(x.code) + '" style="font-family:ui-monospace,Consolas,monospace;font-size:12px;font-weight:700;color:#ffffff;min-width:86px">' + R.esc(x.code) + '</span>' +
+          '<b class="code-link" data-code="' + R.esc(x.code) + '" style="font-size:13px;min-width:64px;color:#f4f4f5">' + R.esc(R._f(x.name, '—')) + '</b>' +
+          '<span class="tag-ot" style="background:rgba(139,156,246,.18);color:#aab6fa">' + (x.isShort ? '短线 · ' : '') + R.esc(R._f(x.otype, '—')) + '</span>' +
           '<span class="mini" style="color:#c9c9d2">评分 <b style="color:#ffffff">' + scoreTxt + '</b></span>' + st +
-          '<span style="margin-left:auto;display:flex;gap:6px;align-items:center">' + actionHtml(x.code, x.name, x.otype) + '</span></div>';
+          '<span style="margin-left:auto;display:flex;gap:6px;align-items:center">' + actionHtml(x.code, x.name, x.otype, x.day) + '</span></div>';
       }
       function section(title, list, color) {
         if (!list.length) return '';
-        var pend = list.filter(function (x) { return LW.decide._done[x.code] == null; }).length;
+        var pend = list.filter(function (x) { return LW.decide.isDone(x.code, x.day) == null; }).length;
         return '<div style="margin:12px 0 6px;display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:' + color + '">' +
           '<span style="width:3px;height:14px;border-radius:2px;background:' + color + '"></span>' +
           title + ' <span style="color:var(--muted);font-weight:400">' + list.length + ' 只 · 待审批 ' + pend + '</span></div>' +
@@ -147,7 +161,7 @@
       box.style.display = '';
       body.innerHTML =
         '<div class="mini" style="margin-bottom:8px;line-height:1.9;color:#a1a1aa">' +
-          '择时档位 <b style="color:' + (isDefensive ? 'var(--gold)' : 'var(--green)') + '">' + R._f(level) + '（' + R._f(tm.score, '—') + ' 分）</b>' +
+          '择时档位 <b style="color:' + (isDefensive ? 'var(--gold)' : 'var(--green)') + '">' + R.esc(R._f(level)) + '（' + R.esc(R._f(tm.score, '—')) + ' 分）</b>' +
           ' · 买入/放弃与下方卡片联动 · 一字涨停自动跳过 · 以开盘实际价成交</div>' +
         section('📈 Pitch 长线（价值/质量/重估）', longC, 'var(--navy)') +
         section('⚡ Pitch 短线（情绪/事件）', shortC, 'var(--gold)') +
@@ -178,7 +192,7 @@
         var chips = held.map(function (p) {
           var ret = p.ret != null ? (p.ret >= 0 ? '+' : '') + (p.ret * 100).toFixed(1) + '%' : '—';
           return '<span style="display:inline-flex;align-items:center;gap:6px;background:#16161a;border:1px solid #2a2a30;border-radius:8px;padding:5px 11px;font-size:12px">' +
-            '<b style="color:var(--navy)">' + R._f(p.code) + '</b> ' + R._f(p.name || '').slice(0, 6) +
+            '<b class="code-link" data-code="' + R.esc(R._f(p.code)) + '" style="color:var(--navy)">' + R.esc(R._f(p.code)) + '</b> ' + R.esc(R._f(p.name || '').slice(0, 6)) +
             '<span style="color:' + (ret[0] === '+' ? '#eb5757' : ret[0] === '-' ? '#27ae60' : '#a1a1aa') + ';font-weight:600">' + ret + '</span></span>';
         }).join('');
         body.innerHTML = '<div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px">' + chips +
@@ -210,20 +224,23 @@
   loadDataDayBar();
 
   // #290 审批动作区（V7d 状态化：未决策=买入/放弃；已决策=状态标记+撤回）
-  function actionHtml(code, name, otype) {
+  function actionHtml(code, name, otype, day) {
     var nm = String(name || '').replace(/'/g, '');
     var ot = String(otype || '');
-    var done = LW.decide._done[code];
+    var dy = String(day || '');
+    // ★2026-10-06 P-F-4：按「决策日 >= 卡片数据日」判定（含 day 的按钮回传，供 decide.approve 判重）
+    var done = LW.decide.isDone(code, dy);
+    var datt = ' data-code="' + code + '" data-name="' + nm + '" data-otype="' + ot + '" data-day="' + dy + '"';
     if (done === 'buy') {
       return '<span class="st-done st-buy">已买入</span>' +
-        '<button class="v2-btn neg v2-btn-undo" data-code="' + code + '" data-name="' + nm + '" data-otype="' + ot + '">撤回</button>';
+        '<button class="v2-btn neg v2-btn-undo"' + datt + '>撤回</button>';
     }
     if (done === 'drop') {
       return '<span class="st-done st-drop">已放弃</span>' +
-        '<button class="v2-btn neg v2-btn-undo" data-code="' + code + '" data-name="' + nm + '" data-otype="' + ot + '">撤回</button>';
+        '<button class="v2-btn neg v2-btn-undo"' + datt + '>撤回</button>';
     }
-    return '<button class="v2-btn v2-btn-buy" data-code="' + code + '" data-name="' + nm + '" data-otype="' + ot + '">买入</button>' +
-      '<button class="v2-btn neg v2-btn-drop" data-code="' + code + '" data-name="' + nm + '" data-otype="' + ot + '">放弃</button>';
+    return '<button class="v2-btn v2-btn-buy"' + datt + '>买入</button>' +
+      '<button class="v2-btn neg v2-btn-drop"' + datt + '>放弃</button>';
   }
 
   /* ── ★#310 Pitch 卡片渲染（恢复信息完整度：止损/胜率/证据/风控——数据在 API 全在，前端曾阉割） ── */
@@ -233,18 +250,22 @@
     if (level === 'PASS') return '<span class="pv-badge pv-pass">风控 PASS</span>';
     if (level === 'WATCH') return '<span class="pv-badge pv-watch">WATCH 复核</span>';
     if (level === 'BLOCK') return '<span class="pv-badge pv-block">BLOCK 否决</span>';
-    return '<span class="pv-badge">风控 ' + level + '</span>';
+    return '<span class="pv-badge">风控 ' + R.esc(R._f(level)) + '</span>';
   }
   function stopPlanHtml(sp) {
     sp = sp || {};
     if (sp.desc) {   // 长线格式（pitch_v2 _type_stop）
       return '<div class="pv-stop"><div class="pv-stop-t">止损方案</div>' +
-        '<div class="pv-stop-d">' + R._f(sp.desc) + '</div>' +
+        '<div class="pv-stop-d">' + R.esc(R._f(sp.desc)) + '</div>' +
         '<div class="pv-stop-m">' +
           (sp.stop_loss_pct != null ? '硬止损 <b>' + (sp.stop_loss_pct * 100).toFixed(0) + '%</b>' : '触发条件驱动') +
           (sp.time_stop_weeks ? ' · 时间止损 ' + sp.time_stop_weeks + ' 周' : '') +
+          /* ★2026-10-06 P-F-5：max_drawdown_pct 是**执行位**（risk/stop_monitor.py:10
+             "当前价 vs 入池价回撤 ≥ max_drawdown_pct → TRIGGERED"，type_stop_rules.py:24 注释
+             "最大回撤强制线"），原卡片漏渲染 ⇒ 用户看不到该止损线。 */
+          (sp.max_drawdown_pct != null ? ' · 回撤线 ' + (sp.max_drawdown_pct * 100).toFixed(0) + '%' : '') +
           (sp.trailing_ma ? ' · 移动 MA' + sp.trailing_ma : '') + '</div>' +
-        ((sp.logic_fail_rules || []).map(function (r) { return '<div class="pv-stop-f">' + r.name + '：' + r.rule + '（' + r.action + '）</div>'; }).join('')) + '</div>';
+        ((sp.logic_fail_rules || []).map(function (r) { return '<div class="pv-stop-f">' + R.esc(R._f(r.name)) + '：' + R.esc(R._f(r.rule)) + '（' + R.esc(R._f(r.action)) + '）</div>'; }).join('')) + '</div>';
     } else if (sp.atr_stop != null || sp.stop_loss_pct != null) {   // 短线格式（tech_pitch_v3）
       return '<div class="pv-stop"><div class="pv-stop-t">止损方案（短线）</div>' +
         '<div class="pv-stop-d">ATR20 双倍线止损' + (sp.atr_stop != null ? '，现价下方 <b>' + sp.atr_stop + '</b> 为执行位（跌破即走）' : '') + '</div>' +
@@ -261,7 +282,7 @@
     var dateBadge = '';
     if (o.pitch_date) {
       var isLatest = latest && o.pitch_date >= latest;
-      dateBadge = '<span class="pv-badge pv-date">Pitch ' + R._f(o.pitch_date) +
+      dateBadge = '<span class="pv-badge pv-date">Pitch ' + R.esc(R._f(o.pitch_date)) +
         (isLatest ? ' <b style="color:var(--green)">最新</b>' : (latest ? ' <b style="color:var(--gold)">早于数据日</b>' : '')) + '</span>';
     }
     var badges = [
@@ -275,31 +296,31 @@
           (nFac > 0 ? nFac + ' 个因子' : '单一类型') + '支撑，存在单因子依赖风险——需主观复核基本面，勿直接照单全收">单因子依赖</span>';
       })(),
       // ★2026-08-14 顶级买点标签（择时高概率+高稀有度+强买入，极其严格——scan 四条件全满足才打标）
-      o.top_buy ? '<span class="pv-badge" style="background:linear-gradient(135deg,#f2c94c,#eb5757);color:#ffffff;font-weight:700;letter-spacing:.5px" title="' + R._f(o.top_buy_note) + '">★ 顶级买点</span>' : '',
-      '<span class="pv-badge ' + R.otypeClass(o.otype) + '">' + R._f(o.otype_name || o.otype) + '</span>',
+      o.top_buy ? '<span class="pv-badge" style="background:linear-gradient(135deg,#f2c94c,#eb5757);color:#ffffff;font-weight:700;letter-spacing:.5px" title="' + R.esc(R._f(o.top_buy_note)) + '">★ 顶级买点</span>' : '',
+      '<span class="pv-badge ' + R.otypeClass(o.otype) + '">' + R.esc(R._f(o.otype_name || o.otype)) + '</span>',
       // ★2026-08-14 Pitch 改进规格 v2 ⑤：实证徽章（17 年 6 月胜率/均收益——quality_gap 🏆70.4%/+14.6% …）
       //   T1 实证强=绿、T2 中游=蓝、T3 环境敏感=金、负期望=红——用户一眼分清"实证强"vs"弹性"
       o.pitch_badge ? '<span class="pv-badge" style="' +
         (o.pitch_badge_tier && o.pitch_badge_tier.indexOf('T1') >= 0 ? 'background:rgba(39,174,96,.12);color:#4ade80' :
          o.pitch_badge_tier && o.pitch_badge_tier.indexOf('T3') >= 0 ? 'background:rgba(242,201,76,.12);color:#f2c94c' :
          o.pitch_badge_tier && o.pitch_badge_tier.indexOf('负期望') >= 0 ? 'background:rgba(235,87,87,.12);color:#f87171' :
-         'background:rgba(94,106,210,.14);color:#5e6ad2') + '">' + R._f(o.pitch_badge) + '</span>' : '',
-      o.size_tier ? '<span class="pv-badge">' + o.size_tier + (o.total_mv_yi != null ? ' ' + o.total_mv_yi + '亿' : '') + '</span>' : '',
+         'background:rgba(94,106,210,.14);color:#5e6ad2') + '">' + R.esc(R._f(o.pitch_badge)) + '</span>' : '',
+      o.size_tier ? '<span class="pv-badge">' + R.esc(R._f(o.size_tier)) + (o.total_mv_yi != null ? ' ' + R.esc(R._f(o.total_mv_yi)) + '亿' : '') + '</span>' : '',
       o.express_strong ? '<span class="pv-badge pv-strong">强因子直通</span>' : (o.pitch_sub === 'consensus' ? '<span class="pv-badge pv-consensus">多因子共识</span>' : ''),
       riskBadge(o.risk_level)
     ].join('');
     // 怎么来的（note + evidence 完整——为何 pitch 的总纲）
     var origin = (o.note || o.evidence) ? '<div class="pv-origin"><div class="pv-origin-t">怎么来的</div>' +
-      (o.note ? '<div>' + R._f(o.note) + '</div>' : '') +
-      (o.evidence ? '<div class="pv-origin-e">' + R._f(o.evidence) + '</div>' : '') + '</div>' : '';
+      (o.note ? '<div>' + R.esc(R._f(o.note)) + '</div>' : '') +
+      (o.evidence ? '<div class="pv-origin-e">' + R.esc(R._f(o.evidence)) + '</div>' : '') + '</div>' : '';
 
     // ★#316 IC Memo 第一问：① 价值创造杠杆（靠什么赚钱：机制链 + 触发因子 + 家族）
-    var facs = Object.keys(o.factors || {}).map(function (k) { return k + ' ' + (o.factors[k] != null ? (+o.factors[k]).toFixed(2) : ''); }).join(' · ');
-    var multi = (o.n_types_hit > 1 && o.also_types && o.also_types.length) ? '<div class="pv-fac" style="margin:2px 0 0"><b>多类型</b> ' + o.also_types.join('、') + '</div>' : '';
+    var facs = Object.keys(o.factors || {}).map(function (k) { return R.esc(R._f(k)) + ' ' + (o.factors[k] != null ? (+o.factors[k]).toFixed(2) : ''); }).join(' · ');
+    var multi = (o.n_types_hit > 1 && o.also_types && o.also_types.length) ? '<div class="pv-fac" style="margin:2px 0 0"><b>多类型</b> ' + o.also_types.map(function (t) { return R.esc(R._f(t)); }).join('、') + '</div>' : '';
     var q1 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">①</span>价值创造杠杆</div>' +
-      (o.mechanism ? '<div class="pv-mech">' + R._f(o.mechanism) + '</div>' : '') +
+      (o.mechanism ? '<div class="pv-mech">' + R.esc(R._f(o.mechanism)) + '</div>' : '') +
       (facs ? '<div class="pv-fac" style="margin:3px 0 0"><b>触发因子</b> ' + facs + '</div>' : '') +
-      (o.signal_family ? '<div class="pv-fac" style="margin:2px 0 0"><b>家族</b> ' + R._f(o.signal_family) + (o.signal_score != null ? ' · 信号分 ' + (+o.signal_score).toFixed(0) : '') + '</div>' : '') +
+      (o.signal_family ? '<div class="pv-fac" style="margin:2px 0 0"><b>家族</b> ' + R.esc(R._f(o.signal_family)) + (o.signal_score != null ? ' · 信号分 ' + (+o.signal_score).toFixed(0) : '') + '</div>' : '') +
       multi + '</div>';
 
     // ★#316 IC Memo 第二问：② 情景赔率（持有期 1/2/3 年回测 + 胜率/上行空间）
@@ -340,49 +361,51 @@
       rgHtml + '</div>';
 
     // ★#316 IC Memo 第三问：③ 致命风险与对冲（红旗风险清单 + 逻辑止损对冲）
-    var risks = (o.risk_flags_detail || []).map(function (r) { return '<div class="pv-risk-item">' + R._f(r.desc) + '</div>'; }).join('');
-    var bn = (o.beneish && o.beneish.level && o.beneish.level !== 'LOW') ? '<div class="pv-risk-item">Beneish ' + R._f(o.beneish.level) + '（M=' + R._f(o.beneish.m_score) + '）财务操纵风险</div>' : '';
+    var risks = (o.risk_flags_detail || []).map(function (r) { return '<div class="pv-risk-item">' + R.esc(R._f(r.desc)) + '</div>'; }).join('');
+    var bn = (o.beneish && o.beneish.level && o.beneish.level !== 'LOW') ? '<div class="pv-risk-item">Beneish ' + R.esc(R._f(o.beneish.level)) + '（M=' + R.esc(R._f(o.beneish.m_score)) + '）财务操纵风险</div>' : '';
     var sp = o.stop_plan || {};
-    var hedge = sp.desc ? '<div class="pv-hedge" style="margin-top:2px"><b>对冲</b> ' + R._f(sp.desc) + '</div>' : '';
-    var logic = (sp.logic_fail_rules || []).map(function (r) { return '<div class="pv-hedge">' + R._f(r.name) + '：' + R._f(r.rule) + ' → ' + R._f(r.action) + '</div>'; }).join('');
+    /* ★2026-10-06 P-F-5 修复（MEDIUM）：原实现只渲染 sp.desc + logic_fail_rules，
+       丢掉**止损执行位**（硬止损 / 时间止损 / 回撤线 / 移动 MA）——数据在 /api/pitch_v2 全有；
+       而页面里现成的 stopPlanHtml()（配套 .pv-stop* 样式已定义）此前**无任何调用点**（死代码）。 */
+    var stop = stopPlanHtml(sp);
     var q3 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">③</span>致命风险与对冲</div>' +
-      (risks || bn || '<div class="pv-hedge">无红旗风险</div>') + hedge + logic + '</div>';
+      (risks || bn || '<div class="pv-hedge">无红旗风险</div>') + stop + '</div>';
 
     return '<div class="pv-card anim-hover-lift">' +
-      '<div class="pv-head"><span class="pv-code">' + R._f(o.code) + '</span><span class="pv-nm">' + R._f(o.name) + '</span>' +
+      '<div class="pv-head"><span class="pv-code code-link" data-code="' + R.esc(R._f(o.code)) + '" title="点击查看K线/加入自选股">' + R.esc(R._f(o.code)) + '</span><span class="pv-nm code-link" data-code="' + R.esc(R._f(o.code)) + '">' + R.esc(R._f(o.name)) + '</span>' +
         '<span class="pv-score" style="color:' + ((o.score || 0) >= 100 ? 'var(--red)' : 'var(--navy)') + '">' + (o.score != null ? (+o.score).toFixed(1) : '—') + '</span></div>' +
       '<div class="pv-badges">' + badges + '</div>' +
       origin + q1 + q2 + q3 +
       '<div style="margin:6px 0 2px;padding:5px 10px;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:8px;font-size:11px;color:#5e6ad2"><b>⏰ 买入时点</b> 次日开盘（T+1）· 收盘出信号 → 开盘执行</div>' +
-      '<div class="pv-act">' + actionHtml(o.code, o.name, o.otype_name || o.otype) + '</div>' +
+      '<div class="pv-act">' + actionHtml(o.code, o.name, o.otype_name || o.otype, o.pitch_date || o.add_date) + '</div>' +
       '</div>';
   }
   function techCard(o) {
-    var conf = o.confidence ? '<span>置信 <b>' + R._f(o.confidence) + '</b></span>' : '';
+    var conf = o.confidence ? '<span>置信 <b>' + R.esc(R._f(o.confidence)) + '</b></span>' : '';
     // ★#322 短线增强：express_strong 强因子直通标记（gap ICIR120 等）
-    var express = o.express_strong ? '<span class="pv-badge pv-strong">强因子直通 ' + R._f(o.express_strong.factor) + (o.express_strong.icir120 != null ? ' ' + Number(o.express_strong.icir120).toFixed(2) : '') + '</span>' : '';
+    var express = o.express_strong ? '<span class="pv-badge pv-strong">强因子直通 ' + R.esc(R._f(o.express_strong.factor)) + (o.express_strong.icir120 != null ? ' ' + Number(o.express_strong.icir120).toFixed(2) : '') + '</span>' : '';
     var badges = [
-      o.add_date ? '<span class="pv-badge pv-date">Pitch ' + R._f(o.add_date) + '</span>' : '',
+      o.add_date ? '<span class="pv-badge pv-date">Pitch ' + R.esc(R._f(o.add_date)) + '</span>' : '',
       // ★2026-08-14 科技线标注规格 v1：短线·事件通道标签（与价值线实证徽章互斥——短线亮短线证据）
-      o.channel_tag ? '<span class="pv-badge" style="background:rgba(242,201,76,.12);color:#f2c94c;font-weight:700">' + R._f(o.channel_tag) +
-        (o.horizon_hint ? ' ' + R._f(o.horizon_hint) : '') + '</span>' : '',
-      '<span class="pv-badge ' + R.otypeClass(o.otype) + '">' + R._f(o.otype_name || o.otype) + '</span>',
-      o.size_tier ? '<span class="pv-badge">' + o.size_tier + (o.total_mv_yi != null ? ' ' + o.total_mv_yi + '亿' : '') + '</span>' : '',
+      o.channel_tag ? '<span class="pv-badge" style="background:rgba(242,201,76,.12);color:#f2c94c;font-weight:700">' + R.esc(R._f(o.channel_tag)) +
+        (o.horizon_hint ? ' ' + R.esc(R._f(o.horizon_hint)) : '') + '</span>' : '',
+      '<span class="pv-badge ' + R.otypeClass(o.otype) + '">' + R.esc(R._f(o.otype_name || o.otype)) + '</span>',
+      o.size_tier ? '<span class="pv-badge">' + R.esc(R._f(o.size_tier)) + (o.total_mv_yi != null ? ' ' + R.esc(R._f(o.total_mv_yi)) + '亿' : '') + '</span>' : '',
       o.is_new ? '<span class="pv-badge pv-strong">NEW</span>' : '',
-      o.tech_label ? '<span class="pv-badge">' + R._f(o.tech_label) + '</span>' : '',
+      o.tech_label ? '<span class="pv-badge">' + R.esc(R._f(o.tech_label)) + '</span>' : '',
       express,
       riskBadge(o.risk_level)
     ].join('');
     // ★#334 怎么来的引导区块（trigger + evidence 完整，对齐长线 pitchCard）
     var origin = (o.trigger || o.evidence || o.note) ? '<div class="pv-origin"><div class="pv-origin-t">怎么来的</div>' +
-      (o.note ? '<div>' + R._f(o.note) + '</div>' : '') +
-      (o.trigger ? '<div class="pv-origin-e">' + R._f(o.trigger) + '</div>' : '') +
-      (o.evidence ? '<div class="pv-origin-e">' + R._f(o.evidence) + '</div>' : '') + '</div>' : '';
+      (o.note ? '<div>' + R.esc(R._f(o.note)) + '</div>' : '') +
+      (o.trigger ? '<div class="pv-origin-e">' + R.esc(R._f(o.trigger)) + '</div>' : '') +
+      (o.evidence ? '<div class="pv-origin-e">' + R.esc(R._f(o.evidence)) + '</div>' : '') + '</div>' : '';
 
     // ① 价值创造杠杆（机制链 + 信号族——对齐长线三问第一问）
     var q1 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">①</span>价值创造杠杆</div>' +
-      (o.mechanism ? '<div class="pv-mech">' + R._f(o.mechanism) + '</div>' : '') +
-      (o.signal_family ? '<div class="pv-fac" style="margin:3px 0 0"><b>家族</b> ' + R._f(o.signal_family) + '</div>' : '') + '</div>';
+      (o.mechanism ? '<div class="pv-mech">' + R.esc(R._f(o.mechanism)) + '</div>' : '') +
+      (o.signal_family ? '<div class="pv-fac" style="margin:3px 0 0"><b>家族</b> ' + R.esc(R._f(o.signal_family)) + '</div>' : '') + '</div>';
 
     // ② 情景赔率（四维打分：短线表现/止损安全/情绪/龙虎榜——★#351 维度名/颜色从 enums 动态取）
     var sb = o.score_breakdown || {};
@@ -392,58 +415,69 @@
       if (v == null) return '';
       var cc = R.techDimColor(k);
       var s = Math.max(4, Math.min(100, +v * 100));
-      return '<div class="dim-row"><div style="display:flex;justify-content:space-between;font-size:12px"><b>' + k + '</b><span style="color:' + cc + ';font-weight:600">' + Math.round(+v * 100) + '</span></div>' +
+      return '<div class="dim-row"><div style="display:flex;justify-content:space-between;font-size:12px"><b>' + R.esc(R._f(k)) + '</b><span style="color:' + cc + ';font-weight:600">' + Math.round(+v * 100) + '</span></div>' +
         '<div class="dim-bar"><div class="dim-fill" style="width:' + s + '%;background:' + cc + '"></div></div></div>';
     }).join('');
     var q2 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">②</span>情景赔率（四维打分）</div>' +
       (sbHtml || '<div class="pv-mech" style="opacity:.6">无打分分解</div>') +
-      (sb.formula ? '<div class="pv-scenario-note">' + R._f(sb.formula) + '</div>' : '') + '</div>';
+      (sb.formula ? '<div class="pv-scenario-note">' + R.esc(R._f(sb.formula)) + '</div>' : '') + '</div>';
 
     // ③ 致命风险与对冲（beneish 财务操纵 + 风险提示 + 红旗 + ATR 止损 + 高开诱多）
-    var bn = (o.beneish && o.beneish.level && o.beneish.level !== 'LOW') ? '<div class="pv-risk-item">Beneish ' + R._f(o.beneish.level) + '（M=' + R._f(o.beneish.m_score) + '）财务操纵风险</div>' : '';
-    var rf = (o.risk_flags || []).map(function (r) { return '<div class="pv-risk-item">' + (typeof r === 'string' ? R.riskFlagCN(r) : R._f(r.desc || r.id || r)) + '</div>'; }).join('');
+    var bn = (o.beneish && o.beneish.level && o.beneish.level !== 'LOW') ? '<div class="pv-risk-item">Beneish ' + R.esc(R._f(o.beneish.level)) + '（M=' + R.esc(R._f(o.beneish.m_score)) + '）财务操纵风险</div>' : '';
+    var rf = (o.risk_flags || []).map(function (r) { return '<div class="pv-risk-item">' + (typeof r === 'string' ? R.riskFlagCN(r) : R.esc(R._f(r.desc || r.id || r))) + '</div>'; }).join('');
     var q3 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">③</span>致命风险与对冲</div>' +
-      (o.risk_notice ? '<div class="pv-hedge"><b>提示</b> ' + R._f(o.risk_notice) + '</div>' : '') +
+      (o.risk_notice ? '<div class="pv-hedge"><b>提示</b> ' + R.esc(R._f(o.risk_notice)) + '</div>' : '') +
       bn + rf +
-      (o.stop_plan && o.stop_plan.atr_stop != null ? '<div class="pv-hedge"><b>ATR 止损</b> ' + R._f(o.stop_plan.atr_stop) + ' · 硬止损 ' + (o.stop_plan.stop_loss_pct != null ? (o.stop_plan.stop_loss_pct * 100).toFixed(0) + '%' : '—') + '</div>' : '') +
+      /* ★2026-10-06 P-F-5：短线卡同样接回 stopPlanHtml（原手写一行漏了移动 MA 与"跌破即走"执行语义） */
+      stopPlanHtml(o.stop_plan) +
       (o.open_premium_trap ? '<div class="pv-risk-item">高开诱多陷阱预警</div>' : '') + '</div>';
 
     return '<div class="pv-card anim-hover-lift">' +
-      '<div class="pv-head"><span class="pv-code">' + R._f(o.code) + '</span><span class="pv-nm">' + R._f(o.name) + '</span>' +
+      '<div class="pv-head"><span class="pv-code code-link" data-code="' + R.esc(R._f(o.code)) + '" title="点击查看K线/加入自选股">' + R.esc(R._f(o.code)) + '</span><span class="pv-nm code-link" data-code="' + R.esc(R._f(o.code)) + '">' + R.esc(R._f(o.name)) + '</span>' +
         '<span class="pv-score" style="color:' + ((o.score || 0) >= 100 ? 'var(--red)' : 'var(--navy)') + '">' + (o.score != null ? (+o.score).toFixed(1) : '—') + '</span></div>' +
       '<div class="pv-badges">' + badges + '</div>' +
       (conf ? '<div class="pv-meta">' + conf + '</div>' : '') +
       origin + q1 + q2 + q3 +
       '<div style="margin:6px 0 2px;padding:5px 10px;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:8px;font-size:11px;color:#5e6ad2"><b>⏰ 买入时点</b> 次日开盘（T+1）· 收盘出信号 → 开盘执行</div>' +
-      '<div class="pv-act">' + actionHtml(o.code, o.name, o.otype_name || o.otype) + '</div>' +
+      '<div class="pv-act">' + actionHtml(o.code, o.name, o.otype_name || o.otype, o.pitch_date || o.add_date) + '</div>' +
       '</div>';
   }
 
   /* ── Tab 0：择时（★#311 复杂版恢复：四维进度条 + 温度/宽度/拥挤度 + 类型适配 + 日历 + 温度构成） ── */
   // ★#348 维度/风格颜色从 enums 动态下发（R.dimColor / R.styleColor），不写死 DIM_COLORS/STYLE_COLORS
   function renderRotation(rc) {
-    if (!rc || !rc.current_style) return '';
+    /* ★2026-10-06 P-F-6 修复：/api/live/rotation_calendar 在 F3 风格状态机产物缺失时下发
+       current_style=null / style_history=[] / style_dist={}——原实现直接 return ''，
+       整张「择时轮动日历」卡**无声消失**，违反本仓"标待定而非留空"（factors.html:180-186 同规）。 */
+    if (!rc || !rc.current_style) {
+      var ups0 = ((rc && rc.cal_upcoming) || []).map(function (u) {
+        return '<div class="rot-cal">' + R.esc(R._f(u.label)) + '（<b>' + u.days_to + ' 天后</b> · ' + (u.bonus >= 0 ? '+' : '') + u.bonus + ' 分）</div>';
+      }).join('');
+      return '<div class="v2-card" style="margin-top:14px"><h2>择时轮动日历 <span class="tag">F3 风格状态机 · 月度轮动</span></h2>' +
+        '<div class="mini" style="line-height:1.9;opacity:.85">风格状态机数据待生成 —— /api/live/rotation_calendar 未下发 current_style（缺产物时不做推断，正常由 F3 月度轮动产出）。</div>' +
+        ups0 + '</div>';
+    }
     var cur = rc.current_style;
     var cc = R.styleColor(cur);
     var hist = rc.style_history || [];
     var bars = hist.map(function (m) {
-      return '<span class="rot-cell" title="' + R._f(m.date) + ' · ' + R._f(m.dominant) + '" style="background:' + R.styleColor(m.dominant) + '"></span>';
+      return '<span class="rot-cell" title="' + R.esc(R._f(m.date)) + ' · ' + R.esc(R._f(m.dominant)) + '" style="background:' + R.styleColor(m.dominant) + '"></span>';
     }).join('');
     var dist = rc.style_dist || {};
     var distHtml = Object.keys(dist).map(function (k) {
-      return '<span class="rot-legend"><span class="rot-dot" style="background:' + R.styleColor(k) + '"></span>' + R._f(k) + ' ' + dist[k] + ' 月</span>';
+      return '<span class="rot-legend"><span class="rot-dot" style="background:' + R.styleColor(k) + '"></span>' + R.esc(R._f(k)) + ' ' + dist[k] + ' 月</span>';
     }).join('');
     var w = rc.weights[cur] || {};
-    var boostHtml = (w.boost || w.trim) ? '<div class="mini" style="margin-top:7px">当前' + R._f(cur) + '期：<b style="color:var(--green)">加权</b> ' + R._f((w.boost || []).join(' / ')) +
-      ' · <b style="color:var(--muted)">降权</b> ' + R._f((w.trim || []).join(' / ')) + '</div>' : '';
+    var boostHtml = (w.boost || w.trim) ? '<div class="mini" style="margin-top:7px">当前' + R.esc(R._f(cur)) + '期：<b style="color:var(--green)">加权</b> ' + R.esc(R._f((w.boost || []).join(' / '))) +
+      ' · <b style="color:var(--muted)">降权</b> ' + R.esc(R._f((w.trim || []).join(' / '))) + '</div>' : '';
     var up = (rc.cal_upcoming || []).map(function (u) {
-      return '<div class="rot-cal">' + R._f(u.label) + '（<b>' + u.days_to + ' 天后</b> · ' + (u.bonus >= 0 ? '+' : '') + u.bonus + ' 分）</div>';
+      return '<div class="rot-cal">' + R.esc(R._f(u.label)) + '（<b>' + u.days_to + ' 天后</b> · ' + (u.bonus >= 0 ? '+' : '') + u.bonus + ' 分）</div>';
     }).join('');
     var cm = rc.cal_month || {};
     var calTxt = (cm.bonus || cm.bonus === 0) ? 'CAL 本月 ' + (cm.bonus > 0 ? '+' + cm.bonus + ' 分' : (cm.bonus < 0 ? cm.bonus + ' 分' : '中性')) : '';
     return '<div class="v2-card" style="margin-top:14px"><h2> 择时轮动日历 <span class="tag">F3 风格状态机 · 月度轮动</span></h2>' +
       '<div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">' +
-        '<span class="rot-badge" style="background:' + cc + '">' + R._f(cur) + ' 期</span>' +
+        '<span class="rot-badge" style="background:' + cc + '">' + R.esc(R._f(cur)) + ' 期</span>' +
         '<span class="mini">近 ' + hist.length + ' 月风格轮动' + (calTxt ? ' · ' + calTxt : '') + '</span>' +
       '</div>' +
       '<div class="rot-strip">' + bars + '</div>' +
@@ -459,81 +493,149 @@
       var dims = tm.dims || {};
       var rf = tm.regime_fit || {};
 
+      /* ★2026-10-04 修（C2 静默空白）：后端在缺失时下发 missing_fields / missing_detail
+         （deck/live_api.py::_pending_fields）——外包情绪温度/宽度/拥挤产物未接入时，下面各块
+         渲染「待生成 + 修复命令」，遵循本仓既有规范（ui_v2/pages/factors.html:180-186
+         「标待定而非留空」），不再留一个看不出原因的裸 '—'。 */
+      var MISS = d.missing_fields || [];
+      var MDET = d.missing_detail || {};
+      function pend(f) { return MISS.indexOf(f) >= 0; }
+      function pendWhy(f) { var m = MDET[f] || {}; return R.esc(m.label || f) + '未接入（' + R.esc(m.hint || '外部因子池产物缺失') + '）'; }
+      /* ★2026-10-04：温度/宽度/拥挤三域已接**本地兜底**（先供应商、后 data/cache/{sentiment,breadth,crowding}/）
+         ⇒ 卡片与各块必须标注**来源与滞后**（否则用户分不清"供应商原口径"与"本仓自算兜底"），
+         故在这里统一取一次最新快照，供 KPI 卡与风格状态块共用。 */
+      var sd = d.sentiment || {};        // 市场温度快照（temp/zone/components/source/stale/lag_days）
+      var sn = d.snapshot || {};         // 市场宽度快照（width5/ind_breadth_60/divergence_60/source/stale）
+      var cd = d.crowding || {};         // 市场拥挤度快照（pctile/zone/n_crowded/source/stale）
+
       // 四维分解（彩色进度条 + note）
       var dimRows = ['政策', '宏观', '情绪', '宽度'].map(function (k) {
         var v = dims[k]; if (!v) return '';
         var s = v.score != null ? Math.max(4, Math.min(100, +v.score)) : 0;
-        return '<div class="dim-row"><div class="dim-top"><b>' + k + '</b><span>' + (v.score != null ? Math.round(+v.score) : '—') + ' 分</span></div>' +
+        return '<div class="dim-row"><div class="dim-top"><b>' + R.esc(R._f(k)) + '</b><span>' + (v.score != null ? Math.round(+v.score) : '—') + ' 分</span></div>' +
           '<div class="dim-bar"><div class="dim-fill" style="width:' + s + '%;background:' + R.dimColor(k) + '"></div></div>' +
-          '<div class="dim-note">' + R.stripEmoji(R._f(v.note)).slice(0, 120) + '</div></div>';
+          '<div class="dim-note">' + R.esc(R.stripEmoji(R._f(v.note)).slice(0, 120)) + '</div></div>';
       }).join('');
 
       // 类型适配（regime_fit.map，++/+/0/-/-- 适配度）
       var map = rf.map || {};
       var fitCls = { '++': 's2', '+': 's1', '0': 's0', '-': 's-1', '--': 's-2' };
       var fitGrid = Object.keys(map).map(function (k) {
-        return '<span class="fit ' + (fitCls[map[k]] || 's0') + '">' + R._f(k) + ' ' + map[k] + '</span>';
+        return '<span class="fit ' + (fitCls[map[k]] || 's0') + '">' + R.esc(R._f(k)) + ' ' + map[k] + '</span>';
       }).join('') || '<span class="mini" style="opacity:.6">无适配数据</span>';
 
-      // 风格状态
-      var styleHtml = '<b>' + R._f(st.style) + '</b>' +
+      // 风格状态（★2026-10-04：`style_state` 由 timing_system 读**供应商**快照派生，供应商未交付时
+      //   其 divergence_60/ind_breadth_60 恒 None ⇒ 这三行回落到接口新下发的 `d.snapshot`
+      //   （本地兜底），并把来源标注出来，避免"评分维度走 bars 兜底、显示维度却空着"的错位）
+      function _pv(a, b) { return a != null ? a : b; }
+      var _dv = _pv(st.divergence_60, sn.divergence_60);
+      var _ib = _pv(st.ind_breadth_60, sn.ind_breadth_60);
+      var _cp = _pv(st.crowding_pctile, cd.pctile);
+      var _srcTxt = sn.source && sn.source !== 'vendor' ? '本地兜底' : (sn.source ? '供应商' : '');
+      var _stTxt = sn.stale === true ? ' · ⚠滞后' + (sn.lag_days != null ? ' ' + sn.lag_days + ' 个交易日' : '') : '';
+      var styleHtml = '<b>' + R.esc(R._f(st.style)) + '</b>' +
         (st.fresh ? '<span class="lv-dot lv-ok" style="margin-left:8px"></span>快照新鲜' : '<span class="lv-dot lv-bad" style="margin-left:8px"></span>快照滞后') +
-        '<div class="mini" style="margin-top:4px">' + R._f(st.note).slice(0, 120) + '</div>' +
-        '<div class="mini" style="margin-top:4px">分化 ' + (st.divergence_60 != null ? (st.divergence_60 * 100).toFixed(1) + '%' : '—') +
-        ' · 行业宽度 ' + (st.ind_breadth_60 != null ? (st.ind_breadth_60 * 100).toFixed(1) + '%' : '—') +
-        ' · 拥挤分位 ' + (st.crowding_pctile != null ? (st.crowding_pctile * 100).toFixed(1) + '%' : '—') + '</div>';
+        '<div class="mini" style="margin-top:4px">' + R.esc(R._f(st.note).slice(0, 120)) + '</div>' +
+        '<div class="mini" style="margin-top:4px">分化 ' + (_dv != null ? (_dv * 100).toFixed(1) + '%' : '—') +
+        ' · 行业宽度 ' + (_ib != null ? (_ib * 100).toFixed(1) + '%' : '—') +
+        ' · 拥挤分位 ' + (_cp != null ? (_cp * 100).toFixed(1) + '%' : '—') +
+        (_srcTxt ? '<span style="opacity:.7"> · ' + _srcTxt + (sn.date ? ' ' + R.esc(R._f(sn.date)) : '') + R.esc(_stTxt) + '</span>' : '') + '</div>';
 
       // 日历窗口
       var cw = d.cal_win;
       var cm = d.cal_month || {};
       var calHtml = cw
-        ? '<div class="cal-now"><b>' + R._f(cw.label) + '</b>（' + R._f(cw.start) + '~' + R._f(cw.end) + '）' +
-          '<span class="mini"> ' + (cw.bonus >= 0 ? '+' : '') + cw.bonus + ' 分 · ' + R._f(cw.evidence).slice(0, 60) + ' · 剩 ' + cw.days_left + ' 天</span></div>'
+        ? '<div class="cal-now"><b>' + R.esc(R._f(cw.label)) + '</b>（' + R.esc(R._f(cw.start)) + '~' + R.esc(R._f(cw.end)) + '）' +
+          '<span class="mini"> ' + (cw.bonus >= 0 ? '+' : '') + cw.bonus + ' 分 · ' + R.esc(R._f(cw.evidence).slice(0, 60)) + ' · 剩 ' + cw.days_left + ' 天</span></div>'
         : '<div class="mini" style="opacity:.6">当前无日历窗口（正常市场）</div>';
       var calUp = '<div class="mini" style="margin-top:6px">CAL 本月 <b>' + (cm.bonus ? ((cm.bonus > 0 ? '+' : '') + cm.bonus + ' 分') : '中性') + '</b>' +
-        (d.cal_upcoming || []).map(function (u) { return ' · ' + R._f(u.label) + '（' + u.days_to + ' 天后 ' + (u.bonus >= 0 ? '+' : '') + u.bonus + '）'; }).join('') + '</div>';
+        (d.cal_upcoming || []).map(function (u) { return ' · ' + R.esc(R._f(u.label)) + '（' + u.days_to + ' 天后 ' + (u.bonus >= 0 ? '+' : '') + u.bonus + '）'; }).join('') + '</div>';
 
       // 温度构成
       var tc = d.temp_components || {};
       var tcRows = Object.keys(tc).map(function (k) {
         var v = +tc[k];
-        return '<tr><td>' + k + '</td><td class="td-num" style="color:' + (v >= 0 ? 'var(--red)' : 'var(--green)') + '">' + (v >= 0 ? '+' : '') + v.toFixed(1) + '</td></tr>';
+        return '<tr><td>' + R.esc(R._f(k)) + '</td><td class="td-num" style="color:' + (v >= 0 ? 'var(--red)' : 'var(--green)') + '">' + (v >= 0 ? '+' : '') + v.toFixed(1) + '</td></tr>';
       }).join('');
 
       // KPI 4 卡（评分/温度/宽度/拥挤度，带 spark + delta）
       var sh = d.score_hist || [], th = d.temp_hist || [], wh = d.width_hist || [], ch = d.crowd_hist || [];
-      var cd = d.crowding || {};
       function delta2(a) { return a.length >= 2 ? (a[a.length - 1] - a[a.length - 2]) : null; }
       function kpi(lb, vl, dt, series, color, num) {
         var vlHtml = num != null ? '<span class="cnt" data-val="' + num + '">' + vl + '</span>' : vl;
         return '<div class="kp"><div class="lb">' + lb + '</div><div class="vl">' + vlHtml + '</div>' + R.spark(series, color) + '<div class="dt">' + dt + '</div></div>';
       }
       function cur(a) { return a.length ? a[a.length - 1] : null; }
+      /* ★2026-10-04：width5 分档与后端 factors/policy/timing_system.py::breadth_score 的档位一致
+         （<0.35 恐慌区 / <0.5 偏冷 / <0.65 中性 / <0.7 偏热 / ≥0.7 亢奋区）。
+         原实现只判 `<0.2 ? 恐慌底部 : 正常`——阈值取自**行业宽度**口径却用在 width5 上，
+         且 0.2 这个档位在本仓实证里并不存在（H5b 的极弱档是 0.35）⇒ 长期显示误导性的"正常"。 */
+      function wZone(v) {
+        if (v == null) return '';
+        return v < 0.35 ? '恐慌区' : (v < 0.5 ? '偏冷' : (v < 0.65 ? '中性' : (v < 0.7 ? '偏热' : '亢奋区')));
+      }
+      var _wv = cur(wh);
+      // 宽度卡副标：主值分档 + 涨跌家数 + **行业宽度**（H30：比个股宽度强 2 倍的另一维）+ 来源/滞后
+      var _wNote = pend('width_hist') ? pendWhy('width_hist')
+        : R.esc(R._f(wZone(_wv))) +
+          (sn.n_up != null && sn.n_total != null ? ' · 上涨 ' + sn.n_up + '/' + sn.n_total + ' 只' : '') +
+          (sn.ind_breadth_60 != null
+            ? ' · 行业宽度 ' + (sn.ind_breadth_60 * 100).toFixed(0) + '%'
+              + (sn.n_ind_up != null && sn.n_ind != null ? '（' + sn.n_ind_up + '/' + sn.n_ind + ' 行业 60 日动量>0）' : '')
+              + (sn.ind_breadth_60 < 0.2 ? ' 恐慌底部' : (sn.ind_breadth_60 > 0.8 ? ' 高位钝化' : ''))
+            : '') +
+          (sn.source && sn.source !== 'vendor' ? ' · 本地兜底' : '') +
+          (sn.stale === true ? ' ⚠滞后' + (sn.lag_days != null ? ' ' + sn.lag_days + ' 个交易日' : '') : '');
       var kpiHtml =
         kpi('择时评分', tm.score != null ? (+tm.score).toFixed(1) + ' 分' : '—',
-            d.score_series && d.score_series.length >= 2 ? '跨日 ' + d.score_series.map(function (s) { return s.toFixed(1); }).join(' ') : R._f(tm.level), sh, '#5e6ad2',
+            d.score_series && d.score_series.length >= 2 ? '跨日 ' + d.score_series.map(function (s) { return s.toFixed(1); }).join(' ') : R.esc(R._f(tm.level)), sh, '#5e6ad2',
             tm.score != null ? (+tm.score).toFixed(1) + ' 分' : null) +
-        kpi('市场温度', cur(th) != null ? cur(th) + '/100' : '—', R._f(d.temp_zone) + '（越低越恐慌=买入区）', th, '#8b5cf6', null) +
-        kpi('行业宽度', cur(wh) != null ? (cur(wh) * 100).toFixed(0) + '%' : '—', cur(wh) != null && cur(wh) < 0.2 ? '恐慌底部' : '正常', wh, '#2d9cdb',
-            cur(wh) != null ? (cur(wh) * 100).toFixed(0) + '%' : null) +
-        kpi('市场拥挤度', cur(ch) != null ? (cur(ch) * 100).toFixed(1) + '%' : '—', R._f(cd.zone) + ' · 拥挤股 ' + (cd.n_crowded != null ? cd.n_crowded : '—') + ' 只', ch, '#f2c94c',
+        // ★2026-10-04：温度卡 —— 「待生成」判定改用 temp_hist（值来自它；原判 temp_zone 会漏），
+        //   并标注来源与滞后（与拥挤度卡同款），本地兜底时明确写「本地兜底」
+        kpi('市场温度', cur(th) != null ? cur(th) + '/100' : '待生成',
+            pend('temp_hist') ? pendWhy('temp_hist')
+              : R.esc(R._f(d.temp_zone)) + '（越低越恐慌=买入区）'
+                + (sd.source && sd.source !== 'vendor' ? ' · 本地兜底' : '')
+                + (sd.stale === true ? ' ⚠滞后' + (sd.lag_days != null ? ' ' + sd.lag_days + ' 个交易日' : '') : ''),
+            th, '#8b5cf6', null) +
+        // ★2026-10-04：宽度卡 —— 原标题「行业宽度」与主值 width5（**个股宽度**）名实不符，
+        //   改为「市场宽度」并在副标里单列行业宽度那一维（后端下发 snapshot.ind_breadth_60）
+        kpi('市场宽度', _wv != null ? (_wv * 100).toFixed(0) + '%' : '待生成',
+            _wNote, wh, '#2d9cdb',
+            _wv != null ? (_wv * 100).toFixed(0) + '%' : null) +
+        kpi('市场拥挤度', cur(ch) != null ? (cur(ch) * 100).toFixed(1) + '%' : '待生成',
+            // ★2026-10-04：标注来源与滞后（供应商 / 本地兜底 data/cache/crowding/）
+            pend('crowd_hist') ? pendWhy('crowd_hist')
+              : R.esc(R._f(cd.zone)) + ' · 拥挤股 ' + (cd.n_crowded != null ? cd.n_crowded : '—') + ' 只'
+                + (cd.source && cd.source !== 'vendor' ? ' · 本地兜底' : '')
+                + (cd.stale === true ? ' ⚠滞后' + (cd.lag_days != null ? ' ' + cd.lag_days + ' 个交易日' : '') : ''),
+            ch, '#f2c94c',
             cur(ch) != null ? (cur(ch) * 100).toFixed(1) + '%' : null);
 
       box.innerHTML =
         '<div class="v2-summary" style="margin-top:0">' +
-          '<span class="tm">择时 ' + R._f(tm.level) + ' · ' + R._f(tm.score, '—') + ' 分</span>' +
-          '<span class="mini">' + R._f(tm.reason || tm.note, '').slice(0, 70) + '</span>' +
+          '<span class="tm">择时 ' + R.esc(R._f(tm.level)) + ' · ' + R.esc(R._f(tm.score, '—')) + ' 分</span>' +
+          '<span class="mini">' + R.esc(R._f(tm.reason || tm.note, '').slice(0, 70)) + '</span>' +
+          // ★2026-10-04 修（C2）：外包产物未接入时给出全局提示条（与各块「待生成」呼应）
+          (d.pending ? '<span class="mini" style="color:var(--gold)">🕓 ' + R.esc(d.pending_note || '外部因子池产物未接入') + '</span>' : '') +
         '</div>' +
         '<div class="v2-kpi" style="margin-top:14px">' + kpiHtml + '</div>' +
         '<div class="v2-card" style="margin-top:14px"><h2> 四维分解 <span class="tag">政策40% · 宏观25% · 情绪20% · 宽度15%</span></h2>' + (dimRows || '<div class="mini">—</div>') + '</div>' +
-        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;margin-top:14px">' +
-          '<div class="v2-card" style="margin-top:0"><h2> 类型适配 <span class="tag">regime_fit 风格适配</span></h2>' + fitGrid + (rf.note ? '<div class="mini" style="margin-top:6px">' + R._f(rf.note).slice(0, 100) + '</div>' : '') + '</div>' +
-          '<div class="v2-card" style="margin-top:0"><h2> 风格状态 <span class="tag">外包快照</span></h2>' + styleHtml + '</div>' +
+        '<div class="tt-2col">' +
+          '<div class="v2-card" style="margin-top:0"><h2> 类型适配 <span class="tag">regime_fit 风格适配</span></h2>' + fitGrid + (rf.note ? '<div class="mini" style="margin-top:6px">' + R.esc(R._f(rf.note).slice(0, 100)) + '</div>' : '') + '</div>' +
+          '<div class="v2-card" style="margin-top:0"><h2> 风格状态 <span class="tag">' + (_srcTxt ? R.esc(_srcTxt) + '快照' : '外包快照') + '</span></h2>' + styleHtml + '</div>' +
         '</div>' +
-        '<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;align-items:start;margin-top:14px">' +
+        '<div class="tt-2col">' +
           '<div class="v2-card" style="margin-top:0"><h2> 日历窗口 <span class="tag">H16 节日 + H17 政策</span></h2>' + calHtml + calUp + '</div>' +
-          '<div class="v2-card" style="margin-top:0"><h2> 温度构成 <span class="tag">五指标加权 · ' + R._f(d.temp_zone) + '</span></h2><table>' +
-            (tcRows ? '<thead><tr><th>指标</th><th style="text-align:right">贡献</th></tr></thead><tbody>' + tcRows + '</tbody>' : '<tbody><tr><td class="mini">无温度构成数据</td></tr></tbody>') + '</table></div>' +
+          // ★2026-10-04：温度构成表头补来源标注 + 各指标读数（本地兜底口径下"贡献"是可审计的加权偏离点）
+          '<div class="v2-card" style="margin-top:0"><h2> 温度构成 <span class="tag">五指标加权 · ' + (pend('temp_zone') ? '待生成' : R.esc(R._f(d.temp_zone))) +
+            (sd.source && sd.source !== 'vendor' ? ' · 本地兜底' : '') + '</span></h2><table>' +
+            (tcRows ? '<thead><tr><th>指标</th><th style="text-align:right">贡献</th></tr></thead><tbody>' + tcRows + '</tbody>'
+                    : '<tbody><tr><td class="mini">' + (pend('temp_components') ? '待生成：' + pendWhy('temp_components') : '无温度构成数据') + '</td></tr></tbody>') + '</table>' +
+            (sd.formula_version ? '<div class="mini" style="margin-top:6px;opacity:.7">口径 ' + R.esc(R._f(sd.formula_version)) +
+              (sd.date ? ' · 数据日 ' + R.esc(R._f(sd.date)) : '') +
+              (sd.n_limit != null ? ' · 涨停 ' + sd.n_limit + ' 只' : '') +
+              '（贡献 = 权重 ×（指标读数 − 50），其和 = 温度 − 50）</div>' : '') + '</div>' +
         '</div>' +
         '<div class="mini" style="margin-top:14px;text-align:center;opacity:.75">择时公式与评分原因统一见 <a href="/help#timing-formula" style="color:var(--navy2)">说明页</a></div>';
       // ★#405 择时 KPI 数字 count-up（评分/宽度/拥挤度滚动，温度分数式静态）
@@ -556,28 +658,49 @@
       var stats = d.stats || {};
       // ★#428 类型统计条：中文名（otypeCN）+ 数量（原英文 key 用户看不懂）
       var statHtml = Object.keys(stats).map(function (k) {
-        return '<span class="tag-ot" style="margin-right:6px">' + R.otypeCN(k) + ' ' + stats[k] + '</span>';
+        return '<span class="tag-ot" style="margin-right:6px">' + R.esc(R.otypeCN(k)) + ' ' + stats[k] + '</span>';
       }).join('') || '—';
       // ★#428 建议置顶 + 全部展示（原 slice(0,60) 截断，449 只只显示 60）→ 可滚动容器完整展示
       // ★2026-08-14 审计修复：后端 live_opp 写 `suggested` 字段（带 ed），原读 `o.suggest` 恒 undefined
       //   → "系统建议"置顶/徽章静默失效；对齐字段名 + 补位股 score=None 显示 "—" 而非 0.0
       var sorted = opps.slice().sort(function (a, b) { return (b.suggested ? 1 : 0) - (a.suggested ? 1 : 0) || (b.score || 0) - (a.score || 0); });
-      var rows = sorted.map(function (o) {
-        var sug = o.suggested ? ' ' : '';
-        var scCls = (o.score || 0) >= 100 ? 'style="color:var(--red)"' : '';
-        return '<div class="opp-row"><span class="code">' + o.code + '</span>' +
-          '<span class="nm">' + R._f(o.name).slice(0, 6) + '</span>' +
-          '<span class="tag-ot">' + R._f(o.otype_name || R.otypeCN(o.otype)) + '</span>' +
-          '<span class="sc" ' + scCls + '>' + (o.score != null ? o.score.toFixed(1) : '—') + '</span>' +
-          '<span style="flex:1;font-size:12px;color:var(--muted)">' + (o.note || '').slice(0, 30) + '</span>' +
-          (sug ? '<b style="color:var(--gold)">建议</b>' : '') + '</div>';
-      }).join('');
-      box.innerHTML =
-        '<div class="v2-card" style="margin-top:0"><h2> 机会池 <span class="tag">' + d.n + ' 只 · ' + R._f(d.date) + ' · 类型分布</span></h2>' +
-        '<div class="mini" style="margin-bottom:8px">' + statHtml + '</div>' +
-        '<div style="max-height:560px;overflow-y:auto;border:1px solid #26262c;border-radius:8px;padding:4px 6px">' +
-        (rows || '<div class="mini">暂无机会</div>') + '</div></div>';
+      // ★2026-10-06 P-F-13（观察项 O-4 收敛 · 渐进渲染）：实测 /api/live/opp = 973 条 / 单响应 1.4 MB，
+      //   原先一次性 map 成 973 行塞进 innerHTML ⇒ 参考层单块 227,419 字符 HTML、约 6k DOM 节点。
+      //   改为先渲染前 200 行 + 「显示全部」按钮（点击后整块重渲染，行序/滚动容器的既有行为不变）。
+      //   实测（DOM 桩）：ref-opp 227,419 → 47,4xx 字符；点击按钮后回到 973 行。
+      renderOpp(box, sorted, false);
     }).catch(function (e) { box.innerHTML = ' ' + e; });
+  }
+
+  /* 机会池渲染（P-F-13）：all=false 只渲染前 OPP_CAP 行，all=true 全量。
+     meta 由闭包传入，避免把 d 挂到全局。 */
+  var OPP_CAP = 200;
+  function renderOpp(box, sorted, all) {
+    function rowHtml(o) {
+      var sug = o.suggested ? ' ' : '';
+      var scCls = (o.score || 0) >= 100 ? 'style="color:var(--red)"' : '';
+      return '<div class="opp-row"><span class="code">' + R.esc(o.code) + '</span>' +
+        '<span class="nm">' + R.esc(R._f(o.name)).slice(0, 6) + '</span>' +
+        '<span class="tag-ot">' + R.esc(R._f(o.otype_name || R.otypeCN(o.otype))) + '</span>' +
+        '<span class="sc" ' + scCls + '>' + (o.score != null ? o.score.toFixed(1) : '—') + '</span>' +
+        '<span style="flex:1;font-size:12px;color:var(--muted)">' + R.esc(o.note || '').slice(0, 30) + '</span>' +
+        (sug ? '<b style="color:var(--gold)">建议</b>' : '') + '</div>';
+    }
+    renderOpp._meta = renderOpp._meta || {};
+    var meta = renderOpp._meta[box.id] || {};
+    var shown = all ? sorted : sorted.slice(0, OPP_CAP);
+    var rows = shown.map(rowHtml).join('');
+    var more = (!all && sorted.length > OPP_CAP)
+      ? '<div style="padding:8px 0 2px;text-align:center"><button type="button" id="opp-more" class="v2-btn" ' +
+        'style="cursor:pointer">显示全部（已显示 ' + OPP_CAP + ' / 共 ' + sorted.length + ' 只）</button></div>'
+      : '';
+    box.innerHTML =
+      '<div class="v2-card" style="margin-top:0"><h2> 机会池 <span class="tag">' + (meta.n != null ? meta.n : sorted.length) + ' 只 · ' + R.esc(R._f(meta.date)) + ' · 类型分布</span></h2>' +
+      '<div class="mini" style="margin-bottom:8px">' + (meta.stats || '—') + '</div>' +
+      '<div style="max-height:560px;overflow-y:auto;border:1px solid #26262c;border-radius:8px;padding:4px 6px">' +
+      (rows || '<div class="mini">暂无机会</div>') + '</div>' + more + '</div>';
+    var mb = box.querySelector ? box.querySelector('#opp-more') : null;
+    if (mb && mb.addEventListener) mb.addEventListener('click', function () { renderOpp(box, sorted, true); });
   }
 
   /* ── Tab 2：Pitch 长线（pitch_v2）── */
@@ -600,7 +723,7 @@
       p.forEach(function (x) { var ot = x.otype_name || x.otype; if (ot) tc[ot] = (tc[ot] || 0) + 1; });
       var typeTxt = Object.keys(tc).sort(function (a, b) { return tc[b] - tc[a]; }).slice(0, 3).map(function (ot) { return R.otypeCN(ot); }).join(' / ');
       // ★2026-08-14 明日开盘买入清单（低频 T+1：收盘出 pitch → 次日开盘执行）
-      var buyList = p.slice(0, 30).map(function (o) { return '<span style="display:inline-block;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:6px;padding:1px 7px;margin:2px;font-size:11px;color:#5e6ad2">' + R._f(o.code) + ' ' + R._f(o.name || '').slice(0, 4) + '</span>'; }).join('');
+      var buyList = p.slice(0, 30).map(function (o) { return '<span style="display:inline-block;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:6px;padding:1px 7px;margin:2px;font-size:11px;color:#5e6ad2">' + R.esc(R._f(o.code)) + ' ' + R.esc(R._f(o.name)).slice(0, 4) + '</span>'; }).join('');
       box.innerHTML = '<div class="v2-card" style="margin-top:0"><h2> Pitch 长线 <span class="tag">' + p.length + ' 只' + (typeTxt ? ' · ' + typeTxt : '') + (d.date ? ' · 数据日 ' + d.date : '') + ' · 带止损/胜率/回测证据</span></h2>' +
         '<div class="mini" style="margin-bottom:6px;color:#5e6ad2"><b>⏰ 明日开盘买入清单（T+1）</b></div>' + (buyList || '<div class="mini">暂无</div>') +
         '<div class="pv-grid" style="margin-top:8px">' + (cards || '<div class="mini">暂无</div>') + '</div></div>';
@@ -616,7 +739,7 @@
       es.forEach(function (x) { var ot = x.otype_name || x.otype; if (ot) tc[ot] = (tc[ot] || 0) + 1; });
       var typeTxt = Object.keys(tc).sort(function (a, b) { return tc[b] - tc[a]; }).slice(0, 3).map(function (ot) { return R.otypeCN(ot); }).join(' / ');
       // ★2026-08-14 明日开盘买入清单（短线同样 T+1：收盘出信号 → 次日开盘执行）
-      var buyList = es.slice(0, 30).map(function (o) { return '<span style="display:inline-block;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:6px;padding:1px 7px;margin:2px;font-size:11px;color:#5e6ad2">' + R._f(o.code) + ' ' + R._f(o.name || '').slice(0, 4) + '</span>'; }).join('');
+      var buyList = es.slice(0, 30).map(function (o) { return '<span style="display:inline-block;background:rgba(94,106,210,.14);border:1px solid rgba(94,106,210,.25);border-radius:6px;padding:1px 7px;margin:2px;font-size:11px;color:#5e6ad2">' + R.esc(R._f(o.code)) + ' ' + R.esc(R._f(o.name)).slice(0, 4) + '</span>'; }).join('');
       // ★2026-08-14 短线实证（通道级通用证据，只显示一次在底部，不逐卡重复）
       var techBadges = [];
       es.forEach(function (o) {
@@ -628,8 +751,8 @@
         ? '<div style="margin-top:12px;padding:8px 12px;background:rgba(242,201,76,.12);border:1px solid rgba(242,201,76,.25);border-radius:10px;font-size:11px;line-height:2;color:#f2c94c">' +
           '<b>短线实证（通道级通用证据 · 风险提示）：</b>' +
           techBadges.map(function (b) {
-            return '<div><b style="color:#f2c94c">' + R._f(b.name) + '</b> ' + R._f(b.value) +
-              (b.note ? ' <span style="color:#f2c94c;opacity:.8">(' + R._f(b.note) + ')</span>' : '') + '</div>';
+            return '<div><b style="color:#f2c94c">' + R.esc(R._f(b.name)) + '</b> ' + R.esc(R._f(b.value)) +
+              (b.note ? ' <span style="color:#f2c94c;opacity:.8">(' + R.esc(R._f(b.note)) + ')</span>' : '') + '</div>';
           }).join('') + '</div>'
         : '';
       box.innerHTML = '<div class="v2-card" style="margin-top:0"><h2> Pitch 短线 <span class="tag">' + es.length + ' 只' + (typeTxt ? ' · ' + typeTxt : '') + ' · 带止损/置信度</span></h2>' +
@@ -646,8 +769,13 @@
     LW.api.get('/api/live/forward').then(function (d) {
       var es = (d.entries || []).filter(function (e) { return e.pool_type === 'machine_top01'; });
       if (!es.length) {
+        // ★2026-09-14：区分"外部因子池未接入"与"已接入但暂无命中"
+        var ep = d.ext_pool || {};
+        var why = !ep.present
+          ? (ep.hint || '外部因子池未接入（data/factorpool/）：接入后 ext_hits 共识自动入池')
+          : '机器池为空：外部因子池已接入，但当前无 ext_hits 共识 top0.1% 命中（产出后自动入池）';
         box.innerHTML = '<div class="v2-card" style="margin-top:0"><h2> 机器强因子池 <span class="tag">ext_hits 共识 top0.1%</span></h2>' +
-          '<div class="mini" style="opacity:.6">机器池为空（外包 ext_hits 共识未入池）</div></div>';
+          '<div class="mini" style="opacity:.7">' + R.esc(R._f(why)) + '</div></div>';
         return;
       }
       var cards = es.map(function (o) {
@@ -669,14 +797,14 @@
         var q1 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">①</span>价值创造杠杆</div>' +
           '<div class="pv-mech">' + mechTxt + '</div></div>';
         var q2 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">②</span>实盘验证</div>' +
-          '<div class="pv-meta" style="margin:0"><span>T+1 ' + t1h + '</span><span>入池价 ' + R._f(o.entry_close) + '</span></div>' +
-          '<div class="pv-scenario-note">T+5/20/60 待到期 · 入池 ' + R._f(o.entry_date) + '</div></div>';
+          '<div class="pv-meta" style="margin:0"><span>T+1 ' + t1h + '</span><span>入池价 ' + R.esc(R._f(o.entry_close)) + '</span></div>' +
+          '<div class="pv-scenario-note">T+5/20/60 待到期 · 入池 ' + R.esc(R._f(o.entry_date)) + '</div></div>';
         var q3 = '<div class="pv-q"><div class="pv-q-t"><span class="pv-q-n">③</span>止损方案</div>' +
           '<div class="pv-hedge"><b>硬止损</b> ' + sl + ' · ' + (isShort ? '移动止损' : '时间止损') + ' ' + tw + ' · ' + (isShort ? 'ATR止损' : '最大回撤') + ' ' + dd + '</div></div>';
         var badgeCls = isShort ? 'pv-ot-tech_sentiment' : 'pv-ot-pv_consensus';
         var badgeTxt = isShort ? '短线情绪' : '机器池 top0.1%';
         return '<div class="pv-card anim-hover-lift">' +
-          '<div class="pv-head"><span class="pv-code">' + R._f(o.code) + '</span><span class="pv-nm">' + R._f(nm) + '</span>' +
+          '<div class="pv-head"><span class="pv-code code-link" data-code="' + R.esc(R._f(o.code)) + '" title="点击查看K线/加入自选股">' + R.esc(R._f(o.code)) + '</span><span class="pv-nm code-link" data-code="' + R.esc(R._f(o.code)) + '">' + R.esc(R._f(nm)) + '</span>' +
             '<span class="pv-score" style="color:var(--navy)">' + (o.score != null ? (+o.score).toFixed(1) : '—') + '</span></div>' +
           '<div class="pv-badges"><span class="pv-badge ' + badgeCls + '">' + badgeTxt + '</span>' +
             '<span class="pv-badge pv-strong">已自动入远期池</span>' +
@@ -697,22 +825,25 @@
         return;
       }
       var topRows = (d.top || []).slice(0, 15).map(function (r) {
-        return '<div class="opp-row"><span class="code">' + r.code + '</span>' +
-          '<span class="nm">' + R._f(r.name).slice(0, 6) + '</span>' +
+        return '<div class="opp-row"><span class="code">' + R.esc(r.code) + '</span>' +
+          '<span class="nm">' + R.esc(R._f(r.name).slice(0, 6)) + '</span>' +
           '<span style="font-weight:600;color:' + (r.hot ? 'var(--red)' : 'var(--navy2)') + '">' + r.strength + '</span>' +
           '<span style="font-size:12px;color:var(--muted)">高开' + (r.gap * 100).toFixed(2) + '% · 量比' + r.v30_ratio.toFixed(2) + '</span>' +
           (r.hot ? '<b style="color:var(--red)">过热</b>' : '') +
           (r.in_pool ? '<span class="tag-ot">机会池</span>' : '') + '</div>';
       }).join('');
       var hotRows = (d.hot_in_pool || []).map(function (r) {
-        return '<div class="opp-row"><span class="code">' + r.code + '</span><span class="nm">' + R._f(r.name).slice(0, 6) + '</span>' +
+        return '<div class="opp-row"><span class="code">' + R.esc(r.code) + '</span><span class="nm">' + R.esc(R._f(r.name).slice(0, 6)) + '</span>' +
           '<span style="color:var(--red);font-weight:600">strength ' + r.strength + '</span>' +
           '<span class="mini">竞价过热 → 机会池已减分回避</span></div>';
       }).join('');
       box.innerHTML = '<div class="v2-card" style="margin-top:0"><h2> 竞价因子 <span class="tag">' + d.date + ' · ' + d.n + ' 只 · 过热 ' + d.n_hot + ' 只</span></h2>' +
         '<div class="mini" style="margin-bottom:8px">竞价强度 = 高开幅度 + 竞价量比 + 首5分钟量比；strength≥6 = 高开放量过热 → 机会池减分防追高（T-3 实证 1 日短效 / 5-20 日反转）</div>' +
         '<div class="mini" style="font-weight:600;margin:8px 0 4px;color:#d4d4d8">竞价强度 Top 15</div>' + (topRows || '<div class="mini">暂无</div>') +
-        '<div class="mini" style="font-weight:600;margin:12px 0 4px;color:#d4d4d8">机会池内过热股（回避）</div>' + (hotRows || '<div class="mini">无过热股</div>') + '</div>';
+        '<div class="mini" style="font-weight:600;margin:12px 0 4px;color:#d4d4d8">机会池内过热股（回避） <span style="font-weight:400;color:var(--muted)">共 ' + (d.hot_in_pool || []).length + ' 只 · 框内可滚动</span></div>' +
+        // ★2026-10-06 P-F-8：hot_in_pool 实测 184 行，原先直接平铺到页面底部（卡片无滚动容器），
+        // 整页被撑出数千像素。加 max-height 滚动框（与 L675 机会池同款），并标出总只数。
+        '<div style="max-height:300px;overflow-y:auto;border:1px solid #26262c;border-radius:8px;padding:4px 6px">' + (hotRows || '<div class="mini">无过热股</div>') + '</div>' + '</div>';
     }).catch(function (e) { box.innerHTML = ' ' + e; });
   }
 
@@ -741,11 +872,11 @@
       var items = (d.items) || [];
       var chips = items.map(function (x) {
         return '<span style="display:inline-flex;align-items:center;gap:5px;background:#131316;border:1px solid #2a2a30;border-radius:8px;padding:4px 9px;margin:2px 3px 2px 0;font-size:12px">' +
-          '<b style="color:var(--navy)">' + x.code + '</b> ' + R._f(x.name || '').slice(0, 6) + '</span>';
+          '<b style="color:var(--navy)">' + R.esc(x.code) + '</b> ' + R.esc(R._f(x.name || '').slice(0, 6)) + '</span>';
       }).join('');
       var cov = d.coverage_pct != null ? d.coverage_pct + '%' : '—';
       box.innerHTML = '<div class="v2-card" style="margin-top:0;border-left:3px solid var(--green)">' +
-        '<h2> turn_low 防守主力参考 <span class="tag">40日调仓 top20 · T+1 · 无止损无择时 · 数据 ' + R._f(d.date, '—') + '（turn 覆盖 ' + cov + '）</span></h2>' +
+        '<h2> turn_low 防守主力参考 <span class="tag">40日调仓 top20 · T+1 · 无止损无择时 · 数据 ' + R.esc(R._f(d.date, '—')) + '（turn 覆盖 ' + cov + '）</span></h2>' +
         '<div class="mini" style="margin-bottom:8px;color:#a1a1aa;line-height:1.8">' +
           '<b style="color:#4ade80">主力组合候选</b>（实证 +15.9%/-8.7%/1.11 · 2019+）：' +
           'pitch 高分集中持仓 = -41~-60% 回撤（雷达非引擎）→ 主力建议走 turn_low 分散，pitch 高分只做卫星仓。<br>' +
@@ -760,10 +891,10 @@
       var list = Array.isArray(d) ? d : ((d && d.decisions) || []);
       var rows = list.slice(0, 40).map(function (r) {
         var act = r.action === 'buy' ? '<span class="st-done st-buy">买入</span>' : (r.action === 'drop' ? '<span class="st-done st-drop">放弃</span>' : '');
-        return '<div class="opp-row"><span class="code">' + R._f(r.code) + '</span>' + act +
-          '<span class="nm">' + R._f(r.date) + '</span>' +
-          '<span class="mini" style="flex:1">' + R._f(r.note, '').slice(0, 30) + '</span>' +
-          (r.env_level ? '<span class="mini" style="color:#a1a1aa">环境 ' + R._f(r.env_level) + ' ' + R._f(r.env_score, '') + '</span>' : '') + '</div>';
+        return '<div class="opp-row"><span class="code">' + R.esc(R._f(r.code)) + '</span>' + act +
+          '<span class="nm">' + R.esc(R._f(r.date)) + '</span>' +
+          '<span class="mini" style="flex:1">' + R.esc(R._f(r.note, '').slice(0, 30)) + '</span>' +
+          (r.env_level ? '<span class="mini" style="color:#a1a1aa">环境 ' + R.esc(R._f(r.env_level)) + ' ' + R.esc(R._f(r.env_score, '')) + '</span>' : '') + '</div>';
       }).join('');
       box.innerHTML = '<div class="v2-card" style="margin-top:0"><h2> 决策记录 <span class="tag">' + list.length + ' 条 · 环境留痕 · 复盘参考</span></h2>' +
         '<div style="max-height:560px;overflow-y:auto;border:1px solid #26262c;border-radius:8px;padding:4px 6px">' +
@@ -801,6 +932,10 @@
      ｜ 参考（L1 因子参考/机会池/机器池/竞价）｜ 历史（决策记录）
      ★板块研究不再占 Tab：入口在「参考 · L1」头部（圈方向 · 板块研究台），主观量化已并入长线 pitch 流 */
   var tabsApi = LW.tabs.init('tabs-demo', [
+    /* ★2026-10-06 P-F-1 修复（HIGH）：loadTiming（L0 仓位总闸：四维分解/类型适配/风格状态/
+       日历窗口/温度构成/轮动日历）自 v1.0.8 引入起**从未注册进本数组** ⇒ 整块为死代码、
+       页面不可达，而页面副标题一直写着「L0 择时」。按上面分层注释的顺序补回首项（默认激活）。 */
+    { id: 'timing', label: '择时', load: loadTiming },
     { id: 'long', label: 'Pitch 长线', load: loadPitchLong },
     { id: 'short', label: 'Pitch 短线', load: loadPitchShort },
     { id: 'etf', label: 'ETF 映射', load: loadEtfMap },
@@ -809,6 +944,11 @@
   ]);
   // #290 审批事件委托（buy/drop/undo 点击  LW.decide.approve）
   LW.decide.bind(document.getElementById('tabs-demo'));
+  // ★2026-12-01 深链 /pitch#long 直接打开长线卡片（测试/直达）
+  try {
+    var _ph = String(location.hash || '').replace(/^#/, '');
+    if (_ph && tabsApi.activate) tabsApi.activate(_ph);
+  } catch (e) {}
   // ★P0-1 顶部指令卡审批按钮同样走事件委托（与卡片同源联动）
   LW.decide.bind(document.getElementById('buy-order-box'));
   // V7d 审批后即时刷新：buy/drop/undo 后重载当前 Tab（卡片状态即时更新）
