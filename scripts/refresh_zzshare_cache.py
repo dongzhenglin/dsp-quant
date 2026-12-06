@@ -59,7 +59,7 @@ def run_probe() -> bool:
     t0 = time.time()
     try:
         from data import zzshare_source as ZZ  # noqa: PLC0415
-        out = ZZ.probe(save=True)
+        out = ZZ.probe(save=True, use_cache=False)   # 探活绕缓存：量真实网络
         ok = sum(1 for r in out.get("results") or [] if r.get("ok"))
         n = len(out.get("results") or [])
         _log(f"probe  完成 {ok}/{n} 正常，{time.time()-t0:.1f}s，文件 {_mtime(STATS)}")
@@ -93,14 +93,32 @@ def main(argv=None) -> int:
         if not a.quiet:
             print(s)
 
+    # ★2026-12-06：配额前置。匿名档 80 次/小时，bench(~13)+probe(~17) 需 ~30 次；
+    #   不足就**主动跳过**并保留旧快照，而不是跑出一堆失败再覆盖好数据。
+    need = 35
+    try:
+        from data import zzshare_source as _ZZ  # noqa: PLC0415
+        q = _ZZ.quota_status()
+        if q.get("limited") and (q.get("remaining") or 0) < need:
+            msg = (f"配额不足（剩余 {q.get('remaining')}/{q.get('limit')}，需要 ≥{need}，"
+                   f"{q.get('reset_in_s')}s 后重置）→ 本轮跳过，保留上次快照")
+            _log(msg)
+            if not a.quiet:
+                print("· " + msg)
+            return 0
+    except Exception as exc:                              # noqa: BLE001
+        _log(f"配额检查失败（继续执行）：{type(exc).__name__}: {str(exc)[:100]}")
+
     _log("=== refresh 开始 ===")
     ok = True
-    if a.only in ("", "probe"):
-        say("· 探活 68 接口…")
-        ok &= run_probe()
+    # ★顺序：先 bench 再 probe。两者都已绕 zzshare 缓存，但仍按"重活在前"排，
+    #   避免任何形式的互相污染。
     if a.only in ("", "bench"):
         say("· 跑多源效率基准…")
         ok &= run_bench(a.timeout)
+    if a.only in ("", "probe"):
+        say("· 探活 68 接口…")
+        ok &= run_probe()
     _log(f"=== refresh 结束 ok={ok} ===")
 
     if not a.quiet:

@@ -1489,16 +1489,22 @@ PROBE_ARGS: Dict[str, Dict[str, Any]] = {
 }
 
 
-def probe(caps_: Optional[Iterable[str]] = None, save: bool = True) -> Dict[str, Any]:
-    """逐能力探活并计时（每个能力只用其默认接口的最小参数）。"""
+def probe(caps_: Optional[Iterable[str]] = None, save: bool = True,
+          use_cache: bool = True) -> Dict[str, Any]:
+    """逐能力探活并计时（每个能力只用其默认接口的最小参数）。
+
+    use_cache=False 时用独立无缓存客户端 —— 探活要反映**网络真实状态与延迟**；
+    用缓存会把"磁盘命中"当成"接口很快"，数据页的"最近耗时"就失真。
+    """
     want = list(caps_ or CAPS.keys())
+    _client = api() if use_cache else ZzApi(use_cache=False)
     results: List[Dict[str, Any]] = []
     for cap in want:
         args = dict(PROBE_ARGS.get(cap) or {})
         ep = args.pop("endpoint", None) or (CAPS[cap][0] if cap in CAPS else "")
         t0 = time.time()
         try:
-            df = api().frame(ep, **args)
+            df = _client.frame(ep, **args)
             sec = time.time() - t0
             results.append({"cap": cap, "endpoint": ep, "ok": True,
                             "seconds": round(sec, 3), "rows": int(len(df))})
@@ -1507,12 +1513,25 @@ def probe(caps_: Optional[Iterable[str]] = None, save: bool = True) -> Dict[str,
                             "seconds": round(time.time() - t0, 3),
                             "error": f"{type(exc).__name__}: {str(exc)[:160]}",
                             "needs_token": "sdk-key" in str(exc).lower() or "鉴权" in str(exc)})
-    payload = {"ok": True, "source": "zzshare", "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-               "token_present": token() != "anonymous", "results": results}
+    n_ok = sum(1 for r in results if r.get("ok"))
+    payload = {"ok": True, "source": "zzshare",
+               "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+               "token_present": token() != "anonymous",
+               "n_ok": n_ok, "n_total": len(results), "results": results}
     if save:
         try:
             STATS_PATH.parent.mkdir(parents=True, exist_ok=True)
-            STATS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+            # ★2026-12-06：**全失败不覆盖旧快照**。配额耗尽/整源冷却时 probe 会 0/N，
+            #   若照旧覆盖，数据页所有能力卡立刻变"失败"——把一次环境抖动固化成页面事实。
+            #   改为写 .degraded.json 留证，并保留上一份较好快照。
+            if n_ok == 0 and results:
+                degraded = STATS_PATH.with_suffix(".degraded.json")
+                payload["degraded"] = "全部失败，未覆盖主快照（保留上次较好结果）"
+                degraded.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
+                                    encoding="utf-8")
+            else:
+                STATS_PATH.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
+                                      encoding="utf-8")
         except Exception:                                 # noqa: BLE001
             pass
     return payload

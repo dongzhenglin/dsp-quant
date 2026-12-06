@@ -76,6 +76,21 @@ PROBE_TIMEOUT = 40.0       # 单候选硬超时（秒）
 # ════════════════════════════════════════════════════════════════════════
 # 每个候选：source_id / software（上游软件名）/ family（归属族）/ fn(ctx)->行数
 # ctx 提供 code / ts_code / date / days / limit，避免每个 lambda 各自拼参。
+_ZZ_CLIENT: Dict[str, Any] = {}
+
+
+def _zz_client():
+    """基准专用的 zzshare 客户端：**禁用响应缓存**。
+
+    ★2026-12-06 修（方法论）：基准要回答"这条网络通道多快"。若命中 zzshare 自己的
+      响应缓存，测到的是磁盘读取（0.002s）而不是网络（0.1~2s），会把 zzshare 误判成最快源，
+      进而误导自动切换。故基准一律用 use_cache=False 的独立客户端。
+    """
+    if "c" not in _ZZ_CLIENT:
+        from data import zzshare_source as ZZ  # noqa: PLC0415
+        _ZZ_CLIENT["c"] = ZZ.ZzApi(use_cache=False)
+    return _ZZ_CLIENT["c"]
+
 def _catalog() -> List[Dict[str, Any]]:
     """构建候选表。全部惰性 import —— 任何一个桥接器坏了都不该让整张表崩掉。"""
     C: List[Dict[str, Any]] = []
@@ -117,7 +132,7 @@ def _catalog() -> List[Dict[str, Any]]:
                   "limit_review": "uplimit_hot", "lhb": "lhb_list",
                   "sector": "plates_rank", "hot": "ths_hot_top",
                   "finance": "finance_valuation", "trend": "trend_minute"}[cap]
-            df = ZZ.api().frame(ep, **kw)
+            df = _zz_client().frame(ep, **kw)
             return int(len(df))
         return fn
 
@@ -581,7 +596,16 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
     if save:
         try:
             OUT.parent.mkdir(parents=True, exist_ok=True)
-            OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1), encoding="utf-8")
+            # ★同上：一次"零可用候选"的跑批不该覆盖上一份有意义的基准。
+            n_usable = sum(1 for r in rows for c in r["candidates"] if c.get("ok"))
+            if n_usable == 0 and rows:
+                degraded = OUT.with_suffix(".degraded.json")
+                payload["degraded"] = "零可用候选，未覆盖主基准（保留上次结果）"
+                degraded.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
+                                    encoding="utf-8")
+            else:
+                OUT.write_text(json.dumps(payload, ensure_ascii=False, indent=1),
+                               encoding="utf-8")
         except Exception as exc:                          # noqa: BLE001
             payload["save_error"] = str(exc)
     return payload
