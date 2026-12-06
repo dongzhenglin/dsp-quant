@@ -41,6 +41,10 @@ def has_template(p):
 NOT_CONFIG = {
     "config/factor_pool_curated.json": "由 factor_health_check.py --apply 落盘的**产物**（非手写配置）",
     "config/factor_retire_rollback_20260915_212244.json": "一次性**回滚快照**（ts/reason 头）",
+    # ★2026-12-06（quantlab 轮补登）：两份都是**脚本自动生成**的产物，手改会被下次生成覆盖，
+    #   给它们配 `.example` 反而误导用户去编辑 ⇒ 按「非配置」登记。
+    "config/factor_rules.yaml": "由 data/factor_audit.py **自动生成**（首行注释即写明「自动生成」）",
+    "config/tasks_auto.yaml": "由 data/autofill.py gen_tasks **自动生成**的计划任务草案（需管理员并入 tasks.yaml）",
 }
 
 print("== R66 组：config 模板覆盖 ==")

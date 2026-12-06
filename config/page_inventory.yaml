@@ -200,6 +200,16 @@ live_pages:
     route: /subj_quant
     aliases: [/subj_quant.html]
     kind: v2
+  # ★2026-12-06：并发会话新增的两页（EM / 通达信桥接）补登记 —— 否则 C1「未登记页面路由」报红。
+  #   两页文件均在 ui_v2/pages/ 下（9.2KB / 9.4KB），由 /api/live/* 驱动。
+  - page: em
+    route: /em
+    aliases: [/em.html]
+    kind: v2
+  - page: tdx
+    route: /tdx
+    aliases: [/tdx.html]
+    kind: v2
 
   # ── 旧 URL 的**活页**（LW.api 驱动、随数据更新；只是 URL 名还叫 dashboard_*）──
   #   ★R9 曾把它们误标为「冻结」（理由「基名文件不存在」）—— 实际服务的是另一个文件且是活页。

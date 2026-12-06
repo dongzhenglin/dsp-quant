@@ -59,6 +59,7 @@ Select-String -Path (Get-ChildItem -Recurse -Include *.py,*.js,*.html -File).Ful
 | `ext_gitcn_factors.yaml` | ext_gitcn_factors.yaml.example | 外部策略/因子导入目录（来源：gitcn.org 收录项目 → 券商金工研报复现库） |
 | `factor_agenda.yaml` | factor_agenda.yaml.example | 因子研究议程（directions / hypothesis / quota）★R712 |
 | `factor_factory.yaml` | factor_factory.yaml.example | 因子工厂配置（AlphaGPT 蒸馏版）—— 词表 / 搜索 / 硬门槛 |
+| `factor_rules.yaml` | **缺失** | 因子规则（data/factor_audit.py 自动生成） |
 | `gap_audit.example.yaml` | **缺失** | 缺口清单的「补下载」通道（R707） |
 | `gap_audit.yaml` | gap_audit.yaml.example | 缺口清单的「补下载」通道（R707） |
 | `lake_factors.yaml` | lake_factors.yaml.example | lake 因子注册表（★2026-09-17 生成，请勿手改数值字段） |
@@ -74,7 +75,9 @@ Select-String -Path (Get-ChildItem -Recurse -Include *.py,*.js,*.html -File).Ful
 | `selection_protocol.yaml` | selection_protocol.yaml.example | 选股协议 2.0（DSH-Select 2.0）—— 通道预算 / Regime 政策 / 持有缓冲 / 硬排除 |
 | `skill_taxonomy.yaml` | skill_taxonomy.yaml.example | 技能与 Agent 生态目录（taxonomy）—— ★R711 参照 github.com/quantskills/quantskil |
 | `sql_console.yaml` | sql_console.yaml.example | 「数据」页 SQL 查询控制台（库/表范围与限额）—— ★R697 新增 2026-11-27 |
+| `strategies_dsl.yaml` | strategies_dsl.yaml.example | （无内联说明） |
 | `task_console.yaml` | task_console.yaml.example | config/task_console.yaml — 「任务」页（数据页 Tab，位于「数据湖概览」之后）的数据通道 |
 | `tasks.yaml` | tasks.yaml.example | 日常任务清单（唯一真源 ★2026-09-13；★2026-09-17 补：A股数据补全任务） |
+| `tasks_auto.yaml` | **缺失** | 自动生成（data/autofill.py gen_tasks）· 数据下载类任务 |
 | `ui_menu.yaml` | ui_menu.yaml.example | 侧边栏菜单 · 唯一真源 |
 | `ui_run_cmds.yaml` | ui_run_cmds.yaml.example | 前端「怎么跑一轮 / 怎么复算」命令矩阵（★2026-10-06 新增） |

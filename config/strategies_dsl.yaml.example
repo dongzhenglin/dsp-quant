@@ -1,0 +1,9 @@
+# 策略 DSL 模板（tools/strategy_builder.py 生成/维护；复制为 strategies_dsl.yaml 后按需修改）
+# 语法：entry/exit 为白名单表达式（AST 校验），top_n 为持仓数；版本号固定 1。
+version: 1
+strategies:
+- id: vol_breakout
+  name: 放量突破
+  entry: pct > 3 and vol_ratio5 > 1.8 and close >= new_high60 * 0.99
+  exit: close < ma20
+  top_n: 10
