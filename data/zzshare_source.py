@@ -102,6 +102,7 @@ UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
 TOKEN_ONLY_PATHS = (
     "v3/market/kline/realtime",       # rt_k（官方 20 次/分钟，匿名 1 次/分钟且随即 429）
     "v3/market/trend/",               # trend_minute / trend_minute_date
+    "v3/ai-report/",                  # ai_report_list / ai_report_detail（匿名必拒）
 )
 
 

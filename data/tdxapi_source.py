@@ -315,6 +315,54 @@ def _limit(v: Any) -> int:
 
 # ---------------------------------------------------------------- 取数
 
+# ── 未来交易日兜底（★2026-12-06）──────────────────────────────────────────────
+# 上游预编译二进制的 workday.db 只到 2026-09-30，之后一律 next=[]。
+# 这里用 zzshare 的 trade_days（真实交易日，含未来，12h 缓存）补上，
+# 让 `workday_next()` 与 `workday_is()` 在 DB 视野之外仍然有正确答案。
+_CAL_CACHE: Dict[str, Any] = {"at": 0.0, "days": []}
+_CAL_TTL = 6 * 3600.0
+# ★2026-12-06：兜底日历必须落盘。它依赖 zzshare，而 zzshare 有匿名配额；
+#   实测配额打满时 trade_days 失败 → 兜底也空 → calendar 又变成不可用。落盘后一次成功可撑 7 天。
+_CAL_FILE = Path(__file__).resolve().parent / "cache" / "tdxapi_trade_days.json"
+_CAL_FILE_TTL = 7 * 24 * 3600.0
+
+
+def _calendar_days(start: str, end: str) -> List[str]:
+    """[start, end] 区间内的真实交易日（ISO 字符串）。失败一律返回 []（不猜）。"""
+    import time as _time
+    now = _time.time()
+    key = f"{start}~{end}"
+    if _CAL_CACHE.get("key") == key and now - float(_CAL_CACHE.get("at") or 0) < _CAL_TTL:
+        return list(_CAL_CACHE.get("days") or [])
+    try:
+        from data import zzshare_source as _ZZ          # 延迟导入：不用 zzshare 时零负担
+        df = _ZZ.api().frame("trade_days", day_start=start, day_end=end)
+        col = df.columns[0]
+        days = sorted({str(v)[:10] for v in df[col].tolist() if str(v).strip()})
+    except Exception:                                     # noqa: BLE001 —— 契约：不抛
+        days = []
+    if days:
+        _CAL_CACHE.update({"key": key, "at": now, "days": days})
+        try:                                              # 落盘（7 天有效）
+            import json as _json
+            _CAL_FILE.parent.mkdir(parents=True, exist_ok=True)
+            _CAL_FILE.write_text(_json.dumps({"at": now, "days": days}), encoding="utf-8")
+        except Exception:                                 # noqa: BLE001
+            pass
+        return days
+    try:                                                  # 取不到 → 用落盘缓存兜住
+        import json as _json
+        blob = _json.loads(_CAL_FILE.read_text(encoding="utf-8"))
+        if now - float(blob.get("at") or 0) < _CAL_FILE_TTL:
+            cached = [d for d in (blob.get("days") or []) if start <= d <= end]
+            if cached:
+                _CAL_CACHE.update({"key": key, "at": now, "days": cached})
+                return cached
+    except Exception:                                     # noqa: BLE001
+        pass
+    _CAL_CACHE.update({"key": key, "at": now, "days": []})
+    return []
+
 def kline(code: str, period: str = "day", limit: int = 0, index: bool = False) -> Optional[pd.DataFrame]:
     """K 线 → DataFrame(datetime, open, high, low, close, vol, amount)；不可用/无数据 → None
 
@@ -453,16 +501,34 @@ def quote5(code: str) -> Optional[Dict[str, Any]]:
         return None
 
 
+
+def _is_from_calendar(date: str) -> Optional[bool]:
+    """用真实日历回答"这天是否交易日"；查不到 → None（不猜）。"""
+    try:
+        import datetime as _dt
+        d = str(date).replace("-", "")[:8]
+        if len(d) != 8:
+            return None
+        day = _dt.date(int(d[:4]), int(d[4:6]), int(d[6:8]))
+        lo = (day - _dt.timedelta(days=5)).isoformat()
+        hi = (day + _dt.timedelta(days=5)).isoformat()
+        days = _calendar_days(lo, hi)
+        if not days:
+            return None
+        return day.isoformat() in days
+    except Exception:                                     # noqa: BLE001
+        return None
+
+
 def workday_next(date: Optional[str] = None, count: int = 5) -> List[str]:
     """`/api/workday` 的 next（未来交易日 ISO 列表）；取不到 → []
 
     ★★2026-10-03 真服务实测（预编译 web/server.exe）：**这个功能拿不到数据** ——
       对未落入 `workday.db` 的日期（2026-10-09 / 10-12 / 11-02 / 2027-01-04）上游一律返回
       `is_workday=false` 且 `next=[]`（只有"前方窗口落在 DB 内"的查询，如 2026-01-04，才有 next）。
-      ⇒ 上游二进制只认 DB 里已有的历史交易日，主分支源码里那套"硬编码 2025/2026 节假日表 +
-      其余工作日视为交易日"的兜底**没生效**。所以本函数目前恒返回 []，
-      **不要**拿它当"下一个交易日"用（DSHQuant 的 `sector.db::trading_calendar` 判不了未来，
-      但至少不会给出错的答案；这里保持"拿不到就空"）。
+      ⇒ 上游二进制只认 DB 里已有的历史交易日。
+      ★2026-12-06 起：DB 视野之外改由 zzshare `trade_days` 兜底（真实交易日，含未来），
+      所以本函数不再恒空；兜底也失败时仍返回 []（不猜）。
     """
     try:
         if not available():
@@ -483,8 +549,25 @@ def workday_next(date: Optional[str] = None, count: int = 5) -> List[str]:
                 iso = str(it.get("iso") or "")[:10]
                 if iso:
                     out.append(iso)
-        return out
+        if out:
+            return out
+        return _next_from_calendar(date, count)
     except Exception:                                        # noqa: BLE001
+        return _next_from_calendar(date, count)
+
+
+def _next_from_calendar(date: Optional[str], count: int) -> List[str]:
+    """用 zzshare 交易日历补出"下一个交易日"，供 workday.db 视野之外使用。"""
+    try:
+        import datetime as _dt
+        base = (str(date).replace("-", "")[:8] if date else "")
+        start_d = (_dt.date(int(base[:4]), int(base[4:6]), int(base[6:8]))
+                   if len(base) == 8 else _dt.date.today())
+        span_end = start_d + _dt.timedelta(days=120)
+        days = _calendar_days(start_d.isoformat(), span_end.isoformat())
+        after = [d for d in days if d > start_d.isoformat()]
+        return after[: max(1, min(_int(count, 1) or 1, 30))]
+    except Exception:                                     # noqa: BLE001
         return []
 
 
@@ -501,7 +584,15 @@ def workday_is(date: str) -> Optional[bool]:
         if not isinstance(data, dict) or "is_workday" not in data:
             return None
         v = data.get("is_workday")
-        return None if v is None else bool(v)
+        if v is None:
+            return _is_from_calendar(date)
+        # ★网关对"workday.db 视野之外"的日期恒回 false —— 那不是"非交易日"，是"它不知道"。
+        #   查一下真实日历，能查到就以日历为准。
+        if v is False:
+            cal = _is_from_calendar(date)
+            if cal is not None:
+                return cal
+        return bool(v)
     except Exception:                                        # noqa: BLE001
         return None
 

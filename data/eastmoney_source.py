@@ -1,4 +1,4 @@
-﻿# -*- coding: utf-8 -*-
+# -*- coding: utf-8 -*-
 r"""data/eastmoney_source.py — 东方财富免费 HTTP 端点统一入口（★2026-12-01 新增）
 
 ■ 它是什么
@@ -155,6 +155,24 @@ class _V4HTTPSConnection(http.client.HTTPSConnection):
             raise
 
 
+class _V6HTTPSConnection(http.client.HTTPSConnection):
+    """只走 IPv6 的 HTTPS 连接（★2026-12-06：本机实测 IPv4 被挡、IPv6 通）。"""
+
+    def connect(self):                                  # noqa: D401
+        infos = _raw_getaddrinfo(self.host, self.port, socket.AF_INET6, socket.SOCK_STREAM)
+        if not infos:
+            raise OSError("no IPv6 address for %s" % self.host)
+        af, socktype, proto, _canon, sa = infos[0]
+        sock = socket.socket(af, socktype, proto)
+        sock.settimeout(self.timeout)
+        try:
+            sock.connect(sa)
+            self.sock = self._context.wrap_socket(sock, server_hostname=self.host)
+        except Exception:
+            sock.close()
+            raise
+
+
 _CTX = ssl.create_default_context()
 
 # ★2026-12-06：**上游 WAF 断连的主机短路记忆**。
@@ -163,6 +181,9 @@ _CTX = ssl.create_default_context()
 #   这不是代码缺陷，但旧实现每次调用都要：2 次重试 → 0.3/0.6s 退避 → 删探活缓存，
 #   单次约 1s。按票回补 5000 只就是 80 分钟的纯浪费。
 #   这里记住"哪台主机在什么时候之前别再试"，期内直接返回 None 并给出可读原因。
+# ★2026-12-06：每台主机当前"可用的协议族"（4 或 6）。4 失败自动切 6，反之亦然。
+_FAMILY: Dict[str, int] = {}
+
 _HOST_DOWN: Dict[str, float] = {}
 HOST_DOWN_TTL = 300.0
 _DOWN_MARKERS = ("RemoteDisconnected", "Remote end closed", "ConnectionReset", "10054",
@@ -206,8 +227,9 @@ def _get(url: str, timeout: Optional[float] = None, retries: int = 2) -> Optiona
                     time.sleep(gap)
                 _LAST[0] = time.time()
             p = urllib.parse.urlsplit(url)
-            conn = _V4HTTPSConnection(p.hostname, p.port or 443, timeout=timeout,
-                                      context=_CTX)
+            _fam = _FAMILY.get(p.hostname, 4)
+            _cls = _V6HTTPSConnection if _fam == 6 else _V4HTTPSConnection
+            conn = _cls(p.hostname, p.port or 443, timeout=timeout, context=_CTX)
             path = p.path + (("?" + p.query) if p.query else "")
             conn.request("GET", path, headers=HEADERS)
             resp = conn.getresponse()
@@ -228,8 +250,17 @@ def _get(url: str, timeout: Optional[float] = None, retries: int = 2) -> Optiona
             _msg = "%s: %s" % (type(e).__name__, str(e)[:100])
             _STATE["why"][_host] = _msg
             if any(m in _msg for m in _DOWN_MARKERS):
-                # 记住这台主机，期内别再浪费时间重试（原因也留在 why 里）
-                _HOST_DOWN[_host] = time.time() + HOST_DOWN_TTL
+                # ★先切协议族再谈"短路"：本机 IPv4 被挡而 IPv6 通，切过去往往立刻可用。
+                # ★2026-12-06：先尝试换协议族（本机 IPv4 被挡、IPv6 通）。
+                #   换族**不记短路**，让本轮重试立刻走新族；两族都断才记短路。
+                _prev = _FAMILY.get(_host, 4)
+                _tried = _FAMILY.get(_host + "#tried")
+                if _tried != _prev or _tried is None:
+                    _FAMILY[_host] = 6 if _prev == 4 else 4
+                    _FAMILY[_host + "#tried"] = _prev
+                    _HOST_DOWN.pop(_host, None)
+                else:
+                    _HOST_DOWN[_host] = time.time() + HOST_DOWN_TTL
             # ★限流/断连是**事实**：立刻让 6h 探活缓存失效，下一次 available() 重探
             try:
                 PROBE_CACHE.unlink(missing_ok=True)
