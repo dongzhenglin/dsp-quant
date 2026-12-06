@@ -73,7 +73,7 @@ def run_bench(timeout: float = 20.0) -> bool:
     t0 = time.time()
     try:
         from data import datasource_bench as B  # noqa: PLC0415
-        out = B.run(timeout=timeout)
+        out = B.run(timeout=timeout, repeat=2)   # ★两次取样取中位数，避免单次抖动定胜负
         caps = len(out.get("rows") or [])
         _log(f"bench  完成 {caps} 个能力，{time.time()-t0:.1f}s，文件 {_mtime(BENCH)}")
         return True
@@ -82,9 +82,34 @@ def run_bench(timeout: float = 20.0) -> bool:
         return False
 
 
+# 财务基本面按季更新、接口很慢（finance_latest 实测 18.7s）。每天刷新时预热最常用的两张表，
+# 让当天的首次查询直接命中缓存（TTL 12h），避免用户在页面上等 18 秒。
+WARM_TABLES = ("valuation", "indicator")
+
+
+def run_warm_finance() -> bool:
+    t0 = time.time()
+    ok = True
+    try:
+        from data import zzshare_source as ZZ  # noqa: PLC0415
+        api = ZZ.api()
+        for t in WARM_TABLES:
+            try:
+                df = api.frame("finance_latest", table=t)
+                _log(f"warm   财务 {t} 预热完成 rows={len(df)}")
+            except Exception as exc:                      # noqa: BLE001
+                ok = False
+                _log(f"warm   财务 {t} 预热失败 {type(exc).__name__}: {str(exc)[:100]}")
+    except Exception as exc:                              # noqa: BLE001
+        ok = False
+        _log(f"warm   财务预热异常 {type(exc).__name__}: {str(exc)[:100]}")
+    _log(f"warm   结束 ok={ok}，{time.time()-t0:.1f}s")
+    return ok
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="刷新 zzshare 探活与多源效率基准")
-    ap.add_argument("--only", choices=["probe", "bench"], default="")
+    ap.add_argument("--only", choices=["probe", "bench", "warm"], default="")
     ap.add_argument("--timeout", type=float, default=20.0, help="bench 单候选超时秒")
     ap.add_argument("--quiet", action="store_true")
     a = ap.parse_args(argv)
@@ -119,6 +144,9 @@ def main(argv=None) -> int:
     if a.only in ("", "probe"):
         say("· 探活 68 接口…")
         ok &= run_probe()
+    if a.only in ("", "warm"):
+        say("· 预热财务基本面缓存…")
+        ok &= run_warm_finance()
     _log(f"=== refresh 结束 ok={ok} ===")
 
     if not a.quiet:

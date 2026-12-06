@@ -539,11 +539,18 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
                 else:
                     break
             seconds = round(statistics.median(secs), 3) if secs else last.get("seconds", 0.0)
+            # ★2026-12-06 C3：记录离散度。一次抖动不该决定"谁最快"。
+            mn = round(min(secs), 3) if secs else seconds
+            mx = round(max(secs), 3) if secs else seconds
+            unstable = bool(len(secs) >= 2 and mn > 0 and (mx / mn) > 2.0)
             results.append({
                 "source": item["source"], "software": item["software"],
                 "family": item["family"], "ok": bool(last.get("ok")),
                 "transport_ok": bool(last.get("transport_ok")),
-                "seconds": seconds, "rows": int(last.get("rows") or 0),
+                "seconds": seconds,
+                "seconds_min": mn, "seconds_max": mx,
+                "runs": len(secs), "unstable": unstable,
+                "rows": int(last.get("rows") or 0),
                 "status": last.get("status") or ("ok" if last.get("ok") else "fail"),
                 "error": last.get("error") or "",
                 "notes": _notes_for(item["source"], cap),
@@ -553,7 +560,19 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
         for r in results:
             r["rows_per_sec"] = round(r["rows"] / r["seconds"], 1) if (r["ok"] and r["seconds"]) else 0.0
             r["score"] = round(fastest / r["seconds"], 3) if (fastest and r["ok"] and r["seconds"]) else 0.0
-        winner = min(ok_rows, key=lambda x: x["seconds"])["source"] if ok_rows else ""
+        # ★C3：优先在**稳定**候选里择优；全都不稳才退化为最快者，并在 stability 里说明。
+        stable_rows = [r for r in ok_rows if not r.get("unstable")]
+        pool = stable_rows or ok_rows
+        winner = min(pool, key=lambda x: x["seconds"])["source"] if pool else ""
+        stability = ""
+        if ok_rows:
+            n_un = sum(1 for r in ok_rows if r.get("unstable"))
+            if not stable_rows:
+                stability = "全部候选波动 >2 倍，winner 仅供参考（建议加大 --repeat）"
+            elif n_un:
+                stability = f"{n_un}/{len(ok_rows)} 个候选波动 >2 倍，已排除在择优之外"
+            elif max((r.get("runs") or 1) for r in ok_rows) < 2:
+                stability = "单次取样（--repeat 1），耗时未做稳定性校验"
         results.sort(key=lambda x: (0 if x["ok"] else 1, x["seconds"] or 9e9))
         # ★覆盖率警告（2026-12-06 实测踩到）：同一能力下各源的**返回行数可能差一个量级** ——
         #   market_scan 上同花顺单页 200 行 vs zzshare 全市场 5582 行（1.84s）；
@@ -565,7 +584,7 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
             caveat = (f"覆盖率不一致：各源返回 {min(row_ns)}–{max(row_ns)} 行，"
                       f"耗时不可直接横比（请结合 rows 与 rows_per_sec 看）")
         rows.append({"cap": cap, "cn": CAP_CN.get(cap, cap), "winner": winner,
-                     "caveat": caveat, "candidates": results})
+                     "caveat": caveat, "stability": stability, "candidates": results})
         n_ok = len(ok_rows)
         print(f"[bench] {cap:14s} 候选 {len(results):2d} 可用 {n_ok:2d} 择优 {winner or '-'}",
               file=sys.stderr)
@@ -591,6 +610,7 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
     summary.sort(key=lambda x: (-x["wins"], x["avg_seconds"] or 9e9))
 
     payload = {"ok": True, "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+               "repeat": max(1, int(repeat)),
                "probe": ctx, "repeat": repeat, "timeout": timeout,
                "caps": list(want), "rows": rows, "summary": summary}
     if save:
