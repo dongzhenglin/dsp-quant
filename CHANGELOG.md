@@ -18,7 +18,7 @@
 - **未登记启动器（B1 红）**：`LWQuant-ZzshareRefresh` 正式登记进 `tasks.yaml`（18:45，
   `scripts/refresh_zzshare_cache.py --quiet`），启动器改标准 `task_run.py` 包装
   ⇒ `test_task_registry_parity` **24/0**（B1 47/47 差异 0、B2 47 个无不一致）。
-- **守卫**：`test_ext_data` **7/0**、`test_zzshare_source` **46/0**、`test_task_console_config` **112/0**；
+- **守卫**：`test_ext_data` **7/0**、`test_zzshare_source` **46/0**、`test_task_console_config` **113/0**；
   套件条数不变（173）。详见 [`docs/下载源与任务台账收尾_R798_20261206.md`](docs/下载源与任务台账收尾_R798_20261206.md)。
 - **需管理员的两步**（本会话非管理员，未执行）：`install_tasks.py --install --only
   LWQuant-ZzshareRefresh,LWQuant-DeckGuard,LWQuant-DevDriver` 与 `--apply-settings --only 同三任务`。

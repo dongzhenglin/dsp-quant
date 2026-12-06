@@ -1602,6 +1602,36 @@ def main():
     except Exception as e:                                    # noqa: BLE001
         check("J 组整体执行", False, "%s: %s" % (type(e).__name__, str(e)[:120]))
 
+    # ★R798：任务页「错过」文案 = 配置驱动 + **有睡眠证据才归因**（此前是 live_api 里硬编码的 >=8 文案）。
+    #   合成 rows + 打桩电源事件，分别验「有睡眠事件」「无睡眠事件」两条分支。
+    try:
+        from data import task_runs as _tr798
+        _orig_cfg798, _orig_pw798 = _tr798.config, _la._tk_power_events
+        _icfg798 = {"progress": {"issues": {"missed_many": 8,
+                                            "missed_text": "GEN {n}",
+                                            "missed_sleep_text": "SLEEP {n}"}},
+                    "power_events": {"enabled": True, "kinds": {"42": "sleep"}}}
+        _today798 = dt.datetime.now().strftime("%Y-%m-%d")
+        _rows798 = [{"name": "X-R798", "missed": 9, "missed_text": "本日到点没跑（9 个时点）",
+                     "last_ts": "", "manual_allowed": True}]
+        _tr798.config = lambda *a, **k: _icfg798
+        try:
+            _la._tk_power_events = lambda pcfg=None: {
+                "ok": True, "events": [{"t": _today798 + " 15:00:00", "id": 42}]}
+            _got_sleep = [i["reason"] for i in _la._task_issues(_rows798)["items"]
+                          if i["level"] == "missed"]
+            _la._tk_power_events = lambda pcfg=None: {"ok": True, "events": []}
+            _got_none = [i["reason"] for i in _la._task_issues(_rows798)["items"]
+                         if i["level"] == "missed"]
+        finally:
+            _tr798.config, _la._tk_power_events = _orig_cfg798, _orig_pw798
+        check("D24 ★R798：错过文案配置驱动，且只有睡眠证据时才说「机器睡眠」",
+              _got_sleep == ["SLEEP 9"] and _got_none == ["GEN 9"],
+              "sleep=%r none=%r" % (_got_sleep, _got_none))
+    except Exception as e:                                    # noqa: BLE001
+        check("D24 ★R798：错过文案配置驱动（执行失败）", False,
+              "%s: %s" % (type(e).__name__, str(e)[:120]))
+
     print("\n" + "=" * 78)
     print("PASS %d / FAIL %d" % (len(PASSES), len(FAILS)))
     if FAILS:
