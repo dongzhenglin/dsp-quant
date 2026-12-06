@@ -1370,7 +1370,10 @@
         '<td><b>' + esc(c.source) + '</b>' +
           (c.source === 'zzshare' ? ' <span class="d2-b k">自在量化</span>' : '') +
           (c.family ? ' <span class="mini" style="opacity:.55">' + esc(c.family) + '</span>' : '') +
-          (c.source === win ? ' <span class="d2-b g">当前主用</span>' : '') + '</td>' +
+          (c.source === win ? ' <span class="d2-b g">当前主用</span>' : '') +
+           // ★2026-12-06：多次取样波动 >2 倍的源标出来（后端 unstable），
+           //   否则用户会以为那个耗时是稳定的。
+           (c.unstable ? ' <span class="d2-b y" title="多次取样 min/max 相差 >2 倍，已排除在择优之外">波动</span>' : '') + '</td>' +
         '<td>' + esc(c.software || '—') + '</td>' +
         '<td style="text-align:right" title="含重试的总耗时">' +
           (c.seconds == null ? '—' : fx(c.seconds, 3)) + '</td>' +
@@ -1389,6 +1392,8 @@
     }).join('');
     return '<div class="d2-sec"><h3>' + esc(r.cn || r.cap) +
       ' <span class="d2-id">' + esc(r.cap) + '</span> ' + badge + '</h3>' +
+      (r.stability ? '<div class="mini" style="opacity:.6;margin:2px 0 6px">取样说明：' +
+        esc(r.stability) + '</div>' : '') +
       '<table class="zz-tbl"><thead><tr><th>数据源</th><th>上游软件</th>' +
         '<th style="text-align:right">耗时(秒)</th><th style="text-align:right">行数</th>' +
         '<th>状态</th><th style="min-width:120px">相对得分</th></tr></thead>' +
