@@ -684,11 +684,15 @@ def l5():
     """429 只封接口、**不触发整源冷却**（这是本轮最关键的行为修正）。"""
     import contextlib  # noqa: PLC0415
     oldp, oldslot, oldnote = ZZ.BLOCK_PATH, ZZ._slot, ZZ._note_refusal
+    oldtake = ZZ._quota_take
     ZZ.BLOCK_PATH = _tmp_path("blocked2.json")
     ZZ.blocks_clear()
     noted = []
     ZZ._note_refusal = lambda *a, **k: noted.append(a)
     ZZ._slot = contextlib.nullcontext
+    # ★2026-12-06：本用例用**伪造的 429 响应**，不应受真实配额影响。
+    #   配额耗尽时 _quota_take 会先抛 ZzQuotaExceeded，把"限流行为"测成"额度不足"。
+    ZZ._quota_take = lambda *a, **k: None
 
     class _Resp:
         status_code = 429
@@ -717,6 +721,7 @@ def l5():
     finally:
         ZZ.BLOCK_PATH = oldp
         ZZ._slot = oldslot
+        ZZ._quota_take = oldtake
         ZZ._note_refusal = oldnote
 
 
