@@ -804,8 +804,9 @@ def i1():
     try:
         r = ZZ.api().call("trade_days", days=5)
     except Exception as exc:  # noqa: BLE001
-        if "CoolingDown" in type(exc).__name__ or "冷却" in str(exc):
-            raise SkipTest(f"匿名档限流冷却中，环境阻止验证（非代码缺陷）：{str(exc)[:80]}") from exc
+        if ("CoolingDown" in type(exc).__name__ or "冷却" in str(exc)
+                or "Quota" in type(exc).__name__ or "配额" in str(exc)):
+            raise SkipTest(f"匿名档限流/配额用尽，环境阻止验证（非代码缺陷）：{str(exc)[:80]}") from exc
         raise
     lst = r if isinstance(r, list) else (r.get("list") if isinstance(r, dict) else None)
     assert lst, f"trade_days 返回空: {str(r)[:120]}"
@@ -815,8 +816,9 @@ def i2():
     try:
         df = ZZ.api().daily(ts_code="600519", start_date="20261101", end_date="20261205")
     except Exception as exc:  # noqa: BLE001
-        if "CoolingDown" in type(exc).__name__ or "冷却" in str(exc):
-            raise SkipTest(f"匿名档限流冷却中，环境阻止验证（非代码缺陷）：{str(exc)[:80]}") from exc
+        if ("CoolingDown" in type(exc).__name__ or "冷却" in str(exc)
+                or "Quota" in type(exc).__name__ or "配额" in str(exc)):
+            raise SkipTest(f"匿名档限流/配额用尽，环境阻止验证（非代码缺陷）：{str(exc)[:80]}") from exc
         raise
     assert df is not None and len(df) >= 1, "daily 无数据"
     assert "close" in df.columns and float(df["close"].iloc[0]) > 0
