@@ -1447,10 +1447,15 @@ def api_zzshare_catalog() -> dict:
             old = by_cap.get(cap)
             if old is None or (r.get("ok") and not old.get("ok")):
                 by_cap[cap] = r
+        # ★2026-12-06：探活失败不代表"这类数据拿不到"——回查效率基准，
+        #   若该能力由别的源供货（例如 trend 由腾讯分时兜底），把结论一并给前端。
+        bench = _read_cache_json(DS_BENCH_PATH, {}) or {}
+        bench_by_cap = {str(r.get("cap")): r for r in (bench.get("rows") or [])
+                        if isinstance(r, dict)}
         caps = []
         for cap, eps in ZZ.CAPS.items():
             st = by_cap.get(cap) or {}
-            caps.append({
+            item = {
                 "cap": cap,
                 "cn": ZZ_CAP_CN.get(cap, cap),
                 "n": len(eps),
@@ -1459,7 +1464,20 @@ def api_zzshare_catalog() -> dict:
                 "seconds": st.get("seconds"),
                 "rows": st.get("rows"),
                 "error": st.get("error"),
-            })
+            }
+            if st.get("ok") is False:
+                br = bench_by_cap.get(cap) or {}
+                win = str(br.get("winner") or "")
+                if win and win != "zzshare":
+                    cand = next((c for c in (br.get("candidates") or [])
+                                 if str(c.get("source")) == win and c.get("ok")), None)
+                    if cand:
+                        item["fallback"] = {
+                            "source": win,
+                            "software": cand.get("software") or win,
+                            "seconds": cand.get("seconds"),
+                        }
+            caps.append(item)
         endpoints = []
         for name, e in ZZ.SPEC.items():
             endpoints.append({

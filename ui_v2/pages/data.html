@@ -1192,6 +1192,12 @@
       var badge = okk === true ? '<span class="d2-b g">正常</span>'
                 : okk === false ? '<span class="d2-b r">失败</span>'
                 : '<span class="d2-b grey">未探测</span>';
+      // ★2026-12-06：探活失败不等于"这类数据拿不到"。若该能力由别的源供货
+      //   （如 trend 由腾讯分时兜底），明确标出来，避免被读成整类不可用。
+      if (okk === false && c.fallback) {
+        badge += ' <span class="d2-b y" title="该能力由其它数据源供货，不依赖本源的凭据">' +
+          '另有可用源：' + esc(c.fallback.software || c.fallback.source) + '</span>';
+      }
       var secs = (c.seconds == null || isNaN(c.seconds)) ? '—' : (Number(c.seconds).toFixed(3) + ' s');
       var rws = (c.rows == null || isNaN(c.rows)) ? '—' : (nm(c.rows) + ' 行');
       var list = c.endpoints || [];
