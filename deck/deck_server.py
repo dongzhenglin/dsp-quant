@@ -1424,6 +1424,17 @@ def _read_cache_json(path: Path, default=None):
         return default
 
 
+def _age_minutes(ts) -> int:
+    """'YYYY-MM-DD HH:MM:SS' → 距今分钟数；解析失败返回 -1。"""
+    if not ts:
+        return -1
+    for fmt in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S"):
+        try:
+            return int((datetime.now() - datetime.strptime(str(ts)[:19], fmt)).total_seconds() // 60)
+        except Exception:
+            continue
+    return -1
+
 def api_zzshare_catalog() -> dict:
     """自在量化 zzshare 68 接口能力卡（数据页「数据源」Tab 的第一块）。
 
@@ -1494,6 +1505,7 @@ def api_zzshare_catalog() -> dict:
             "token_state": "已配置" if token_present else "匿名",
             "base": getattr(ZZ, "ZZ_BASE", "https://api.zizizaizai.com"),
             "probed_at": (stats.get("ts") or stats.get("generated_at") or None),
+            "probe_age_min": _age_minutes(stats.get("ts") or stats.get("generated_at")),
             "caps": caps, "endpoints": endpoints,
         }
     except Exception as e:                                # noqa: BLE001 - 绝不让数据页 500
@@ -1521,6 +1533,7 @@ def api_datasource_bench() -> dict:
                 DS_BENCH_PATH.stat().st_mtime).strftime("%Y-%m-%d %H:%M:%S")
         except Exception:                                 # noqa: BLE001
             out["mtime"] = None
+        out["age_min"] = _age_minutes(out.get("ts"))
         return out
     except Exception as e:                                # noqa: BLE001
         return {"ok": False, "rows": [], "error": f"{type(e).__name__}: {e}"}

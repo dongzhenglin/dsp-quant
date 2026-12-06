@@ -1182,7 +1182,14 @@
       '<span class="d2-chip ' + (d.token_present ? 'ok' : 'warn') + '">Token <b>' +
         (d.token_present ? '已配置' : '匿名') + '</b></span>' +
       '<span class="d2-chip">基址 <b>' + esc(String(d.base || '—').replace(/^https?:\/\//, '')) + '</b></span>' +
-      (d.probed_at ? '<span class="d2-chip">探活 <b>' + esc(ts(d.probed_at)) + '</b></span>'
+      (d.probed_at ? '<span class="d2-chip">探活 <b>' + esc(ts(d.probed_at)) + '</b>' +
+          // ★2026-12-06：快照会过期。显示"已过 N"，超 6 小时标黄——
+          //   即使定时刷新没跑，页面也不会把几小时前的数据当成"现在"。
+          (d.probe_age_min >= 0 ? ' <b style="color:' +
+            (d.probe_age_min > 360 ? 'var(--yellow,#eab308)' : 'inherit') + '">（已过 ' +
+            (d.probe_age_min >= 60 ? (d.probe_age_min / 60).toFixed(1) + ' 小时'
+                                   : d.probe_age_min + ' 分钟') + '）</b>' : '') +
+          '</span>'
                    : '<span class="d2-chip warn">探活 <b>未运行</b></span>') +
       '</div>';
 
