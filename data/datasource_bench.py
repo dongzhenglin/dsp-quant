@@ -542,7 +542,10 @@ def run(caps: Optional[List[str]] = None, date: Optional[str] = None,
             # ★2026-12-06 C3：记录离散度。一次抖动不该决定"谁最快"。
             mn = round(min(secs), 3) if secs else seconds
             mx = round(max(secs), 3) if secs else seconds
-            unstable = bool(len(secs) >= 2 and mn > 0 and (mx / mn) > 2.0)
+            # ★2026-12-07：相对倍数 + 绝对差值双条件。
+            #   只比倍数会误伤本地库读取（0.004s vs 0.010s 就是 2.5 倍，但那是噪声）。
+            unstable = bool(len(secs) >= 2 and mn > 0
+                            and (mx / mn) > 2.0 and (mx - mn) > 0.05)
             results.append({
                 "source": item["source"], "software": item["software"],
                 "family": item["family"], "ok": bool(last.get("ok")),
