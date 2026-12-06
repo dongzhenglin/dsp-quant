@@ -26,6 +26,7 @@ import argparse
 import json
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime
 from pathlib import Path
@@ -38,21 +39,47 @@ UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
 
 
 def _code_full(code: str) -> str:
+    """6 位代码 → 腾讯/新浪 symbol（`sh600519` / `sz000001` / `bj920045`）。
+
+    ★R798：920xxx 北交所必须先判 —— 旧实现 `9→sh` 会请求 `sh920045`（腾讯无此标的，返回空），
+      与 datafeed/`code_norm` 的 R797 修复同口径；统一委托 `data/code_norm.exchange`。
+    """
     c = str(code)[-6:]
+    try:
+        from data import code_norm as CN
+        ex = str(CN.exchange(c) or "").lower()
+        if ex in ("sh", "sz", "bj"):
+            return ex + c
+    except Exception:                                     # noqa: BLE001
+        pass
+    if c.startswith(("92", "4", "8")):
+        return "bj" + c
     if c.startswith(("6", "5", "9")):
         return "sh" + c
-    if c.startswith(("4", "8")):
-        return "bj" + c
     return "sz" + c
 
 
-def _get(url: str, referer: str = "", timeout: int = 10) -> bytes:
+def _get(url: str, referer: str = "", timeout: int = 10, retries: int = 1) -> bytes:
+    """HTTP GET。★R798：5xx **退避重试一次**（实测 tx_bars 偶发 501「Not Implemented」，
+    同一 URL 立刻重放通常 200）；4xx 属请求/鉴权问题，不重试（重试只会放大等待）。"""
     h = {"User-Agent": UA}
     if referer:
         h["Referer"] = referer
     req = urllib.request.Request(url, headers=h)
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+    last: Optional[Exception] = None
+    for attempt in range(max(0, int(retries)) + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                return r.read()
+        except urllib.error.HTTPError as e:
+            last = e
+            if 500 <= int(getattr(e, "code", 0) or 0) < 600 and attempt < retries:
+                time.sleep(0.4 * (attempt + 1))
+                continue
+            raise
+    if last is not None:                                  # pragma: no cover - 循环必返回/抛
+        raise last
+    raise RuntimeError("GET 未返回（无异常信息）")
 
 
 def quote_tx(codes: List[str]) -> Dict[str, Any]:

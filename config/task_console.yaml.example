@@ -31,6 +31,10 @@ progress:
   missed_no_run_text: "本日到点没跑（{n} 个时点）"
   missed_failed_text: "本日跑过但没成功（{n} 个时点）"
   missed_interrupted_text: "本日 {n} 个时点被系统中断（机器睡眠/关机），不是任务失败，可补跑"
+  issues:
+    missed_many: 8
+    missed_text: "本日 {n} 个时点未运行（可一键补跑）"
+    missed_sleep_text: "本日 {n} 个时点未运行（机器睡眠/停机期间，非任务失败；可一键补跑）"
 
 # ── 手动触发 ──────────────────────────────────────────────────────────────
 manual:
@@ -211,7 +215,7 @@ power_events:
   enabled: true
   refresh_sec: 600                   # 成功结果的缓存时间（秒）
   fail_refresh_sec: 60               # 失败（无权限/超时）的短缓存
-  lookback_min: 720                  # 只问最近这么久的事件（★覆盖通宵：睡眠中断的取证窗口要够长）
+  lookback_min: 1440                 # 只问最近这么久的事件（★覆盖通宵：睡眠中断的取证窗口要够长）
   window_min: 60                     # 与"这次运行结束时刻"的匹配窗口（± 分钟）
   timeout_sec: 20                    # 探针硬超时（秒）
   query_ids: [42, 107, 109, 187]     # 42 进入睡眠 / 107·109 恢复 / 187 有程序请求睡眠

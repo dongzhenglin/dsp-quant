@@ -92,6 +92,24 @@ ZZ_BASE = "https://api.zizizaizai.com"
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
       "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
 
+# ★R798：**匿名档必然被拒**的接口前缀 —— 直接跳过请求，不消耗匿名配额、也不吃 429。
+#   实测（2026-12-06）：
+#     · `v3/market/kline/realtime`（rt_k）匿名第 2 次就 429「Rate limit exceeded: 1 req/min」，
+#       随后该接口被本地封 300s，页面上显示成「被限流」——其实是「没有匿名可用性」；
+#     · `v3/market/trend/*`（trend_minute / trend_minute_date）匿名直接 ZzAuthError。
+#   提前判断的收益：① 匿名配额（80 次/小时）不再被浪费；② 数据页如实显示「需 token」，
+#   而不是把「缺凭据」误报成「网络/限流」；③ 不再触发按接口封禁，其它接口不受牵连。
+TOKEN_ONLY_PATHS = (
+    "v3/market/kline/realtime",       # rt_k（官方 20 次/分钟，匿名 1 次/分钟且随即 429）
+    "v3/market/trend/",               # trend_minute / trend_minute_date
+)
+
+
+def token_only(path: str) -> bool:
+    """该路径是否属「匿名档必然被拒、有 token 才能用」的接口（纯函数）。"""
+    p = str(path or "").lstrip("/")
+    return any(p.startswith(x) for x in TOKEN_ONLY_PATHS)
+
 
 # ════════════════════════════════════════════════════════════════════════
 # 一、异常谱系（与官方 SDK 一一对应，便于上层按类降级而不靠字符串匹配）
@@ -820,6 +838,12 @@ class ZzApi:
             if hit is not None:
                 self.request_stats["cache_hits"] = int(self.request_stats.get("cache_hits") or 0) + 1
                 return hit
+        # ★R798：匿名档对 token-only 接口**直接判不可用** —— 不发请求、不占匿名配额、不制造 429。
+        #   放在缓存之后：有 token 时写入的缓存仍然可用（那是真数据）。
+        if token_only(path) and self.token in ("", "anonymous"):
+            raise ZzAuthError(
+                "该接口需要 ZZSHARE_TOKEN（匿名档不支持，已跳过请求，未消耗配额）",
+                status_code=401)
         # 该接口若在本地封禁期内：直接失败，**不触网**（既不打上游，也不污染整源冷却）
         bu = blocked_until(path)
         if bu > time.time():
@@ -1514,10 +1538,15 @@ def probe(caps_: Optional[Iterable[str]] = None, save: bool = True,
             results.append({"cap": cap, "endpoint": ep, "ok": True,
                             "seconds": round(sec, 3), "rows": int(len(df))})
         except Exception as exc:                          # noqa: BLE001
+            _msg = str(exc)
             results.append({"cap": cap, "endpoint": ep, "ok": False,
                             "seconds": round(time.time() - t0, 3),
-                            "error": f"{type(exc).__name__}: {str(exc)[:160]}",
-                            "needs_token": "sdk-key" in str(exc).lower() or "鉴权" in str(exc)})
+                            "error": f"{type(exc).__name__}: {_msg[:160]}",
+                            # ★R798：匿名档对 token-only 接口是**本地直接判**（不发请求），
+                            #   也要如实标成「需 token」，否则页会把「缺凭据」误读成「接口坏了」。
+                            "needs_token": ("sdk-key" in _msg.lower() or "鉴权" in _msg
+                                            or "zzshare_token" in _msg.lower()
+                                            or "匿名档不支持" in _msg)})
     n_ok = sum(1 for r in results if r.get("ok"))
     payload = {"ok": True, "source": "zzshare",
                "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),

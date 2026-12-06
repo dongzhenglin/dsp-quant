@@ -8899,6 +8899,46 @@ def _task_issues(rows: list, lookback_h: int = 48) -> dict:
     except Exception:                                                # noqa: BLE001
         pass
 
+    # ★R798：「错过」文案改为**配置 + 证据**驱动（原来 `>=8` 的文案硬编码在本函数里）。
+    #   · `progress.issues.missed_many`       多少时点以上才升级成问题条目
+    #   · `progress.issues.missed_text`        通用说法
+    #   · `progress.issues.missed_sleep_text`  今日确有电源睡眠事件时才用的说法
+    #   取不到电源证据 ⇒ 用通用说法（绝不把"没跑"硬说成"机器睡了"）。
+    _prog_iss = ((_tr.config() or {}).get("progress") or {}).get("issues") or {}
+    try:
+        _many = max(1, int(_prog_iss.get("missed_many") or 8))
+    except (TypeError, ValueError):
+        _many = 8
+    _sleep_today = [None]
+
+    def _has_sleep_today() -> bool:
+        if _sleep_today[0] is not None:
+            return bool(_sleep_today[0])
+        _sleep_today[0] = False
+        try:
+            pcfg = (_tr.config() or {}).get("power_events") or {}
+            if not pcfg.get("enabled", True):
+                return False
+            kinds = {str(k): str(v) for k, v in (pcfg.get("kinds") or {}).items()}
+            sids = {k for k, v in kinds.items() if v == "sleep"}
+            if not sids:
+                return False
+            today = datetime.now().strftime("%Y-%m-%d")
+            for e in (_tk_power_events(pcfg).get("events") or []):
+                if str(e.get("t") or "").startswith(today) and str(e.get("id")) in sids:
+                    _sleep_today[0] = True
+                    break
+        except Exception:                                        # noqa: BLE001
+            _sleep_today[0] = False
+        return bool(_sleep_today[0])
+
+    def _missed_issue_text(n: int, row_text: str) -> str:
+        if n < _many:
+            return row_text
+        tpl = _prog_iss.get("missed_sleep_text") if _has_sleep_today() else _prog_iss.get("missed_text")
+        tpl = str(tpl or "").strip()
+        return tpl.replace("{n}", str(n)) if tpl else row_text
+
     # ③ 任务行自身的异常标记
     for r in rows:
         nm = str(r.get("name") or "")
@@ -8907,9 +8947,7 @@ def _task_issues(rows: list, lookback_h: int = 48) -> dict:
         if int(r.get("missed") or 0) > 0:
             _mn = int(r.get("missed") or 0)
             _txt = str(r.get("missed_text") or ("本日错过 %s 个时点" % _mn))
-            if _mn >= 8:
-                _txt = "本日 %d 个时点未运行（多为机器休眠/停机期间，非任务失败；可一键补跑）" % _mn
-            add("missed", nm, "", str(r.get("last_ts") or ""), _txt)
+            add("missed", nm, "", str(r.get("last_ts") or ""), _missed_issue_text(_mn, _txt))
         if r.get("degraded"):
             add("warn", nm, "", str(r.get("last_ts") or ""),
                 str(r.get("last_reason") or "rc=0 但输出里有失败项"))

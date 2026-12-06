@@ -43,6 +43,13 @@ progress:
   #   （机器睡眠/关机/注销 ⇒ 系统以 0x40010004 收回进程，见 last_result.interrupt）时，
   #   说"跑过但没成功"会诱导业主去查任务 bug；这类中断不是任务失败，得说清是谁打断的。
   missed_interrupted_text: "本日 {n} 个时点被系统中断（机器睡眠/关机），不是任务失败，可补跑"
+  # ★R798：任务页「运行问题清单」里的「错过」文案（此前硬编码在 deck/live_api.py 的 `>=8` 分支）。
+  #   `missed_many` 以上才升级成问题条目；`missed_sleep_text` 只在**今日确有电源睡眠事件**时用
+  #   （有证据才归因，取不到证据就用通用说法，绝不硬凑因果）。
+  issues:
+    missed_many: 8
+    missed_text: "本日 {n} 个时点未运行（可一键补跑）"
+    missed_sleep_text: "本日 {n} 个时点未运行（机器睡眠/停机期间，非任务失败；可一键补跑）"
 
 # ── 手动触发 ──────────────────────────────────────────────────────────────
 manual:
@@ -293,7 +300,7 @@ power_events:
   enabled: true
   refresh_sec: 600                   # 成功结果的缓存时间（秒）
   fail_refresh_sec: 60               # 失败（无权限/超时）的短缓存，避免每次刷新都起 powershell
-  lookback_min: 720                  # 只问最近这么久的事件（★覆盖通宵：睡眠中断的取证窗口要够长）（Get-WinEvent StartTime）
+  lookback_min: 1440                 # 只问最近这么久的事件（★覆盖通宵：睡眠中断的取证窗口要够长）（Get-WinEvent StartTime）
   window_min: 60                     # 与"这次运行结束时刻"的匹配窗口（± 分钟）
   timeout_sec: 20                    # 探针硬超时（超时即放弃证据）
   query_ids: [42, 107, 109, 187]     # 电源事件 ID：42 进入睡眠 / 107·109 从睡眠恢复 / 187 有程序请求睡眠

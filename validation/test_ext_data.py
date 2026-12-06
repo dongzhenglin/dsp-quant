@@ -46,8 +46,79 @@ def t4():
     assert r2["ok"] and r2["source"] == "tx_bars"
 
 
+def t5():
+    """★R798：920xxx 北交所必须先判（旧实现 9→sh ⇒ 请求 sh920045，腾讯无此标的）。"""
+    assert X._code_full("920045") == "bj920045"
+    assert X._code_full("830799") == "bj830799"
+    assert X._code_full("600519") == "sh600519"
+    assert X._code_full("000001") == "sz000001"
+    from data import code_norm as CN
+    for c in ("920045", "600519", "000001"):
+        assert X._code_full(c) == CN.exchange(c).lower() + c
+
+
+def t6():
+    """★R798：5xx（实测 tx_bars 偶发 501）必须退避重试一次，第二次成功即返回。"""
+    import urllib.error as E
+    import urllib.request as U
+    calls = {"n": 0}
+    payload = b'{"code":0,"data":{"sh600519":{"qfqday":[["2026-12-04","1","2","3","0.5","100"]]}}}'
+
+    class _R:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return payload
+
+    orig = U.urlopen
+
+    def fake(req, timeout=10):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raise E.HTTPError(req.full_url, 501, "Not Implemented", {}, None)
+        return _R()
+
+    U.urlopen = fake
+    try:
+        r = X.bars_tx("600519", 5)
+    finally:
+        U.urlopen = orig
+    assert calls["n"] == 2, calls
+    assert r["rows"] == 1 and r["close"] == [2.0], r
+
+
+def t7():
+    """★R798：4xx 不重试（请求/鉴权问题重试只会放大等待）。"""
+    import urllib.error as E
+    import urllib.request as U
+    calls = {"n": 0}
+    orig = U.urlopen
+
+    def fake(req, timeout=10):
+        calls["n"] += 1
+        raise E.HTTPError(req.full_url, 404, "Not Found", {}, None)
+
+    U.urlopen = fake
+    try:
+        try:
+            X.bars_tx("600519", 5)
+        except E.HTTPError:
+            pass
+        else:
+            raise AssertionError("404 必须抛出")
+    finally:
+        U.urlopen = orig
+    assert calls["n"] == 1, calls
+
+
 def main() -> int:
-    for n, fn in (("T1 腾讯快照", t1), ("T2 新浪快照", t2), ("T3 腾讯日线", t3), ("T4 备用源接入", t4)):
+    for n, fn in (("T1 腾讯快照", t1), ("T2 新浪快照", t2), ("T3 腾讯日线", t3),
+                  ("T4 备用源接入", t4), ("T5 920→bj", t5),
+                  ("T6 5xx 重试一次", t6), ("T7 4xx 不重试", t7)):
         check(n, fn)
     print(f"\\n{len(PASS)} passed, {len(FAIL)} failed")
     return 1 if FAIL else 0

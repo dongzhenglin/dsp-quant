@@ -762,6 +762,38 @@ def m4():
         E._HOST_DOWN.update(old)
 
 
+# ---------------------------------------------------------------- N token-only 匿名
+def n1():
+    """★R798：只有「匿名必然被拒」的接口才算 token-only，日线/板块排行不得被误伤。"""
+    assert ZZ.token_only("v3/market/kline/realtime")
+    assert ZZ.token_only("/v3/market/trend/600519")
+    assert ZZ.token_only("v3/market/trend/600519/date/2026-12-04")
+    assert not ZZ.token_only("v3/market/kline/day/600519.SH")
+    assert not ZZ.token_only("v3/market/plates/17/rank")
+
+
+def n2():
+    """★R798：匿名调 rt_k / trend_minute 必须**不发请求**就抛 ZzAuthError（不占配额、不制造 429）。"""
+    class _Spy(ZZ.ZzApi):
+        def __init__(self):
+            super().__init__(token_="anonymous", use_cache=False)
+            self.net = 0
+
+        def _sess(self):
+            self.net += 1
+            raise AssertionError("匿名 token-only 接口不应触网")
+
+    api = _Spy()
+    for call in (lambda: api.rt_k("600519.SH"), lambda: api.trend_minute("600519")):
+        try:
+            call()
+        except ZZ.ZzAuthError as exc:
+            assert "ZZSHARE_TOKEN" in str(exc), str(exc)
+        else:
+            raise AssertionError("匿名调用 token-only 接口必须抛 ZzAuthError")
+    assert api.net == 0, "匿名 token-only 接口触网了 %d 次" % api.net
+
+
 # ---------------------------------------------------------------- I 在线
 def i1():
     try:
@@ -805,6 +837,7 @@ def main() -> int:
         ("L4 按接口封禁", l4), ("L5 429 不冻整源", l5),
         ("M1 trend 零鉴权首选", m1), ("M2 unified trend 路由", m2),
         ("M3 失败细分", m3), ("M4 东财短路", m4),
+        ("N1 token-only 判定", n1), ("N2 匿名不发请求", n2),
         ("I1 在线 trade_days", i1), ("I2 在线 daily", i2),
     ):
         check(name, fn)
