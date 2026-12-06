@@ -1,5 +1,28 @@
 # 更新日志
 
+## 2026-12-06（日）收尾四条：tx_bars 5xx 重试、zz 匿名免 429、睡眠「错过」不误读、未登记启动器收编（R798）
+
+- **tx_bars 偶发 501**（实测同一 URL 连发 5 次全 200 ⇒ 上游瞬时故障）：`data/ext_data.py::_get` 增
+  `retries=1` —— 5xx 退避 0.4s 重试一次，**4xx 不重试**；顺带把 `_code_full` 里 920xxx 的
+  `9→sh` 缺陷（会请求 `sh920045`）改委托 `data/code_norm`（`920045→bj920045`）。
+- **zz 匿名 429**（实测 `rt_k` 第 2 次即 429、接口自封 300s；`trend_minute` 匿名直接 `ZzAuthError`）：
+  新增 `TOKEN_ONLY_PATHS`/`token_only()`，`_get()` 在**触网前**对匿名 + token-only 直接抛
+  `ZzAuthError` —— **不发请求、不占 80 次/小时匿名配额、不制造 429**，`probe()` 如实标 `needs_token`。
+- **「错过」文案硬编码 + 无证据归因**：`config/task_console.yaml` 新增
+  `progress.issues.missed_many/missed_text/missed_sleep_text`，`deck/live_api.py::_task_issues`
+  改为配置驱动，**只在今日确有电源睡眠事件时**才说「机器睡眠」（否则用通用说法）；
+  `power_events.lookback_min` 720→1440 覆盖整日。实测 DeckGuard `due=129/done=113/missed=16`
+  的那条问题从硬编码文案变为配置文案。
+- **睡眠后不补跑**：`Get-ScheduledTask` 实测 DeckGuard/DevDriver 均 `StartWhenAvailable=False`
+  ⇒ 睡醒也不会补跑。`config/tasks.yaml` 给两者加 `catchup: true`（install_tasks 认账翻成 SWA=True）。
+- **未登记启动器（B1 红）**：`LWQuant-ZzshareRefresh` 正式登记进 `tasks.yaml`（18:45，
+  `scripts/refresh_zzshare_cache.py --quiet`），启动器改标准 `task_run.py` 包装
+  ⇒ `test_task_registry_parity` **24/0**（B1 47/47 差异 0、B2 47 个无不一致）。
+- **守卫**：`test_ext_data` **7/0**、`test_zzshare_source` **46/0**、`test_task_console_config` **112/0**；
+  套件条数不变（173）。详见 [`docs/下载源与任务台账收尾_R798_20261206.md`](docs/下载源与任务台账收尾_R798_20261206.md)。
+- **需管理员的两步**（本会话非管理员，未执行）：`install_tasks.py --install --only
+  LWQuant-ZzshareRefresh,LWQuant-DeckGuard,LWQuant-DevDriver` 与 `--apply-settings --only 同三任务`。
+
 ## 2026-12-06（日）数据下载加固：非交易日跳过不再误报失败、探针限时/并发/缓存、920xxx 归北交所（R797）
 
 - **业主报障**（任务页截图）：`LWQuant-EmTdxPipeline` 连续多轮「失败 rc=1」+「本日跑过但没成功」，
