@@ -145,6 +145,33 @@ def repo_owner(remote: str) -> str:
     return m.group(1) if m else ""
 
 
+def repo_visibility(remote: str) -> Dict[str, str]:
+    """匿名查询仓库可见性：200=公开；404=私有或不存在（推送成功即存在 ⇒ 私有）。"""
+    import json as _json
+    import urllib.request as _ur
+    m = re.search(r"[:/]([^/:]+)/([^/]+?)(?:\.git)?$", remote or "")
+    if not m:
+        return {"state": "unknown", "detail": "无法解析 owner/repo"}
+    owner, repo = m.group(1), m.group(2)
+    url = f"https://api.github.com/repos/{owner}/{repo}"
+    try:
+        req = _ur.Request(url, headers={"User-Agent": "dsh-push-check",
+                                        "Accept": "application/vnd.github+json"})
+        with _ur.urlopen(req, timeout=8) as r:
+            d = _json.loads(r.read().decode("utf-8", "replace"))
+        return {"state": "public" if not d.get("private") else "private",
+                "detail": f"匿名可达 private={d.get('private')} size={d.get('size')}KB"}
+    except Exception as exc:
+        if getattr(exc, "code", None) == 404:
+            return {"state": "private", "detail": "匿名 404（仓库存在但不可见 ⇒ 私有）"}
+        return {"state": "unknown", "detail": f"{type(exc).__name__}: {str(exc)[:80]}"}
+
+
+def worktree_pending() -> int:
+    rc, out = run(["status", "--porcelain"])
+    return len([ln for ln in out.splitlines() if ln.strip()])
+
+
 def preflight(remote_name: str = "origin") -> Dict[str, Any]:
     info: Dict[str, Any] = {"ok": False, "blockers": [], "warnings": [],
                             "remote_name": remote_name}
@@ -205,6 +232,21 @@ def preflight(remote_name: str = "origin") -> Dict[str, Any]:
     cred_files = [Path.home() / ".git-credentials",
                   Path(os.environ.get("APPDATA", "")) / "GitHub CLI" / "hosts.yml"]
     info["credential_hints"] = [str(x) for x in cred_files if x.exists()]
+    # ★可见性：私有仓库推送成功≠别人能打开
+    vis = repo_visibility(remote)
+    info["visibility"] = vis.get("state")
+    info["visibility_detail"] = vis.get("detail")
+    if vis.get("state") == "private":
+        info["warnings"].append(
+            "仓库是**私有**（匿名 404）：推送成功但外部打不开。对外发布需在 "
+            "Settings → Danger Zone → Change visibility 改为 Public")
+
+    # ★工作树未提交改动：推送只发已提交内容
+    info["worktree_pending"] = worktree_pending()
+    if info["worktree_pending"]:
+        info["warnings"].append(
+            f"工作树有 {info['worktree_pending']} 处未提交改动 —— **不会**随本次推送发布")
+
     rc, helper = run(["config", "--get", "credential.helper"])
     info["credential_helper"] = helper if rc == 0 else ""
 
@@ -216,7 +258,8 @@ def push(dry_run: bool = False, allow_delete: bool = False,
          no_prompt: bool = False, remote_name: str = "origin") -> int:
     info = preflight(remote_name)
     print("=== 发布前体检 ===")
-    for k in ("remote", "head", "remote_head", "ahead", "fast_forward", "diff"):
+    for k in ("remote", "head", "remote_head", "ahead", "fast_forward", "diff",
+              "visibility", "worktree_pending"):
         if k in info:
             print(f"  {k:16s} {info[k]}")
     for w in info.get("warnings") or []:
