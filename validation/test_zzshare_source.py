@@ -617,6 +617,13 @@ def l1():
     # 财务基本面按季更新且接口慢（实测 finance_latest 18.7s）→ TTL 12h，重复调用不再等
     assert ZZ._ttl_for("v3/fundamentals/valuation/latest", {}) == 43200.0
     assert ZZ._ttl_for("v3/fundamentals/indicator/pit/2026-09-30", {}) == 43200.0
+    # ★2026-12-07 分层 TTL（压住匿名 80 次/小时）：静态清单 24h、日内例行 6h；
+    #   并且**历史日期优先**（历史数据不会变，不能被 6h 分层吃掉）。
+    assert ZZ._ttl_for("v3/market/trade/days", {}) == 86400.0
+    assert ZZ._ttl_for("v3/market/basic/list", {}) == 86400.0
+    assert ZZ._ttl_for("v3/open/review/uplimit/hot", {}) == 21600.0
+    assert ZZ._ttl_for("v3/market/hot/list", {}) == 21600.0
+    assert ZZ._ttl_for("v3/open/review/uplimit/hot", {"date1": "2000-01-01"}) == 43200.0
 
 
 def l2():

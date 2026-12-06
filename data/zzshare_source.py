@@ -103,6 +103,7 @@ TOKEN_ONLY_PATHS = (
     "v3/market/kline/realtime",       # rt_k（官方 20 次/分钟，匿名 1 次/分钟且随即 429）
     "v3/market/trend/",               # trend_minute / trend_minute_date
     "v3/ai-report/",                  # ai_report_list / ai_report_detail（匿名必拒）
+    "v3/topic/",                      # 题材库 4 个接口（匿名一律 Not authenticated）
 )
 
 
@@ -282,12 +283,24 @@ def _ttl_for(path: str, params: Dict[str, Any]) -> float:
     for frag in _NO_CACHE_FRAG:
         if frag in low:
             return 0.0
+    # ★2026-12-07：分层 TTL，压住匿名档 80 次/小时的压力（昨晚三次整源卡死都源于此）。
+    #   静态清单：一天最多变一次 → 24h（这类接口没有日期参数，放前面安全）
+    for frag in ("trade/days", "stock/basic", "basic/", "codes", "board/list",
+                 "theme/", "topic/table/list"):
+        if frag in low:
+            return 86400.0
+    # ★历史数据永不改变 → 12h。必须**先于**下面的"日内例行 6h"，
+    #   否则 `review/uplimit?date1=2000-01-01` 会被 6h 分层吃掉。
     blob = " ".join(str(v) for v in (params or {}).values())
     dates = re.findall(r"(20\d{2})-?(\d{2})-?(\d{2})", blob)
     if dates:
         today = datetime.now().strftime("%Y%m%d")
         newest = max("".join(d) for d in dates)
         return 43200.0 if newest < today else 3600.0
+    #   日内会变、但滞后半日可接受 → 6h
+    for frag in ("review/uplimit", "lhb/", "hot/", "sentiment/", "board/", "sector/"):
+        if frag in low:
+            return 21600.0
     return 3600.0
 
 
@@ -1519,6 +1532,85 @@ PROBE_ARGS: Dict[str, Dict[str, Any]] = {
 }
 
 
+# ── token 写入与自检（★2026-12-07）──────────────────────────────────────────
+def _cred_file() -> Path:
+    """凭据文件路径：优先 %APPDATA%\\zzshare\\credentials.env，退到仓内 config/。"""
+    appdata = os.environ.get("APPDATA")
+    if appdata:
+        return Path(appdata) / "zzshare" / "credentials.env"
+    return BASE / "config" / "credentials.env"
+
+
+def set_token(key: str, verify: bool = True) -> Dict[str, Any]:
+    """写入凭据文件并（可选）当场验证。返回 {ok, path, verified, detail, unlocked}。"""
+    key = str(key or "").strip()
+    out: Dict[str, Any] = {"ok": False, "path": str(_cred_file())}
+    if len(key) < 8 or " " in key:
+        out["detail"] = "token 太短或含空格，请检查是否复制完整"
+        return out
+    p = _cred_file()
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        lines = []
+        if p.exists():
+            for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
+                if not ln.strip().startswith("ZZSHARE_TOKEN="):
+                    lines.append(ln)
+        lines.append(f"ZZSHARE_TOKEN={key}")
+        p.write_text("\n".join(lines).strip() + "\n", encoding="utf-8")
+    except Exception as exc:                              # noqa: BLE001
+        out["detail"] = f"写入失败 {type(exc).__name__}: {exc}"
+        return out
+    out["ok"] = True
+    # 清缓存，让 token() 立刻读到新值
+    _TOKEN_CACHE.update({"at": 0.0, "value": ""})
+    out["token_state"] = "configured" if token() != "anonymous" else "anonymous"
+
+    if verify:
+        try:
+            c = ZzApi(use_cache=False)
+            r = c.call("trend_minute", code="600519")   # 典型 token-only 接口
+            unlocked = bool(r)
+            out["verified"] = unlocked
+            out["unlocked"] = unlocked
+            out["detail"] = "token 有效，token-only 接口已可用" if unlocked else "token 已写入但接口仍返回空"
+        except Exception as exc:                          # noqa: BLE001
+            out["verified"] = False
+            out["detail"] = f"token 已写入，但验证失败：{type(exc).__name__}: {str(exc)[:120]}"
+    return out
+
+
+def token_status() -> Dict[str, Any]:
+    """当前 token 来源与**可解锁接口**清单（不探测，只读配置）。"""
+    env = os.environ.get("ZZSHARE_TOKEN", "").strip()
+    src = ""
+    if env:
+        src = "环境变量 ZZSHARE_TOKEN"
+    else:
+        for cand in (_cred_file(), BASE / "config" / "credentials.env"):
+            try:
+                if cand.exists():
+                    for ln in cand.read_text(encoding="utf-8", errors="replace").splitlines():
+                        if ln.strip().startswith("ZZSHARE_TOKEN="):
+                            src = str(cand)
+                            break
+            except Exception:                             # noqa: BLE001
+                pass
+            if src:
+                break
+    if not src:
+        try:
+            import yaml  # noqa: PLC0415
+            cfg = yaml.safe_load((BASE / "config" / "params.yaml").read_text(encoding="utf-8")) or {}
+            if str(((cfg.get("data") or {}).get("zzshare") or {}).get("token") or "").strip():
+                src = "config/params.yaml → data.zzshare.token"
+        except Exception:                                 # noqa: BLE001
+            pass
+    locked = [n for n, e in SPEC.items() if token_only(e.get("path") or "")]
+    return {"ok": True, "configured": bool(src), "source": src or "（未配置，匿名档）",
+            "token_only_endpoints": len(locked), "token_only_names": locked,
+            "how_to": "python -X utf8 -m data.zzshare_source --set-token <你的KEY>"}
+
 def probe(caps_: Optional[Iterable[str]] = None, save: bool = True,
           use_cache: bool = True) -> Dict[str, Any]:
     """逐能力探活并计时（每个能力只用其默认接口的最小参数）。
@@ -1611,7 +1703,36 @@ def main(argv: Optional[List[str]] = None) -> int:
     ap.add_argument("--cache-clear", action="store_true", help="清空响应缓存")
     ap.add_argument("--no-cache", action="store_true", help="本次调用不走缓存")
     ap.add_argument("--json", action="store_true")
+    ap.add_argument("--set-token", default="",
+                    help="写入 ZZSHARE_TOKEN 到凭据文件并当场验证")
+    ap.add_argument("--token-status", action="store_true",
+                    help="报告 token 来源与可解锁的 token-only 接口")
     a = ap.parse_args(argv)
+
+    if a.token_status:
+        st = token_status()
+        if a.json:
+            print(json.dumps(st, ensure_ascii=False, indent=1))
+        else:
+            print(f"token 是否配置：{'是' if st['configured'] else '否'}")
+            print(f"来源：{st['source']}")
+            print(f"受限接口：{st['token_only_endpoints']} 个 "
+                  f"({'、'.join(st['token_only_names'][:8])}{' …' if st['token_only_endpoints'] > 8 else ''})")
+            print(f"配置方法：{st['how_to']}")
+        return 0
+
+    if a.set_token:
+        r = set_token(a.set_token)
+        if a.json:
+            print(json.dumps(r, ensure_ascii=False, indent=1))
+        else:
+            print(f"凭据文件：{r['path']}")
+            print(f"写入：{'成功' if r.get('ok') else '失败'}")
+            if r.get("verified") is not None:
+                print(f"验证：{'通过' if r['verified'] else '未通过'} — {r.get('detail', '')}")
+            elif r.get("detail"):
+                print(f"说明：{r['detail']}")
+        return 0 if r.get("ok") else 1
 
     if a.no_cache:
         globals()["CACHE_ON"] = False
