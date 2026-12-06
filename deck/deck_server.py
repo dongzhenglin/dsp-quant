@@ -1479,6 +1479,18 @@ def api_zzshare_catalog() -> dict:
             if st.get("ok") is False:
                 br = bench_by_cap.get(cap) or {}
                 win = str(br.get("winner") or "")
+                # ★C2：若基准里该能力**除 zzshare 外没有任何可用候选**，如实标"无替代源"。
+                others_ok = [c for c in (br.get("candidates") or [])
+                             if str(c.get("source")) != "zzshare" and c.get("ok")]
+                # 判据二：该能力**所有接口都是 token-only**（zzshare 独家，且匿名必拒）
+                # → 没有替代源可言。这样"无替代源"是有依据的陈述，不是猜。
+                try:
+                    all_token_only = bool(eps) and all(
+                        ZZ.token_only((ZZ.SPEC.get(e) or {}).get("path") or e) for e in eps)
+                except Exception:                         # noqa: BLE001
+                    all_token_only = False
+                if not win and not others_ok and (br or all_token_only):
+                    item["no_alternative"] = True
                 if win and win != "zzshare":
                     cand = next((c for c in (br.get("candidates") or [])
                                  if str(c.get("source")) == win and c.get("ok")), None)

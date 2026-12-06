@@ -1201,6 +1201,9 @@
                 : '<span class="d2-b grey">未探测</span>';
       // ★2026-12-06：探活失败不等于"这类数据拿不到"。若该能力由别的源供货
       //   （如 trend 由腾讯分时兜底），明确标出来，避免被读成整类不可用。
+      if (okk === false && c.no_alternative) {
+        badge += ' <span class="d2-b grey" title="基准里该能力没有其它可用数据源">无替代源</span>';
+      }
       if (okk === false && c.fallback) {
         badge += ' <span class="d2-b y" title="该能力由其它数据源供货，不依赖本源的凭据">' +
           '另有可用源：' + esc(c.fallback.software || c.fallback.source) + '</span>';
