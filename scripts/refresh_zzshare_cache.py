@@ -120,7 +120,8 @@ def main(argv=None) -> int:
 
     # ★2026-12-06：配额前置。匿名档 80 次/小时，bench(~13)+probe(~17) 需 ~30 次；
     #   不足就**主动跳过**并保留旧快照，而不是跑出一堆失败再覆盖好数据。
-    need = 35
+    # bench(repeat=2) ≈26 + probe ≈15 + 财务预热 2 ≈ 43，留 20% 余量 ⇒ 60
+    need = 60
     try:
         from data import zzshare_source as _ZZ  # noqa: PLC0415
         q = _ZZ.quota_status()
