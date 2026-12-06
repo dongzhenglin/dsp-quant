@@ -255,6 +255,11 @@ def _ttl_for(path: str, params: Dict[str, Any]) -> float:
     low = str(path)
     if "kline/realtime" in low:
         return RTK_TTL                  # 匿名 1 req/min；60s 缓存刚好不超限
+    # ★2026-12-06：财务基本面按季更新，但接口很慢（实测 finance_latest 18.7s、
+    #   finance_balance 10.4s）。这类数据 1 小时内不会变，TTL 给 12h，
+    #   让重复调用直接命中缓存（既省配额也省 18 秒）。
+    if "fundamentals/" in low:
+        return 43200.0
     for frag in _NO_CACHE_FRAG:
         if frag in low:
             return 0.0

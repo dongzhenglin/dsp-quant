@@ -614,6 +614,9 @@ def l1():
     assert ZZ._ttl_for("v3/market/kline/day/600519.SH",
                        {"start_date": "20200101", "end_date": "20200110"}) == 43200.0
     assert ZZ._ttl_for("v3/open/review/uplimit/hot", {"date1": "2000-01-01"}) == 43200.0
+    # 财务基本面按季更新且接口慢（实测 finance_latest 18.7s）→ TTL 12h，重复调用不再等
+    assert ZZ._ttl_for("v3/fundamentals/valuation/latest", {}) == 43200.0
+    assert ZZ._ttl_for("v3/fundamentals/indicator/pit/2026-09-30", {}) == 43200.0
 
 
 def l2():
