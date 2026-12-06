@@ -1546,6 +1546,16 @@ def main():
     run_step("因子归因库（推荐质量）", [PY, "-X", "utf8", str(BASE / "data" / "build_factor_pitch_db.py")], timeout=300)
     run_step("统一查询库 unified.db", [PY, "-X", "utf8", str(BASE / "data" / "build_unified_db.py")], timeout=1200)
     run_step("因子池报告", [PY, "-X", "utf8", str(BASE / "factors" / "pool" / "lifecycle.py"), "--report"], timeout=300)
+    # ★2026-12-06 新增：**因子衰减体检（quantlab·只提示）**。
+    #   为什么放在这里：紧跟「因子池报告」——生命周期脚本刚把每个因子的最新评估写进
+    #   factor_pool.db / unified.factor_health_snap，这一步消费同一天的快照，做
+    #   「近期 vs 自身基线」的衰减判定，产出 output/quantlab/decay_alerts_<日期>.json。
+    #   为什么 soft=True：它只产出**提示**，不参与决策链、不改任何 factor status；
+    #   让一个告警作业把整条日链判失败，代价远大于收益（同 C5 保底步骤的处置）。
+    #   边界（业主明确要求）：**只提示，不自动下线** —— 作业内部不写 factor_pool.db。
+    run_step("因子衰减体检（quantlab·只提示）",
+             [PY, "-X", "utf8", str(BASE / "quantlab" / "jobs" / "decay_daily.py")],
+             timeout=600, soft=True)
     # ★2026-08-11 管道落地验证（8 项：交易日/五强/共识/机会池/拥挤/Pitch分档直通/强因子/短线因子）
     try:
         run_step("管道落地验证", [PY, "-X", "utf8", str(BASE / "data" / "verify_day_pipeline.py")], timeout=300)

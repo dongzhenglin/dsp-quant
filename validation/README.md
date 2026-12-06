@@ -13,10 +13,12 @@
 .\.venv\Scripts\python.exe -B -X utf8 validation\test_stress_suites.py
 ```
 
-## 二、守卫摘录（★套件实际 170 条；本表为可解析条目摘录；★条数以 ast 读 SUITES 长度为准）
+## 二、守卫摘录（★套件实际 172 条；本表为可解析条目摘录；★条数以 ast 读 SUITES 长度为准）
 
 | 守卫文件 | 覆盖内容 |
 |---|---|
+| `test_quantlab_fundamental.py` | ★**quantlab 财务/估值宽表（PIT）**：20 个 `fund:*`/`val:*` 列覆盖率 ≥95%；**2024 年报（174.14B）只在公告日 2025-04-03 可见**（前一日仍是 168.37B 三季报 TTM）；**累计→单季判定往返恒等、单季不误判**；`pb×权益 ≈ close×股本`（1.11~1.12，口径差已登记）；**毛利口径三重校验**（茅台 0.45~0.60 / 银行 NaN / 与「毛利率×TTM营收」中位差 ≤5%）；fundamental zoo **20/20 可测、0 跳过**；空面板/指数代码反证；三个财务估值库只读；存活表 **5/5 库**。**约 35 秒** |
+| `test_quantlab_followups.py` | ★**quantlab 三项后续**：① `bench --zoo all` 全库存活表（**同面板口径** / 计数自洽 / 归档读回 / 库级失败显式 / 同式去重）；② 因子衰减日更（计数合计==在池数、稳定 vs 骤降反证、**只提示：`factor_pool.db` mtime/size 一字节不动**、日链 `soft=True`、子进程入口 rc=0）；③ 持仓风险（Σ逐标的贡献==组合年化波动 1e-6、名称来自 `stock_basic`、无行情必失败、`pitch.html`+deck 端点接线、API 缓存）。**约 25 秒** |
 | `test_quantlab_core.py` | ★**2026-12-06 quantlab 组**（Vibe-Trading 移植）：19 个数学原语模块可导入 + 34 条数值自检（BS/VaR/回撤区间/DSR/purged 折/事件研究/因子模型/中性化/Brinson/HRP/ADF）+ provenance 纪律 + 缺依赖只在调用期降级。**反证**：BS 判据区分力、DSR 随 n_trials 单调、ADF 无 statsmodels 可用 |
 | `test_quantlab_analysis.py` | ★**quantlab 组**：指标/回撤区间/风险透视/自助法·滚动·蒙卡/优化器。**反证**：`period_returns` 恒等式（错 cash 必败）、回撤段数与核心层一致、风险贡献可加（Σ=年化波动）、自助法分开噪声与 edge、无网络/取数 import |
 | `test_quantlab_factors.py` | ★**quantlab 组**：478 alpha 库存（101/191/154/12/20）+ 478 全量 compute 扫描 + provenance。**反证**：未知 alpha 报错、缺列抛 `SkipAlpha`、前瞻收益真前瞻（h=1 等于 shift(-1)、末 h 行 NaN）、IC 区分力（planted=1.0 / noise=−0.056） |

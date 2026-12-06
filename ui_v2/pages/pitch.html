@@ -57,6 +57,9 @@
   <div class="v2-card anim-fade-in-up" id="holdings-strip" style="margin-top:10px;display:none">
     <h2 style="font-size:14px"> 当前持仓 <span class="tag" id="holdings-strip-tag">…</span></h2>
     <div id="holdings-strip-body" style="margin-top:8px"><span class="mini" style="opacity:.6">加载中…</span></div>
+    <!-- ★2026-12-06 持仓风险体检（quantlab · /api/quantlab/holdings_risk）：
+         逐标的波动贡献（欧拉分解，可加）+ 相关性 + 本段回撤区间。只诊断，不产生指令。 -->
+    <div id="holdings-risk-body" style="margin-top:8px;display:none"></div>
   </div>
 
 </div>
@@ -199,9 +202,52 @@
           '<a href="/holdings" style="margin-left:2px;color:var(--navy2);font-size:12px">持仓明细 →</a></div>';
       }
       box.style.display = '';
+      loadHoldingsRisk(held);
     }).catch(function () { /* 降级：隐藏持仓条 */ });
   }
   loadHoldingsStrip();
+
+  // ★2026-12-06 持仓风险体检（quantlab）：逐标的波动贡献 + 相关性 + 本段回撤区间。
+  //   数据全部来自 /api/quantlab/holdings_risk（服务端跑 risk_xray），页面不硬编码任何业务数字。
+  //   口径：等权（系统无逐票市值字段）、qfq 收盘、起点 = 最早建仓日。
+  function loadHoldingsRisk(held) {
+    var box = document.getElementById('holdings-risk-body');
+    if (!box) return;
+    var flat = (held || []).map(function (p) { return p && p.code; }).filter(Boolean);
+    if (!flat.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    var codes = encodeURIComponent(flat.join(','));
+    LW.api.get('/api/quantlab/holdings_risk?codes=' + codes).then(function (r) {
+      if (!r || !r.ok) { box.style.display = 'none'; return; }
+      var pct = function (v) {
+        return (v == null || isNaN(v)) ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(1) + '%';
+      };
+      var pp = function (v) {
+        return (v == null || isNaN(v)) ? '—' : (v >= 0 ? '+' : '') + v.toFixed(1) + 'pp';
+      };
+      var top = (r.contributions || []).slice(0, 3).map(function (c) {
+        var col = (c.risk_contribution_ann || 0) >= 0 ? '#eb5757' : '#27ae60';
+        return '<span style="margin-right:12px">' + R.esc(c.name || c.code) +
+          ' <b style="color:' + col + '">' + pp((c.risk_contribution_ann || 0) * 100) + '</b>' +
+          ' <span style="opacity:.55">' + (c.contribution_pct == null ? '—' : c.contribution_pct.toFixed(0) + '%') + '</span></span>';
+      }).join('');
+      var dd = r.drawdown_episodes || {};
+      var corr = (r.correlation && r.correlation.max != null) ? r.correlation.max.toFixed(2) : '—';
+      var dr = (r.diversification && r.diversification.diversification_ratio != null)
+        ? r.diversification.diversification_ratio.toFixed(2) : '—';
+      box.innerHTML = '<div class="mini" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">' +
+        '<span class="tag">风险体检</span>' +
+        '<span>年化波动 <b>' + pct(r.portfolio_vol_ann) + '</b></span>' +
+        '<span>本段回撤 <b style="color:#27ae60">' + pct(r.current_drawdown) + '</b>' +
+        (dd.n_episodes != null ? '（' + dd.n_episodes + ' 段 / ' + dd.bars + ' 日）' : '') + '</span>' +
+        '<span>相关性 max <b>' + corr + '</b></span>' +
+        '<span>分散比 <b>' + dr + '</b></span>' +
+        '<span style="width:100%">波动贡献：' + (top || '—') + '</span>' +
+        '<span style="opacity:.5;width:100%">' +
+        (r.weighting === 'equal' ? '等权' : r.weighting) + ' · 贡献之和=组合年化波动 · 只诊断不产生指令' +
+        '</span></div>';
+      box.style.display = '';
+    }).catch(function () { box.style.display = 'none'; });
+  }
   // ★P0-1 审批联动：任意 buy/drop/undo（含卡片侧）→ 指令卡同步刷新；_done 预填完成后也刷新一次
   LW.decide.on(function () { loadBuyOrder(); loadHoldingsStrip(); });
 

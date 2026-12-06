@@ -2027,6 +2027,13 @@ class Handler(BaseHTTPRequestHandler):
                 if _ep == "regime":
                     return self._send_json(_qlab.regime(_qg("names", "hs300,zz500,zz1000"),
                                                         _qg("start", "2022-01-01"), _qg("end")))
+                if _ep == "holdings_risk":
+                    # 决策页「持仓区」用：codes 省略则走 live_holdings（持仓单一真源）
+                    return self._send_json(_qlab.holdings_risk(
+                        _qg("codes"), int(_qg("days", "250") or 250), _qg("weights")))
+                if _ep == "survival":
+                    # 全库 alpha 存活表（只读 output/quantlab/alpha_survival_latest.json）
+                    return self._send_json(_qlab.survival())
                 if _ep == "strategies":
                     return self._send_json(_qlab.strategies(int(_qg("limit", "100") or 100)))
                 if _ep == "decay":
@@ -2037,7 +2044,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._send_json({"ok": False, "error": f"未知端点 /api/quantlab/{_ep}",
                                         "endpoints": ["status", "zoos", "alphas", "bench",
                                                       "archives", "deepcheck", "riskxray",
-                                                      "regime", "strategies", "decay", "selftest"]}, 404)
+                                                      "regime", "holdings_risk", "survival",
+                                                      "strategies", "decay", "selftest"]}, 404)
             except Exception as e:
                 import traceback as _tb
                 _tb.print_exc()

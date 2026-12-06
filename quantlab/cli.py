@@ -51,15 +51,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--zoo", default=None)
     p.add_argument("--limit", type=int, default=20)
 
-    p = sub.add_parser("bench", help="严格 IC 基准（随机对照）")
-    p.add_argument("--zoo", default="academic")
+    p = sub.add_parser("bench", help="严格 IC 基准（随机对照）；`--zoo all` = 全库存活表并归档")
+    p.add_argument("--zoo", default="academic", help="库名，或 all（478 个全跑，自动归档）")
     p.add_argument("--n", type=int, default=100, help="股票池大小（PIT 成交额前 n）")
     p.add_argument("--start", default="2023-01-01")
     p.add_argument("--end", default=None)
     p.add_argument("--horizon", type=int, default=5)
     p.add_argument("--top", type=int, default=20)
     p.add_argument("--seed-count", type=int, default=5, dest="n_random_seeds")
+    p.add_argument("--no-archive", action="store_true", help="`--zoo all` 时不落盘（只打印）")
     p.add_argument("--json", default=None)
+
+    sub.add_parser("survival", help="读取最近一次全库存活表（alpha_survival_latest）")
+    # `survival` 也接受 --json（与其它子命令一致）
+    _sv = sub.choices["survival"]
+    _sv.add_argument("--json", default=None)
 
     sub.add_parser("archives", help="列出回测归档")
     p = sub.add_parser("deepcheck", help="回测深度体检")
@@ -99,8 +105,29 @@ def main(argv: Sequence[str] | None = None) -> int:
     elif a.cmd == "alphas":
         _out(api.alphas(a.zoo, a.limit))
     elif a.cmd == "bench":
+        if str(a.zoo).lower() == "all":
+            from quantlab.adapters import factor_bench as fb
+
+            def _prog(i, n, z):
+                print("[%d/%d] %s ..." % (i + 1, n, z), flush=True)
+
+            all_res = fb.run_all_zoos(n=a.n, start=a.start, end=a.end, horizon=a.horizon,
+                                      top=a.top, n_random_seeds=a.n_random_seeds,
+                                      progress=_prog)
+            table = fb.survival_table(all_res, top=max(a.top, 200))
+            out = {"ok": bool(table.get("ok")), **table}
+            if not a.no_archive:
+                out["archived"] = fb.archive_survival(table)
+            _out(out, a.json)
+            return 0 if out.get("ok") else 1
         r = api.bench(a.zoo, a.n, a.start, a.end, a.horizon, a.top,
                       n_random_seeds=a.n_random_seeds)
+        _out(r, a.json)
+        return 0 if r.get("ok") else 1
+    elif a.cmd == "survival":
+        from quantlab.adapters import factor_bench as fb
+
+        r = fb.latest_survival()
         _out(r, a.json)
         return 0 if r.get("ok") else 1
     elif a.cmd == "archives":

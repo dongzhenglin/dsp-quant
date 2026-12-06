@@ -330,6 +330,8 @@ SUITES = [
     ("test_quantlab_strategy.py", "★2026-12-06 quantlab/strategy：策略库 SQLite 往返/幂等 + 衰减判定（稳定 healthy vs 骤降 critical，horizon 改结论）+ 反过拟合守卫 + 证据门 fail-closed + 默认路径不落生产"),
     ("test_quantlab_adapters.py", "★2026-12-06 quantlab/adapters 真实数据端到端：bars.db 宽表收益口径恒等 + 基准到数据日 + PIT 池 + academic 基准随机对照 + 回测深度体检（回撤区间/DSR/JSON 安全）+ 篮子风险贡献可加 + regime 反证 + 只读"),
     ("test_quantlab_api.py", "★2026-12-06 quantlab deck API：11 端点齐备 + 严格 JSON 安全与体积预算 + 未知 zoo/坏 key/空 weights 全 ok:false 不抛 + 缓存 + CLI rc=0 + 只读不落文件"),
+    ("test_quantlab_followups.py", "★2026-12-06 quantlab 三项后续：① `--zoo all` 存活表（同面板口径 / 计数自洽 / 归档读回 / 库级失败显式 / 同式去重）② 衰减日更（计数合计=在池数 / 稳定vs骤降反证 / **只提示：factor_pool.db 一字节不动** / 日链 soft=True / 子进程入口）③ 持仓风险（Σ贡献=年化波动 / 名称来自 stock_basic / 无行情必失败 / 页面+路由接线 / API 缓存）"),
+    ("test_quantlab_fundamental.py", "★2026-12-06 quantlab 财务/估值宽表（PIT）：20 列覆盖率 / **2024 年报只在公告日 2025-04-03 可见（前一日仍是三季报 TTM）** / **累计→单季判定往返 + 单季不误判** / pb×权益≈close×股本跨源一致 / fundamental zoo **20/20 可测** / 空面板与指数代码反证 / 三库只读 / 存活表 5/5 库"),
 ]
 
 print("== R38 组：既有 stress 套件接入（防「漂移检测器无人跑」）==")

@@ -115,7 +115,7 @@ DSHQuant 已有生产级撮合（`backtest/bt_runner.py`：T+1 开盘成交、�
 
 ## 五、验证（可复跑，数字为实测）
 
-### 5.1 六套守卫（已挂进第九套件，套件 **164 → 170**）
+### 5.1 六套守卫（已挂进第九套件；本日后又加 1 条，套件 164 → 170 → 171，见 §九④）
 
 ```powershell
 .venv\Scripts\python.exe -B -X utf8 validation\test_quantlab_core.py       # PASS 8 / FAIL 0
@@ -219,7 +219,7 @@ A9  空收益 ok=False     A10 write=False 不落新文件
 ### 5.5 既有套件回归
 
 ```powershell
-.venv\Scripts\python.exe -B -X utf8 validation\test_stress_suites.py        # 第九套件 170 条
+.venv\Scripts\python.exe -B -X utf8 validation\test_stress_suites.py        # 第九套件 171 条（170 + 三项后续守卫）
 .venv\Scripts\python.exe -B -X utf8 validation\_selfcheck_readme.py        # README 计数 == SUITES 长度
 .venv\Scripts\python.exe -B -X utf8 validation\test_docs_index.py          # 文档无孤儿
 .venv\Scripts\python.exe -B -X utf8 validation\test_page_route_inventory.py
@@ -267,39 +267,249 @@ A9  空收益 ok=False     A10 write=False 不落新文件
 | 项 | 实测 |
 |---|---|
 | 四层 selftest | **75 / 0** |
-| 六套守卫 | **53 / 0**（8+10+7+9+10+9） |
-| 第九套件 | 见 §5.4 实跑（164 → **170**） |
+| 六套守卫 → 七套守卫 | **68 / 0**（8+10+7+9+10+9 + 三项后续 15，见 §九④） |
+| 第九套件 | 见 §5.4 实跑（164 → **170**）；三项后续后 **171**（§九④） |
 | `/api/quantlab/*` | 11 个端点全部 200（起 8891 端口实例实测后关闭） |
 | CLI | `status/zoos/alphas/bench/deepcheck/riskxray/regime/strategies/decay/selftest` 全部 rc=0 |
 | 真实数据 | bars.db 数据日 **2026-12-04**；面板 950 日 × 40 只；基准 708 根 |
 | 生产写入 | **0**（只读库；`output/quantlab/` 仅 `--write` 时落 JSON） |
 
-### 7.1 并发会话造成的**非本轮**红项（如实登记，不当成本轮成绩）
+### 7.1 第九套件全量实跑（170 条）与**非本轮**红项
 
-本轮作业期间，同一仓另有会话在移植 zzshare / qstock / myhhub / tick-stock-panel /
-quant-dashboard / em·tdx 桥接（R788~R792），它们**尚未登记**自己新增的文档/页面/配置，
-因此下列守卫在收尾时是红的——**与本轮改动无关**，本轮文件均不在其清单里：
+```powershell
+.venv\Scripts\python.exe -B -X utf8 validation\test_stress_suites.py
+# -> PASS 155 / FAIL 15（耗时 ~35 分钟；本轮 6 条 quantlab 守卫全部 OK/rc=0）
+```
 
-| 守卫 | 红项 | 内容 |
+**本轮 6 条全部通过**（套件内原文）：
+
+```
+OK  test_quantlab_core.py      rc==0  尾部=PASS 8  / FAIL 0
+OK  test_quantlab_analysis.py  rc==0  尾部=PASS 10 / FAIL 0
+OK  test_quantlab_factors.py   rc==0  尾部=PASS 7  / FAIL 0
+OK  test_quantlab_strategy.py  rc==0  尾部=PASS 9  / FAIL 0
+OK  test_quantlab_adapters.py  rc==0  尾部=PASS 10 / FAIL 0
+OK  test_quantlab_api.py       rc==0  尾部=PASS 9  / FAIL 0
+```
+
+15 条红**全部来自并发会话/数据态**，逐条已核（本轮文件均不在清单里）：
+
+| 守卫 | 红项（实测） | 归属 |
 |---|---|---|
-| `test_docs_index.py` | B1 孤儿文档 | `zzshare移植与多源效率调度_20261206.md`、`专业财务数据评估_20261205.md`、`信号落盘与归因_20261206.md`、`功能新增表_20261205.md`、`同花顺三策略移植_20261206.md`、`同花顺移植_20261206.md`（数量随并发推进变化） |
-| `test_page_route_inventory.py` | C1 未登记页面路由 | `/em`、`/em.html`、`/tdx`、`/tdx.html` |
-| `test_config_template_coverage.py` | B1 缺 `.example` | `config/factor_rules.yaml`、`strategies_dsl.yaml`、`tasks_auto.yaml` |
-| `test_config_inventory.py` | B4 逐份表落后 | 同上 3 份未进 `config/README.md` |
+| `test_agents_budget.py` | AGENTS.md **66,260 B** > 60,000（本轮改动前已是 **66,356 B**） | 既存超限；本轮把新增段落压到最短（净 **−96 B**） |
+| `test_docs_index.py` | ~~B1 孤儿文档~~ **已清零**（2026-12-06 晚：把并发会话的 **13 份**新文档补登进 `docs/README.md`；`test_docs_index` 现 **16/0**） | 已处置 |
+| `test_page_route_inventory.py` | C1 未登记页面路由 `/em`、`/em.html`、`/tdx`、`/tdx.html` | 并发会话（EM/TDX 桥接） |
+| `test_config_template_coverage.py` / `test_config_inventory.py` | `config/{factor_rules,strategies_dsl,tasks_auto}.yaml` 缺 `.example` / 未进 `config/README.md` | 并发会话 |
+| `test_task_install_parity.py` | 配置 **46** vs 机器 **45**，缺装 `LWQuant-Dashboard` | 并发会话（新增 10 条任务未装机） |
+| `test_task_health.py` | `LWQuant-EmTdxPipeline` failed、`LWQuant-DatasourceUpdate` 仍挂账 | 并发会话 |
+| `test_contract_freshness.py` | B1 契约表滞后（`bar_meta`=2 等，允许 7） | 数据态 |
+| `test_script_bootstrap_order.py` | `data/eastmoney_source.py` import@L67 早于引导 | 并发会话（17:54 改动该文件） |
+| `test_assertion_strength.py` | `validation/test_gm_source.py:130[vacuous]` | 既存（R733） |
+| `test_audit_false_alarm_fixes.py` | C3 timing 新鲜度 `age_h=43.6` | 数据态 |
+| `test_ui_menu_flat.py` / `test_downloader_fixes_A.py` | 与并发新增页面/下载器改动相关 | 并发会话 |
+
+> 另注：套件包装器自身有「`rc==0` 却显示 `XX`」的既有计数缺陷（AGENTS.md R360 已登记），
+> 上表是按**各测试自己的 PASS/FAIL 行**核对后的真实归属。
 
 本轮**自己的**两份文档（`移植Vibe-Trading量化能力_20261206.md`、`今日状态快照_20261206.md`）
-已登记进 `docs/README.md`；`/api/quantlab/*` 属 API 路由，未被页面路由守卫计入。
+已登记进 `docs/README.md`；`/api/quantlab/*` 属 API 路由，未被页面路由守卫计入
+（`test_openapi_drift.py` 实跑 `PASS 5 / FAIL 0`）。
 
 ---
 
 ## 八、后续可做（不在本轮）
 
+> ★**2026-12-06 晚已执行 §九 三项**（① 全库存活表 ② 衰减进日链 ③ 持仓风险进决策页）；
+> 下面保留原计划文本，已完成项在 §九 标注。
+
 1. 把 `bench --zoo all` 的**全库 478 alpha 一次跑完**并归档（约 8~15 min/池），
-   形成「A 股 alpha 存活表」；再把 confirmed_alive 送九步。
+   形成「A 股 alpha 存活表」；再把 confirmed_alive 送九步。—— **已完成，见 §九①**
 2. 把 `decay` 接进每日链：对 `factor_pool` 里的在池因子每日写 `BenchResult`，
-   由 `evaluate_strategy_decay` 出 `decayed/critical` 提示（**只提示不自动下线**）。
-3. 把 `risk_xray` 接进决策页持仓区（逐标的波动贡献 + 相关性），替代当前只显示权重。
+   由 `evaluate_strategy_decay` 出 `decayed/critical` 提示（**只提示不自动下线**）。—— **已完成，见 §九②**
+3. 把 `risk_xray` 接进决策页持仓区（逐标的波动贡献 + 相关性），替代当前只显示权重。—— **已完成，见 §九③**
 4. `fit_garch`/`fit_markov_regime` 若需要，再单独评估装 `arch`/`statsmodels`（本轮
    明确不装，避免动 venv）。
+5. `fundamental` zoo（21 个 alpha）缺 `fund:*/val:*` 财务估值宽表：接成面板后
+   存活表即可覆盖全部 5 个库（见 §九① 的实测缺口）。
+
+---
+
+## 九、三项后续落地（2026-12-06 晚）
+
+### 九① `bench --zoo all`：全库 alpha 存活表并归档
+
+> ★**后续已补齐**：`fundamental` 库当时因缺 `fund:*`/`val:*` 宽表未测（4/5 库、436 个）；
+> 2026-12-06 晚接通财务估值宽表（见 **§十**）后重跑为 **5/5 库、474 个**。
+
+```powershell
+.venv\Scripts\python.exe -m quantlab bench --zoo all --n 100 --start 2023-01-01 `
+    --end 2025-12-31 --horizon 5 --top 20          # 自动归档（--no-archive 可关）
+.venv\Scripts\python.exe -m quantlab survival       # 读最近一次归档（不重算）
+```
+
+**一次取数、逐库跑完**（`run_all_zoos` 复用同一面板 ⇒ 五库 `alpha_t` 严格可比；
+`elapsed_s=117.84`）。实测（100 只成交额 top / 727 根 / h=5 / 5 seeds）：
+
+| 库 | 可测 | confirmed_alive | train_only | noise | reversed_strict | 存活率 |
+|---|---|---|---|---|---|---|
+| alpha101 | 82 | 4 | 6 | 68 | 4 | 4.9% |
+| gtja191 | 188 | 5 | 8 | 142 | 33 | 2.7% |
+| qlib158 | 154 | 1 | 10 | 132 | 11 | 0.7% |
+| academic | 12 | 0 | 3 | 8 | 1 | 0.0% |
+| fundamental | — | — | — | — | — | 需 `fund:*`/`val:*` 面板（未接入，非代码问题） |
+| **合计** | **436** | **10** | 27 | 350 | 49 | **2.3%** |
+
+* **10 条 confirmed_alive，但按公式/数指纹去重只有 8 个独立发现**：
+  `gtja191_042 ≡ alpha101_040`、`gtja191_120 ≡ alpha101_042`（跨库同式重复，
+  表里以 `dup_of` 标注）——不标就会把「1 个信号」读成「2 个」。
+* 头部：`alpha101_040 alpha_t=5.824（OOS 3.551、IC 4.39% vs 随机 −0.02%）`、
+  `alpha101_042 5.713`、`gtja191_172 5.619（OOS 4.008）`、`qlib158_rsqr20 5.561（OOS 4.245）`、
+  `gtja191_186 5.138`。
+* 归档产物（3 个）：`output/quantlab/alpha_survival_<stamp>.json`、
+  `alpha_survival_latest.json`、`alpha_survival_latest.md`（含各库存活率 + 存活清单）。
+* 与既有结论一致：**qlib158 存活率 0.7%、gtja191 2.7%** —— 本仓此前「全量入池不可行」
+  的判断得到随机对照口径的复现；不同点是这次能说出「为什么」（142+132 条与随机不可区分、
+  33+11 条显著反向）。
+* **缺口如实**：`fundamental` 库 21 个 alpha 需要 17 个 `fund:*` + 4 个 `val:*` 列，
+  本仓财务表尚未接成宽表 ⇒ 存活表覆盖 **4/5 库（436/478）**，不是「跑完了 478」。
+
+### 九② 因子衰减体检进每日链（只提示，不自动下线）
+
+新作业 `quantlab/jobs/decay_daily.py` + 日链步骤
+`run_step("因子衰减体检（quantlab·只提示）", timeout=600, soft=True)`（插在「因子池报告」之后）。
+
+* **观测来源**：`factor_pool.db::factors`（在池 = `active`/`monitoring`，实测 **65 个**）×
+  `unified.db::factor_health_snap`（**2,538 条**逐日快照，2026-09-14~11-30）里的 `icir120`。
+* **幂等**：按 (因子, 日期) 去重后写入 quantlab 策略库 ⇒ 首轮写入 **2,538** 条，
+  第二轮 `n_observations_added=0`。
+* **判定**（`evaluate_strategy_decay`，基线/近窗各 5 条）：实测
+  **critical 5 / decayed 2 / warning 4 / healthy 54 / 数据不足 0**，产物
+  `output/quantlab/decay_alerts_<日期>.json` + `decay_latest.md`。
+* **只提示的铁证**：作业跑完整轮后 `factor_pool.db` 的 **mtime/size 一字节未变**
+  （守卫 B3 断言）；作业内**不存在**任何 `update_status` 调用。
+* `--strict` 在有 critical 时返回 1（给测试/巡检用）；日链里是 `soft=True`，
+  告警作业失败**不会**把整条日链判失败。
+* **退化离散度的如实处理**：近窗 IC 几乎无波动时 `IR = mean/std` 会爆到 `1e15` 量级
+  （实测 `rolling_ir=7755784537672866.0`）。API 层按上游「离散度为 0 ⇒ 比率未定义」的
+  同一约定，把 `|IR|>1e4` 置 `null` 并标 `metrics.degenerate_dispersion=["rolling_ir"]`，
+  **不**让它冒充一个极端好的 IR。
+
+### 九③ 持仓风险进决策页持仓区
+
+服务端 `GET /api/quantlab/holdings_risk[?codes=A,B&days=250&weights=A:0.6,B:0.4]`
+（`quantlab/adapters/holdings.py`）：持仓来自 `deck/live_api.live_holdings()`（单一真源），
+价格用 `bars.db` qfq 收盘，风险用 `compute_risk_xray`，回撤**从最早建仓日起算**
+（不拿建仓前的假设曲线算持仓回撤）。实测（当前 2 只持仓）：
+
+```text
+恒瑞医药 600276.SH + 富森美 002818.SZ（等权 0.5/0.5）
+年化波动 22.83% · 本段回撤 −7.33%（2026-09-11 起 55 根）
+波动贡献 59.83% / 40.17%（Σ = 22.8250% == 组合年化波动，1e-10）
+相关性 max 0.22 · 分散比 1.27 · 响应 1,423 B
+```
+
+页面 `ui_v2/pages/pitch.html` 在「当前持仓」状态条下新增 `#holdings-risk-body`
+（页面只 fetch `/api/quantlab/holdings_risk`，**不硬编码任何数字**；失败静默隐藏）。
+Deck 已按仓内纪律重启（`stop_deck.ps1` + `start_deck_detached.ps1`，WMI 分离，PID 19480），
+`GET /pitch` 200 且含该块，`GET /api/quantlab/holdings_risk` 200/1548 B；
+`test_page_route_inventory` 的 G1「常驻 Deck 不旧于核心模块」由红转绿。
+
+性能：进程内冷调 **1.71 s**（import 0.70 + 算 1.01），同一参数第二次命中缓存 **0 ms**
+（API 层 TTL 120 s）。Deck 刚重启的首个请求曾见 8.7 s，是启动期后台任务争用，
+不属于该端点本身；稳态 0.6~0.9 s。
+
+### 九④ 三项的守卫（新增 1 条，套件 **170 → 171**）
+
+`validation/test_quantlab_followups.py` **PASS 15 / FAIL 0**（约 25 s），关键反证：
+
+| 反证 | 现象 |
+|---|---|
+| 库级失败 | `status=error` + `skipped_reason`（不静默 0） |
+| 同式去重 | 归一化公式相同 / 数指纹相同 → 都标 `dup_of`，`unique_alive` 正确 |
+| 衰减判据 | 稳定序列 `healthy`、骤降序列 `critical` |
+| **只提示** | 跑一轮前后 `factor_pool.db` mtime/size **不变** |
+| 日链安全 | 步骤字面名在、`soft=True` 在调用里 |
+| 持仓反证 | 无行情代码 → `ok=false`（不编风险数字） |
+
+复跑：
+
+```powershell
+.venv\Scripts\python.exe -B -X utf8 validation\test_quantlab_followups.py     # PASS 15 / FAIL 0
+.venv\Scripts\python.exe -B -X utf8 validation\_selfcheck_readme.py           # S3: AST 171 == README 171
+```
 
 *记录：2026-12-06 · 上游 HKUDS/Vibe-Trading（MIT）· 移植契约见 `quantlab/PORTING.md`*
+
+---
+
+## 十、财务 / 估值宽表接通（2026-12-06 晚 · 补到 5/5 库）
+
+问题：undamental zoo 的 21 个 alpha 要的是**算好的列**（und:roe/und:accruals/al:pb…），
+而本仓的财务数据是**报表行**（累计、元、带公告日）⇒ 那一层「行 → 宽表」缺，--zoo all
+只覆盖 4/5 库（436 个）。
+
+新模块 quantlab/adapters/fundamental.py（PIT 宽表），并在
+uild_factor_panel(with_fundamentals=True) 挂进因子面板：
+
+| 来源 | 提供 | 口径 |
+|---|---|---|
+| inance_ts.db::financials_ts | revenue / net_income / 归母权益 / 总资产 / CFO / 总股本 | **YTD 累计**、元、nn_date 有审计（inancials_ts_anndate_audit）+ vailable_at |
+| inance_ext.db::income | operating_income（oper_profit） | 单季、元 |
+| inance_ext.db::balance | cash / tot_liab | 时点、元 |
+| inance_ext.db::cashflow | capex（cash_pay_acq_const_fiolta） | **YTD 累计**、元 |
+| inance_ext.db::pershare_index | gross_margin（%） | 75,990/76,004 有值 |
+| aluation.db::valuation_daily | pb_mrq / ps_ttm | 日频 |
+| inance_ext.db::dividend_factors | dv_ttm | interest 是**每 10 股派息**，无公告日 ⇒ 用**除权日**（只会更晚） |
+| stock_basic.db | sector（行业） | 静态分类 |
+
+**三条口径（每条都踩过坑）**
+
+1. **先判「累计 vs 单季」再求和**。cashflow 与 inancials_ts 是 YTD 累计，
+   income 是单季。判据：按会计年度分组，同一年内非递减的年份 ≥60% ⇒ 累计，按年差分回单季。
+   首版把 4 个累计季相加 ⇒ 600519 的 CFO TTM 变 **226B**（真值 ~61B）、
+   ccruals 由 **+0.076 变 −0.259**。
+2. **PIT 用公告日，不用报告期**。TTM 的可用日 = 这 4 个单季里**最晚的公告日**。
+   实测：600519 2024 年报（营收 **174.14B**，nn_date=2025-04-03）
+   在 **2025-04-02 仍不可见**（当日值 = 三季报 TTM **168.37B**），**2025-04-03 当天**才变成 174.14B。
+3. **单位统一为元/股**：close × shares_diluted 就是元市值，与 
+evenue_ttm 同量纲。
+
+**已知代理口径（如实标注，不假装是原式）**
+
+* und:gross_profitability：FF 原式要「营收 − 营业成本」，但 income.cost_of_goods_sold
+  在本仓只有 **528 / 81,733** 有值（EM 未提供），营业总成本 及费用拆项同样只有 0.6% 覆盖
+  ⇒ 用**毛利率反推毛利**。★口径必须是「**累计毛利率 × 累计营收 = 毛利_cum**」，
+  再按年差分回单季、TTM 求和（逐期自洽）；**不能**写成「累计毛利率 × TTM 营收」
+  （首版就是这么写的：把累计比率乘在 TTM 金额上）。实测两法在 30 只样本上
+  **中位差 1.05%、p90 16.5%、最大 33.9%**（季内毛利率波动大的票会被拉偏）。
+  银行/券商毛利率为 0 或负 ⇒ 置 NaN（不填 0）。
+* und:shares_diluted 用 inancials_ts.total_share，缺时回落 capital.total_capital（月度时点）。
+* 主源选 inancials_ts 而非 inance_ext：同一指标两库差 1~2%
+  （600519 2024 营收 174.14B vs 四季加总 170.91B），本仓的契约/审计都建在 inancials_ts 上。
+
+**接线修正（否则 20 个只测 6 个）**：quantlab/factors/universes.py 的 csi300
+原先只声明了 al: 列源，split_supported_alphas 会把 14 个 und:* alpha
+**当成「该池装不出来」静默排除**（实测 fundamental zoo 只测了 6 个）。补上 und: 列源后
+**20/20 全测、0 跳过**。
+
+**实测（重跑 ench --zoo all）**
+
+| 库 | 可测 | confirmed_alive | train_only | noise | reversed_strict | 存活率 |
+|---|---|---|---|---|---|---|
+| alpha101 | 100 | 4 | 10 | 82 | 4 | 4.0% |
+| gtja191 | 188 | 5 | 8 | 142 | 33 | 2.7% |
+| qlib158 | 154 | 1 | 10 | 132 | 11 | 0.7% |
+| academic | 12 | 0 | 3 | 8 | 1 | 0.0% |
+| **fundamental** | **20** | **0** | 5 | 15 | 0 | 0.0% |
+| **合计** | **474** | **10** | 36 | 379 | 49 | **2.1%** |
+
+* 覆盖 **5/5 库、474/478** 个 alpha（4 个因预热不足/全 NaN 跳过）；elapsed_s=180.3。
+* alpha101 从 82→**100**：sector（行业）随财务宽表一起挂上后，两个 `requires_sector` 类
+  alpha 也进了基准。
+* fundamental 库 20 个：**0 存活**、5 train_only、15 noise；头部
+  und_fcf_yield alpha_t=3.25（train_only）、und_leverage 2.42（train_only，低杠杆更优）、
+  und_accruals 2.09（reversed_strict）、und_roe −1.42（noise，偏反向）。
+  —— 与本仓「基本面单因子在本土 3 年窗口里不稳」的既有印象一致，**不因此调整任何池**。
+* 守卫：alidation/test_quantlab_fundamental.py **PASS 9 / FAIL 0**（套件 **171 → 172**），
+  含 PIT 可见性、累计/单季往返、跨源一致（pb×权益 / (close×股本) = 1.11~1.12，
+  偏差来自 pb 用全部权益/股本口径）、空面板/指数代码反证、三库只读。

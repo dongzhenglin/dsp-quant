@@ -132,8 +132,14 @@ BENCH_UNIVERSES: dict[str, BenchUniverse] = {
             label="CSI 300",
             metadata_tag="equity_cn",
             readiness=lambda: {"ready": False, "reason": "adapter_supplied"},
-            # 上游 csi300 用 CN_VALUATION 抓 val:* 并挂申万行业标签。
-            column_sources=(ColumnSource("val:", "DSHQuant 估值表 (adapters)"),),
+            # A 股基准池由 `quantlab.adapters` 供列：估值(日频) + 财务(PIT 宽表) + 行业。
+            # ★2026-12-06：原先只声明 `val:`，导致 14 个 `fund:*` alpha 被
+            # `split_supported_alphas` 当成「该 universe 装不出来」而**静默排除**
+            # （实测 fundamental zoo 20 个只测了 6 个）。财务宽表接通后补上 `fund:` 源。
+            column_sources=(
+                ColumnSource("val:", "DSHQuant 估值表 (adapters.fundamental)"),
+                ColumnSource("fund:", "DSHQuant 财务宽表 (adapters.fundamental)"),
+            ),
         ),
         BenchUniverse(
             key="sp500",

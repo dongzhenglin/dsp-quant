@@ -32,7 +32,8 @@ from typing import Any, Mapping, Sequence
 
 __all__ = [
     "status", "zoos", "alphas", "bench", "archives", "deepcheck",
-    "riskxray", "regime", "strategies", "decay", "selftest", "cache_clear",
+    "riskxray", "regime", "holdings_risk", "survival",
+    "strategies", "decay", "selftest", "cache_clear",
 ]
 
 _CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -221,6 +222,18 @@ def archives() -> dict[str, Any]:
     return {"ok": True, "latest": a["latest"], "history": a["history"]}
 
 
+def survival() -> dict[str, Any]:
+    """最近一次 `bench --zoo all` 的全库存活表（只读归档；不在请求里重算）。"""
+    from quantlab.adapters import factor_bench as fb
+
+    data = fb.latest_survival()
+    if not data.get("ok"):
+        return data
+    return _cap({"ok": True, **{k: v for k, v in data.items()
+                                if k in ("generated_at", "inputs", "counts", "total",
+                                         "alive", "notes", "n_rows", "file", "markdown_file")}})
+
+
 def deepcheck(key: str, n_trials: int = 1) -> dict[str, Any]:
     from quantlab.adapters.backtest import deep_check_archive
 
@@ -275,7 +288,6 @@ def riskxray(weights: str | Mapping[str, float], start: str = "2023-01-01",
 
 def regime(names: str | Sequence[str] = "hs300,zz500,zz1000", start: str = "2022-01-01",
            end: str | None = None) -> dict[str, Any]:
-    """市场状态时间线（相关性 regime）。返回**摘要**（episodes + 最近状态），不发整条日期轴。"""
     from quantlab.adapters.backtest import regime_timeline
 
     nm = [s.strip() for s in names.split(",")] if isinstance(names, str) else list(names)
@@ -294,6 +306,45 @@ def regime(names: str | Sequence[str] = "hs300,zz500,zz1000", start: str = "2022
         return {"ok": True, **res}
 
     return _cached(f"regime:{tuple(nm)}:{start}:{end}", _run)
+
+
+# ── 当前持仓风险（决策页持仓区） ─────────────────────────────────────────────
+
+
+def holdings_risk(codes: str | Sequence[str] | None = None, days: int = 250,
+                  weights: str | Mapping[str, float] | None = None) -> dict[str, Any]:
+    """当前持仓的风险透视（逐标的波动贡献 / 相关性 / 回撤区间）。
+
+    `codes` 省略时读 `deck/live_api.live_holdings()`（持仓单一真源）；
+    页面已经把 code 列表拿在手里时直接传 `codes=`，可以省掉一次聚合。
+    """
+    from quantlab.adapters.holdings import holdings_risk as _hr
+
+    cs: list[str] | None = None
+    if isinstance(codes, str):
+        cs = [s.strip() for s in codes.replace(";", ",").split(",") if s.strip()]
+    elif codes:
+        cs = [str(s) for s in codes]
+    w: dict[str, float] | None = None
+    if isinstance(weights, str) and weights:
+        w = {}
+        for part in weights.replace(";", ",").split(","):
+            if ":" in part:
+                k, v = part.split(":", 1)
+            elif "=" in part:
+                k, v = part.split("=", 1)
+            else:
+                continue
+            try:
+                w[k.strip().upper()] = float(v)
+            except ValueError:
+                continue
+    elif isinstance(weights, Mapping):
+        w = {str(k): float(v) for k, v in weights.items()}
+
+    d = max(30, min(int(days), 1000))
+    key = "holdings_risk:%s:%s:%s" % (",".join(cs or ["<live>"]), d, sorted((w or {}).items()))
+    return _cached(key, lambda: _hr(codes=cs, days=d, weights=w), ttl=120)
 
 
 # ── 策略库 / 衰减 ───────────────────────────────────────────────────────────
@@ -340,8 +391,25 @@ def decay(strategy_id: str, horizon: int = 5) -> dict[str, Any]:
         if not hist:
             return {"ok": False, "error": "该策略没有基准观测记录", "strategy_id": sid}
         verdict = evaluate_strategy_decay(hist, horizon=max(2, min(int(horizon), 60)))
+        v = _cap(verdict)
+        # 退化离散度：近窗 IC 几乎无波动时 IR = mean/std 会爆到 1e15 量级（无意义）。
+        # 与上游「离散度为 0 ⇒ 比率未定义」的约定一致：超阈值一律置 None 并显式标注。
+        m = v.get("metrics") if isinstance(v, dict) else None
+        if isinstance(m, dict):
+            deg = []
+            for k in ("rolling_ir", "baseline_ir"):
+                val = m.get(k)
+                try:
+                    if val is not None and abs(float(val)) > 1e4:
+                        m[k] = None
+                        deg.append(k)
+                except (TypeError, ValueError):
+                    m[k] = None
+                    deg.append(k)
+            if deg:
+                m["degenerate_dispersion"] = deg
         return {"ok": True, "strategy_id": sid, "horizon": horizon,
-                "verdict": _cap(verdict)}
+                "verdict": v}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "strategy_id": sid}
 
