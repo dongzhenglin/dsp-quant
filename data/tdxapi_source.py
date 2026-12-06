@@ -181,7 +181,8 @@ def preflight(deep: bool = True) -> Dict[str, Any]:
         have = {"docker": bool(_shutil.which("docker")),
                 "go": bool(_shutil.which("go")),
                 "binary": False, "binary_path": ""}
-        for cand in (r"C:\tdx-api-go", r"\tdx-api-go", str(BASE / "tools" / "tdx-api-go")):
+        for cand in (r"C:\tdx-api-go", r"\tdx-api-go", str(BASE / "tools" / "tdx-api-go"),
+                     r"D:\DEEPSEEK\_tdxapi"):   # ★2026-12-06：本机实测位置（仓库自带 web/server.exe）
             try:
                 from pathlib import Path as _P
                 cp = _P(cand)
@@ -192,7 +193,10 @@ def preflight(deep: bool = True) -> Dict[str, Any]:
             except Exception:                             # noqa: BLE001
                 continue
         out["install_means"] = have
-        if not (have["binary"] or have["docker"] or have["go"]):
+        # ★2026-12-06：网关**已在运行**时，「有没有 docker/go/二进制」不再是前提。
+        #   本机从仓库自带 web/server.exe 直接启动，安装检测却仍报「无法安装」——误判要修。
+        _listening = bool((out.get("port") or {}).get("listening"))
+        if not _listening and not (have["binary"] or have["docker"] or have["go"]):
             out["blockers"].append("本机无法安装/运行网关：无预编译二进制、无 docker、无 go 工具链")
             out["hints"].append("三条任选其一：①放下 web/server.exe 到 D:\\tdx-api-go\\；"
                                 "②装 Docker 后 `docker compose up -d`；③装 Go 后 `go build ./web`。"
