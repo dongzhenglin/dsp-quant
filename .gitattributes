@@ -1,0 +1,47 @@
+# 统一换行符（2026-12-06 加）
+# ---------------------------------------------------------------------------
+# 背景：本轮多次用脚本改文件，把整文件从 CRLF 改成 LF，产生了
+#   `1707 insertions / 1640 deletions` 这类**内容没变、diff 虚胖**的提交，污染历史。
+# 规则：仓库内一律存 LF；Windows 批处理/脚本检出为 CRLF（否则 .cmd 可能不执行）。
+# 生效方式：`git add --renormalize .` 一次性归一，之后每次编辑 diff 只反映真实改动。
+# ---------------------------------------------------------------------------
+* text=auto eol=lf
+
+# 代码与文档：统一 LF
+*.py      text eol=lf
+*.pyi     text eol=lf
+*.md      text eol=lf
+*.txt     text eol=lf
+*.yaml    text eol=lf
+*.yml     text eol=lf
+*.json    text eol=lf
+*.html    text eol=lf
+*.js      text eol=lf
+*.mjs     text eol=lf
+*.css     text eol=lf
+*.toml    text eol=lf
+*.cfg     text eol=lf
+*.ini     text eol=lf
+*.svg     text eol=lf
+*.example text eol=lf
+
+# Windows 脚本：必须是 CRLF
+*.cmd     text eol=crlf
+*.bat     text eol=crlf
+*.ps1     text eol=crlf
+*.vbs     text eol=crlf
+
+# 二进制：不做任何转换
+*.png     binary
+*.jpg     binary
+*.jpeg    binary
+*.gif     binary
+*.ico     binary
+*.pdf     binary
+*.xlsx    binary
+*.docx    binary
+*.pptx    binary
+*.db      binary
+*.parquet binary
+*.zip     binary
+*.7z      binary
