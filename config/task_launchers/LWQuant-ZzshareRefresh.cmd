@@ -1,7 +1,10 @@
 @echo off
-REM LWQuant-ZzshareRefresh — 每日收盘后刷新「自在量化」探活与多源效率基准
-REM 时间 18:45：在 18:30 主系统全链之后、19:15 消费因子池之前，不打断既有链条。
-REM 说明：日志与执行顺序都在 scripts\refresh_zzshare_cache.py 里（cmd 级重定向在本机会挂起）。
+title LWQuant - LWQuant-ZzshareRefresh - starting
+echo [launcher] LWQuant-ZzshareRefresh starting (python output below)...
+chcp 65001 >nul
 cd /d "D:\DEEPSEEK\DSHQuant"
-"D:\DEEPSEEK\DSHQuant\.venv\Scripts\python.exe" -X utf8 "D:\DEEPSEEK\DSHQuant\scripts\refresh_zzshare_cache.py" --quiet
-exit /b %errorlevel%
+set "LWQUANT_CACHE_DIR=D:\DEEPSEEK\DSHQuant\data"
+set "DSQ_RAW_ARCHIVE=%DSQ_RAW_ARCHIVE%"
+if not defined DSQ_RAW_ARCHIVE set "DSQ_RAW_ARCHIVE=1"
+set "DSQ_TASK=LWQuant-ZzshareRefresh"
+"D:\DEEPSEEK\DSHQuant\.venv\Scripts\python.exe" "D:\DEEPSEEK\DSHQuant\data\task_run.py" --task "LWQuant-ZzshareRefresh" --script "D:\DEEPSEEK\DSHQuant\scripts\refresh_zzshare_cache.py" --source scheduled -- "--quiet"

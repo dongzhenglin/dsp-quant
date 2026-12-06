@@ -30,6 +30,10 @@ tasks:
     desc: "\u6bcf 10min \u5b88\u62a4（保证 Deck :8787 在线，挂了自动拉起）"
     script: "deck/ensure_deck.py"
     args: []
+    # ★R798：本机每天 07:3x/18:2x 会被用户态程序请求睡眠（Kernel-Power 187/42）⇒ 10 分钟级巡检
+    #   一睡就是十几到几十个时点「未运行」。SWA=False 时醒来也不会补跑，页面只能天天挂「错过」。
+    #   catchup=true ⇒ install_tasks 把它翻成 StartWhenAvailable=True：机器一可用就补跑一轮。
+    catchup: true
     schedule: {kind: minute, every_minutes: 10, start: "00:00", duration: "24:00"}
 
   - name: LWQuant-BreakoutMon
@@ -331,6 +335,8 @@ tasks:
     # ★2026-11-18 R369：start 02:00→03:00（班次 03/07/11/15/19/23）。
     #   原 18:00 那轮实测 4437.5s（74min）⇒ 占 18:00-19:14；改到 15:00 起（≈16:14 结束），
     #   赶在 16:20 的 AstockSync 之前，且 17:30 之后不再弹窗。
+    # ★R798：班次跨睡眠 ⇒ 醒来补跑一轮（同 DeckGuard，StartWhenAvailable=True）。
+    catchup: true
     schedule: {kind: hourly, every_hours: 4, start: "03:00"}
 
   # ★2026-10-03 增：盘中监控与预警（移植 go-stock 的每日操作计划/异动监控/钉钉飞书推送）
@@ -480,3 +486,13 @@ tasks:
     script: "tools/dashboard.py"
     args: ["--out", "logs/dashboard.html"]
     schedule: {kind: daily, time: "15:30"}
+
+  # ★R798：把并行会话留下的「未登记启动器」正式收编 —— 数据页的「68 接口能力卡」读
+  #   `logs/cache/zzshare_stats.json`、「多源效率对比」读 `logs/cache/datasource_bench.json`，
+  #   两者此前只在手工运行时更新（实测过期 2.4~3.3 小时）。18:45 在日链之后、19:15 消费因子之前刷新。
+  #   ★启动器原来直接调两个 -m，B1/B2 守卫认不出「真正跑的 .py」⇒ 改为标准 task_run 包装。
+  - name: LWQuant-ZzshareRefresh
+    desc: "18:45 刷新数据页快照：zzshare 68 接口探活 + 多源效率基准（配额不足主动跳过）"
+    script: "scripts/refresh_zzshare_cache.py"
+    args: ["--quiet"]
+    schedule: {kind: daily, time: "18:45"}
