@@ -8904,7 +8904,12 @@ def _task_issues(rows: list, lookback_h: int = 48) -> dict:
     #   · `progress.issues.missed_text`        通用说法
     #   · `progress.issues.missed_sleep_text`  今日确有电源睡眠事件时才用的说法
     #   取不到电源证据 ⇒ 用通用说法（绝不把"没跑"硬说成"机器睡了"）。
-    _prog_iss = ((_tr.config() or {}).get("progress") or {}).get("issues") or {}
+    try:
+        from data import task_runs as _tr_iss
+        _cfg_iss = _tr_iss.config() or {}
+    except Exception:                                            # noqa: BLE001
+        _cfg_iss = {}
+    _prog_iss = (_cfg_iss.get("progress") or {}).get("issues") or {}
     try:
         _many = max(1, int(_prog_iss.get("missed_many") or 8))
     except (TypeError, ValueError):
@@ -8916,7 +8921,7 @@ def _task_issues(rows: list, lookback_h: int = 48) -> dict:
             return bool(_sleep_today[0])
         _sleep_today[0] = False
         try:
-            pcfg = (_tr.config() or {}).get("power_events") or {}
+            pcfg = _cfg_iss.get("power_events") or {}
             if not pcfg.get("enabled", True):
                 return False
             kinds = {str(k): str(v) for k, v in (pcfg.get("kinds") or {}).items()}
